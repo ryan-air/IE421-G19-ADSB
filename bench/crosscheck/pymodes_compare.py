@@ -236,6 +236,12 @@ class Tally:
                                                  "pyms": {k: v for k, v in r.items() if v is not None}})
 
 
+def repaired_hex(frame, bit):
+    """The frame with bit `bit` (0 = first bit) flipped, as adsb-decode --fix repaired it."""
+    n = len(frame) * 4
+    return format(int(frame, 16) ^ (1 << (n - 1 - bit)), f"0{len(frame)}X")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("ours")
@@ -320,8 +326,14 @@ def main():
                 break
             t = float(o["t"])
             status[o["st"]] += 1
+            frame = o["hex"]
+            if "fixed_bit" in o:
+                # adsb-decode --fix repaired one bit: give pyModeS the same
+                # bytes our fields came from (it does not repair frames).
+                frame = repaired_hex(frame, o["fixed_bit"])
+                status["repaired by us (--fix): pyModeS given the repaired frame"] += 1
             try:
-                r = pipe.decode(o["hex"], timestamp=t)
+                r = pipe.decode(frame, timestamp=t)
             except Exception as e:  # noqa: BLE001  pyModeS rejects some frames outright
                 pyms_errors[(o["st"], type(e).__name__)] += 1
                 continue

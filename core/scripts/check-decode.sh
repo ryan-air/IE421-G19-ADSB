@@ -8,7 +8,10 @@
 #   * every generated aircraft appears, and no other address in a CRC-checked frame
 #   * the positions it prints are the track engine's: as many as adsb-replay's
 #     global + local fixes, and each within 20 m of the aircraft's track
-#   * if pyModeS is installed (bench/crosscheck), no field differs from it
+#   * it refuses to write over its input (same path, symlink, hard link)
+#   * if pyModeS is installed (bench/crosscheck), with and without --fix: no
+#     field differs, the main fields were actually compared, and pyModeS
+#     raised on no frame our decoder accepted
 set -euo pipefail
 
 BUILD="${1:?usage: check-decode.sh BUILD_DIR}"
@@ -100,13 +103,49 @@ else
   bad "a position is far from its aircraft's track"
 fi
 
-if python3 -c "import pyModeS" 2> /dev/null; then
-  python3 "$COMPARE" "$WORK/d.jsonl" --surface-ref 41.878,-87.647 --json "$WORK/cmp.json" > "$WORK/cmp.txt"
-  if python3 -c "import json,sys; d=json.load(open(sys.argv[1])); bad={k:v['differ'] for k,v in d['fields'].items() if v.get('differ')}; assert not bad, bad" "$WORK/cmp.json"; then
-    ok "no field differs from pyModeS"
+cp "$WORK/s.adsbrec" "$WORK/orig.adsbrec"
+ln -s "$WORK/s.adsbrec" "$WORK/sym.jsonl"
+ln "$WORK/s.adsbrec" "$WORK/hard.jsonl"
+refused=1
+for o in "$WORK/s.adsbrec" "$WORK/sym.jsonl" "$WORK/hard.jsonl"; do
+  if "$DECODE" "$WORK/s.adsbrec" -o "$o" 2> /dev/null; then refused=0; fi
+done
+if [[ $refused -eq 1 ]] && cmp -s "$WORK/s.adsbrec" "$WORK/orig.adsbrec"; then
+  ok "refuses to write over its input (path, symlink, hard link)"
+else
+  bad "wrote over its input"
+fi
+
+# pyModeS comparison: no field differs, the main fields were compared, and
+# pyModeS raised on no frame we accepted (a broken pyModeS must not pass).
+compare() {  # LABEL JSONL [STATUS that must be counted]
+  python3 "$COMPARE" "$2" --surface-ref 41.878,-87.647 --json "$WORK/cmp.json" > "$WORK/cmp.txt"
+  if python3 - "$WORK/cmp.json" "${3:-}" <<'PYEOF2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+f = d["fields"]
+bad = {k: v["differ"] for k, v in f.items() if v.get("differ")}
+assert not bad, ("differ", bad)
+need = ["icao", "altitude (baro)", "callsign (ADS-B)", "CPR lat/lon/format", "ground speed (airborne)"]
+none = [k for k in need if f.get(k, {}).get("agree", 0) == 0]
+assert not none, ("nothing compared", none)
+errs = {k: v for k, v in d["pyms_errors"].items() if "'ok'" in k}
+assert not errs, ("pyModeS raised", errs)
+if sys.argv[2]:
+    assert d["status"].get(sys.argv[2], 0) > 0, ("not counted", sys.argv[2])
+PYEOF2
+  then
+    ok "$1"
   else
-    bad "fields differ from pyModeS"; cat "$WORK/cmp.txt"
+    bad "$1"; cat "$WORK/cmp.txt"
   fi
+}
+
+if python3 -c "import pyModeS" 2> /dev/null; then
+  compare "pyModeS agrees, main fields compared, no pyModeS errors" "$WORK/d.jsonl"
+  "$DECODE" "$WORK/s.adsbrec" --fix -o "$WORK/fix.jsonl" 2> /dev/null
+  compare "with --fix: pyModeS given the repaired frames, agrees" "$WORK/fix.jsonl" \
+    "repaired by us (--fix): pyModeS given the repaired frame"
 else
   echo "SKIP pyModeS comparison (pip install pyModeS==3.7.0)"
 fi

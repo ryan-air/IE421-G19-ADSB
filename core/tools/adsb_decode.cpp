@@ -25,6 +25,8 @@
 #include <memory>
 #include <string>
 
+#include <sys/stat.h>
+
 #include "adsb/common/build_config.hpp"
 #include "adsb/modes/decoder.hpp"
 #include "adsb/record/recording.hpp"
@@ -141,6 +143,14 @@ int main(int argc, char** argv) {
   }
   std::FILE* out = stdout;
   if (!out_path.empty()) {
+    // Never truncate the recording itself (same path, a symlink or a hard
+    // link to it): compare device and inode before opening for writing.
+    struct stat si{}, so{};
+    if (::stat(in.c_str(), &si) == 0 && ::stat(out_path.c_str(), &so) == 0 && si.st_dev == so.st_dev &&
+        si.st_ino == so.st_ino) {
+      std::fprintf(stderr, "adsb-decode: output %s is the input recording\n", out_path.c_str());
+      return 1;
+    }
     out = std::fopen(out_path.c_str(), "w");
     if (!out) {
       std::fprintf(stderr, "adsb-decode: cannot write %s\n", out_path.c_str());

@@ -29,6 +29,10 @@ TC 31 (version, NIC-A, NACp, SIL, NIC-baro, HRD), TC 29 (selected altitude
 and its source, baro setting, selected heading, NACp, SIL, NIC-baro, TCAS,
 autopilot modes), Comm-B register and BDS 2,0 callsign. Each field is counted
 as *agree*, *differ*, *only ours* or *only pyModeS*, with example frames.
+With `adsb-decode --fix`, a frame our decoder repaired (one bit) is given to
+pyModeS repaired too, so both decode the same bytes; repairs are counted
+separately. `adsb-decode` refuses an output path that is its input recording
+(also through a symlink or hard link).
 
 Positions need state, so `adsb-decode` also runs the track engine and prints
 the position it accepted from each frame. Three comparisons:

@@ -1,5 +1,6 @@
 #include "adsb/modes/decoder.hpp"
 
+#include <cmath>
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -110,6 +111,16 @@ TEST(Decoder, VelocityGroundSpeed) {
   EXPECT_TRUE(m.vertical_rate_gnss);  // VrSrc bit (ME 36) = 0 -> GNSS
   EXPECT_TRUE(m.has(kFieldGnssBaroDiff));
   EXPECT_EQ(m.gnss_baro_diff_ft, 550);
+}
+
+TEST(Decoder, VelocityDueNorthWithWestSignIsNotMinusZero) {
+  // Real frame (professor's capture): E/W speed field 1 (= 0 kt) with the
+  // west sign bit set; (1 - 1) * -1 is -0.0 and atan2(-0.0, +) = -0.0.
+  const auto m = decode_ok("8DAC9CAF9914010710080A9D24D9");
+  ASSERT_TRUE(m.has(kFieldTrack));
+  EXPECT_EQ(m.track_deg, 0.0f);
+  EXPECT_FALSE(std::signbit(m.track_deg));
+  EXPECT_NEAR(m.ground_speed_kt, 55.0, 1e-6);
 }
 
 TEST(Decoder, VelocityAirspeed) {

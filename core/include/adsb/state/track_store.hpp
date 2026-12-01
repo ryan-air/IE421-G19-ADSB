@@ -71,6 +71,7 @@ struct CprSlot {
   bool surface = false;
   std::uint8_t nic = 0;  // of this frame (modes::position_nic at receipt, as readsb)
   std::uint8_t nuc = 0;  // of this frame (modes::position_nuc), version 0 aircraft only
+  std::uint8_t source = 0;  // TrackEngine source rank (ADS-B > ADS-R > TIS-B)
 };
 
 struct ColdTrack {
@@ -104,6 +105,7 @@ struct ColdTrack {
   float commb_ias_kt = 0.0f;
   CprSlot cpr_even;
   CprSlot cpr_odd;
+  std::uint8_t pos_source = 0;  // source rank of the frame behind the current position
   std::uint8_t position_reject_streak = 0;
   // Set when rejected global fixes cleared both CPR slots (TrackEngine::apply_position):
   // the next global fix, from two new frames, is taken without the jump check.
@@ -115,6 +117,7 @@ struct ColdTrack {
   std::uint8_t alt_source = 0;
   std::uint8_t ground_source = 0;  // of the air/ground state: 0 none, 1 Address/Parity reply, 2 CRC-checked frame
   std::uint64_t vrate_ts_ns = 0;  // newest vertical rate (HotTrack::vel_ts_ns also moves on surface movement etc.)
+  std::uint64_t gs_ts_ns = 0;     // newest ground speed (readsb gs_valid: the CPR pair window's speed)
   // Duplicate filter: the last few frames' payload hashes.
   static constexpr std::size_t kDedupEntries = 4;
   std::uint32_t dedup_hash[kDedupEntries] = {};

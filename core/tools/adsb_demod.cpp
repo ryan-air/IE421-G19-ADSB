@@ -40,7 +40,7 @@ void usage() {
                "  --raw FILE|-          write frames as text (*HEX;)\n"
                "  --fix                 correct one wrong bit in DF11/17/18 frames (known aircraft only)\n"
                "  --weak-bits N         when a frame fails, flip its N (0-2) least certain bits;\n"
-               "                        known aircraft only (default 1, 0 = off)\n"
+               "                        DF11/17/18 of known aircraft (default 1, 0 = off)\n"
                "  --weak-bits-ap        also allow weak-bit flips on Address/Parity replies\n"
                "  --no-sequence         no sequence detector when the half-bit reading fails\n"
                "  --phases N            fractional starts tried per sample (default 5)\n"

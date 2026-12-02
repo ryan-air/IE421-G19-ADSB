@@ -467,10 +467,11 @@ struct FlipRun {
   std::size_t decoded = 0, wrong = 0, flipped = 0, ap = 0;
   std::size_t marked = 0;     // frames whose flipped_bits are set
   std::size_t two_bits = 0;   // ... with two bits flipped
+  std::size_t df11 = 0, df17 = 0;  // ... of those formats
   std::size_t bad_bit = 0;    // flipped bits in the format field or DF11's last 7
   std::vector<std::pair<std::string, double>> frames;  // hex, start (samples)
 };
-FlipRun flip_run(int weak_bits, bool known) {
+FlipRun flip_run(int weak_bits, bool known, bool address_parity = true) {
   std::uint32_t icao = 0x4B1612;
   std::vector<Burst> bursts;
   std::set<std::string> sent;
@@ -491,7 +492,7 @@ FlipRun flip_run(int weak_bits, bool known) {
   }
   DemodConfig c;
   c.weak_bits = weak_bits;
-  c.weak_bits_address_parity = true;
+  c.weak_bits_address_parity = address_parity;
   DemodStats st;
   const auto frames = demod_floats(render(bursts, 2.4e6, static_cast<std::size_t>(2.4 * (300.0 * 300 + 600)), 0.01, 9), c, &st);
   FlipRun r;
@@ -502,6 +503,8 @@ FlipRun flip_run(int weak_bits, bool known) {
     r.frames.emplace_back(hex(f), f.sample_pos);
     if (f.flipped_bits[0] < 0) continue;
     ++r.marked;
+    if (f.df == 11) ++r.df11;
+    if (f.df == 17) ++r.df17;
     if (f.flipped_bits[1] >= 0) ++r.two_bits;
     const int limit = f.df == 11 ? 56 - 7 : 8 * f.len;
     for (int b : {f.flipped_bits[0], f.flipped_bits[1]}) {
@@ -543,6 +546,22 @@ TEST(Demod, WeakBitFlipsRecoverLowSnrFramesOfAKnownAircraft) {
     }
     EXPECT_EQ(lost, 0u);
   }
+}
+
+// The default (Address/Parity flips off) still flips DF11/17/18 frames, and
+// recovers no Address/Parity reply beyond the plain reading.
+TEST(Demod, WeakBitFlipsByDefaultOnlyForSelfCheckingFormats) {
+  const FlipRun off = flip_run(0, true, false), dflt = flip_run(1, true, false);
+  ASSERT_EQ(DemodConfig{}.weak_bits, 1);
+  ASSERT_FALSE(DemodConfig{}.weak_bits_address_parity);
+  EXPECT_GT(dflt.flipped, 5u);
+  EXPECT_GT(dflt.df11, 0u);
+  EXPECT_GT(dflt.df17, 0u);
+  EXPECT_EQ(dflt.df11 + dflt.df17, dflt.marked);
+  EXPECT_GT(dflt.decoded, off.decoded + 5);
+  EXPECT_EQ(dflt.ap, off.ap);
+  EXPECT_EQ(dflt.wrong, off.wrong);
+  EXPECT_EQ(dflt.marked, dflt.flipped);
 }
 
 // A flipped frame never keeps an address known: after a strong DF11, only

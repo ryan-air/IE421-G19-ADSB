@@ -112,7 +112,9 @@ struct DemodConfig {
   // microsecond. A flipped frame is accepted only for an address already
   // known (a verified DF11/17/18 within address_ttl_s): DF17/18 and DF11
   // need a zero syndrome (DF11 interrogator code 0). Flipped and fixed
-  // frames never make an address known or keep it known.
+  // frames never make an address known or keep it known. Default 1: on
+  // real IQ (first minute of the professor's capture) +1.2% frames, all
+  // DF11/17/18, none lost.
   int weak_bits = 1;
   // A cached Address/Parity syndrome alone can assign a damaged reply
   // to a different aircraft, so weak-bit flips for those formats are opt-in.

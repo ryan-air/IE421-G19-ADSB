@@ -10,15 +10,20 @@ line per frame).
 readsb fills each SBS line from the message it just decoded, not from its
 track (net_io.c modesSendSBSOutput: mm->baro_alt, mm->gs, ...), so this is a
 decoder comparison. Every value readsb printed (callsign, altitude, ground
-speed, track, vertical rate, squawk) is looked up among the frames of the same
-aircraft received in the second before readsb's output (readsb buffers its
-output up to 50 ms, and the probe adds its own delay), and is:
-    agree        some frame there decoded the same value (ground speed and
-                 track: readsb prints %.0f; we print ours the same way, and
-                 model readsb's airborne speed formula, see frame_values)
+speed, track, vertical rate, squawk) is compared with one frame: each SBS
+line is matched to a single frame of the same aircraft received in the second
+before readsb's output (readsb buffers its output up to 50 ms, and the probe
+adds its own delay), and no frame is matched twice. Lines are taken in time
+order (readsb prints them in the order it decoded the frames); a line takes
+the earliest unmatched frame there that agrees on every field it printed,
+else the earliest unmatched frame carrying the most of its fields. Each value
+is then:
+    agree        that frame decoded the same value (ground speed and track:
+                 readsb prints %.0f; we print ours the same way, and model
+                 readsb's airborne speed formula, see frame_values)
     rounding     only a value 1 away (a .5 rounded the other way)
-    differ       frames there decode that field, but to other values
-    no frame     no frame of that aircraft there decodes that field
+    differ       that frame decodes the field, but to another value
+    no frame     no unmatched frame of that aircraft there decodes the field
 Positions are compared by compare_positions.py.
 """
 
@@ -49,6 +54,12 @@ def readsb_movement(m):
     return (v0, v2)
 
 
+def repaired_hex(frame, bit):
+    """The frame with bit `bit` (0 = first bit) flipped, as adsb-decode --fix repaired it."""
+    n = len(frame) * 4
+    return format(int(frame, 16) ^ (1 << (n - 1 - bit)), f"0{len(frame)}X")
+
+
 def frame_values(d):
     """{field: value} a decoded frame carries, in SBS terms."""
     v = {}
@@ -68,7 +79,9 @@ def frame_values(d):
         # Surface movement codes stand for speed intervals: ours is the lower
         # bound (as pyModeS), readsb's the midpoint (decodeMovementFieldV0/V2;
         # the two differ only for codes 2-8, and readsb picks by ADS-B version).
-        m = (int(d["hex"][8:22], 16) >> 44) & 0x7F
+        # With --fix the movement code comes from the repaired frame.
+        frame = repaired_hex(d["hex"], d["fixed_bit"]) if "fixed_bit" in d else d["hex"]
+        m = (int(frame[8:22], 16) >> 44) & 0x7F
         v["ground speed"] = readsb_movement(m)
     elif "gs" in d:
         # readsb (mode_s.c, airborne velocity): sqrtf(ns^2 + ew^2 + 0.5), the
@@ -137,6 +150,11 @@ def sbs_form(field, x):
     return str(x)
 
 
+def forms_of(field, value):
+    """The printed forms of one frame's value (a surface speed can have two)."""
+    return {sbs_form(field, x) for x in (value if isinstance(value, tuple) else (value,))}
+
+
 def close(field, ours, theirs):
     if field in ("ground speed", "track", "altitude", "vertical rate"):
         try:
@@ -159,20 +177,31 @@ def compare(d, decode_path, show=0, window=None):
     import bisect
     res = {f: collections.Counter() for f in FIELDS}
     examples = collections.defaultdict(list)
-    for hx, t, mtype, vals in rows:
+    used = collections.defaultdict(set)  # hex -> indices of frames already matched
+    for hx, t, mtype, vals in sorted(rows, key=lambda r: r[1]):
         fr = frames.get(hx, [])
         ts = times.get(hx, [])
         lo = bisect.bisect_left(ts, t - WINDOW_BEFORE_NS)
         hi = bisect.bisect_right(ts, t + WINDOW_AFTER_NS)
-        window = fr[lo:hi]
+        free = [i for i in range(lo, hi) if i not in used[hx]]
+        best, best_key = None, None
+        for i in free:
+            v = fr[i][1]
+            carried = [f for f in vals if f in v]
+            agreeing = sum(vals[f] in forms_of(f, v[f]) for f in carried)
+            key = (agreeing == len(vals), len(carried), agreeing)
+            if carried and (best_key is None or key > best_key):  # earliest wins a tie
+                best, best_key = i, key
+        if best is not None:
+            used[hx].add(best)
+        v = fr[best][1] if best is not None else {}
         for f, theirs in vals.items():
-            ours = [x for _, v in window if f in v for x in (v[f] if isinstance(v[f], tuple) else (v[f],))]
-            forms = {sbs_form(f, x) for x in ours}
+            forms = forms_of(f, v[f]) if f in v else set()
             if theirs in forms:
                 k = "agree"
             elif any(close(f, x, theirs) for x in forms):
                 k = "rounding"
-            elif ours:
+            elif forms:
                 k = "differ"
             else:
                 k = "no frame"

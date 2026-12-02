@@ -28,6 +28,22 @@ if [[ "${IN_BENCH_IMAGE:-0}" != 1 ]]; then
     recmount=(-v "$REC":/rec.adsbrec:ro)
   fi
   [[ "$FIX" == 1 ]] && OUT="$OUT-fix"
+  # The output directory is deleted and recreated: never when it holds the
+  # input (e.g. REC=out/positions-eve/eve.adsbrec), by path or through a
+  # symlink on either side.
+  if [[ -n "$REC" ]]; then
+    real() { python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
+    for r in "$REC" "$(real "$REC")"; do
+      for o in "$OUT" "$(real "$OUT")"; do
+        if [[ "$r" == "$o" || "$r" == "$o"/* ]]; then
+          echo "the recording $REC is inside the output directory $OUT, which this script deletes: move it first" >&2
+          exit 1
+        fi
+      done
+    done
+    REC="$(real "$REC")"
+    recmount=(-v "$REC":/rec.adsbrec:ro)
+  fi
   rm -rf "$OUT" && mkdir -p "$OUT"
   "$HERE/extract-fall2025.sh" "${FALL2025_REF:-fall2025-final}" >/dev/null  # the image build needs it
   (cd "$HERE" && docker compose build --quiet bench)

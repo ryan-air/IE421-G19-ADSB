@@ -26,13 +26,16 @@ class ComparisonTest(unittest.TestCase):
         reference = {**anchors, "28" + "00" * 6: [(500, 2), (530, 32), (700, 255)]}
         candidate = {payload: [(tick + 40, signal)] for payload, [(tick, signal)] in anchors.items()}
         candidate["28" + "00" * 6] = [(400, 1), (525, 1), (546, 1), (900, 1)]
-        report = compare_iq.compare(reference, candidate, tolerance=25)
+        matched_reference = set()
+        report = compare_iq.compare(reference, candidate, tolerance=25, matched_reference=matched_reference)
         self.assertEqual(report["alignment"]["offset_samples"], 8)
         self.assertEqual(report["matched"], 5)
         self.assertEqual(report["reference_only"], 1)
         self.assertEqual(report["candidate_only"], 2)
         self.assertEqual(report["by_df"]["5"]["reference_frames_recovered"], 2 / 3)
         self.assertEqual(report["by_readsb_signal_byte"]["128–255"]["reference_only"], 1)
+        self.assertEqual(matched_reference, {(payload, 0) for payload in anchors}
+                         | {("28" + "00" * 6, 0), ("28" + "00" * 6, 1)})
 
     def test_inconsistent_clocks_are_rejected(self):
         reference = {f"8D{i:026X}": [(100 * i, 64)] for i in range(1, 4)}

@@ -59,7 +59,7 @@ Targets from README_UPDATES.md §2. "Measured so far" is from the repository's d
 | Metric | Target (x86-64 benchmark host) | Measured so far | Where | Source |
 |---|---|---|---|---|
 | Demodulator cost | ≤ 10 cycles/sample (AVX2) | 6.07 ns/sample at 2.4 MS/s, one thread (≈ 3 ns needed) | Laptop | core/README.md *Demodulator* |
-| Demodulator sensitivity | ≥ 90% of readsb's valid frames on the same IQ recording | 1–20% more messages than readsb (+10% on weak signals), synthetic IQ | Synthetic | core/README.md |
+| Demodulator sensitivity | ≥ 90% of readsb's valid frames on the same IQ recording | 95.82% (321,722 of 335,768) | Real IQ, 13.5 min | [November 30 comparison](REPRODUCING.md#november-30-real-iq-results) |
 | Sample → wire (preamble sample → NIC TX timestamp) | p99 < 5 ms | IQ sample → track state p50 5.2 ms, p99 9.2 ms (6.8 ms blocks); p50 1.2 ms with 1.7 ms blocks. No NIC timestamps | Laptop, synthetic IQ | core/README.md *IQ into the live pipeline* |
 | Decode + state update, per frame | p99 < 300 ns | frame in → state updated p50 0.38 µs, p99 1.8 µs at 65k frames/s | Laptop | core/README.md *Indicative numbers* |
 | Frame ready → `sendmsg` returns (kernel UDP) | p99 < 10 µs | `send()` p50 750–1,459 ns (medians only) | Laptop VM | core/README.md |
@@ -154,11 +154,12 @@ Each subsection: what was built, how it was verified, results, limitations. Owne
 | Start-time error | ≤ 0.14 samples (0.06 µs); readsb 0.54 | Synthetic | core/README.md |
 | Speed, 2.4 MS/s, one thread | 6.07 ns/sample (69× real time); readsb 5.35 ns | Laptop | core/README.md |
 | IQ sample → track state, 1.7 / 6.8 / 27.3 ms blocks | p50 1.2 / 5.2 / 20 ms | Laptop | core/README.md |
-| Sensitivity vs readsb on a real recording | `TODO (real recordings)` | | |
-| USB transfer-size sweep on a real RTL-SDR | `TODO (real recordings)` | | |
+| Sensitivity vs readsb on a real recording | 95.82% overall, 98.42% DF17 | Real IQ, 13.5 min | [November 30 comparison](REPRODUCING.md#november-30-real-iq-results) |
+| DF17 matched on the first minute of real IQ | C++ 5,126; MathWorks 3,897; readsb 5,218 | Real IQ, 60 s | [MATLAB comparison](bench/matlab/README.md#real-iq-comparison) |
+| USB transfer-size sweep on a real RTL-SDR | `TODO (live RTL-SDR)` | | |
 | Speed in cycles/sample on AVX2 | `TODO (benchmark host)` | | |
 
-**Limitations.** The sensitivity results use synthetic IQ. The live `librtlsdr` path still needs a physical dongle run, and the 10-cycle target needs a benchmark-host measurement. The generator includes Mode A/C replies. Aircraft antenna patterns and terrain remain open. The MATLAB comparison covers DF17, and the stock example exceeded its candidate capacity on the 600-aircraft case.
+**Limitations.** Real IQ sensitivity is measured relative to readsb on a single recording. The live `librtlsdr` path still needs a physical dongle run, and the 10-cycle target needs a benchmark-host measurement. The generator includes Mode A/C replies. Aircraft antenna patterns and terrain remain open. The MATLAB comparison covers DF17, and the stock example exceeded its candidate capacity on the synthetic 600-aircraft case.
 
 ### 6.2 Workstream A (study): transponder frequency stability
 

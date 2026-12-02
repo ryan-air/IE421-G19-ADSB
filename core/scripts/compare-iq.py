@@ -54,7 +54,7 @@ def reference_signal_summary(counts):
     return row
 
 
-def compare(reference, candidate, tolerance):
+def compare(reference, candidate, tolerance, matched_reference=None):
     if not reference:
         raise ValueError("the reference emitted no frames in this comparison")
     # Repeated payloads cannot identify a single transmission for alignment.
@@ -93,6 +93,8 @@ def compare(reference, candidate, tolerance):
                 # number of one-to-one pairs for this payload.
                 count_reference("matched", ref[i][1])
                 errors.append(error)
+                if matched_reference is not None:
+                    matched_reference.add((payload, i))
                 matches += 1
                 i += 1
                 j += 1
@@ -206,6 +208,12 @@ def summary_table(report):
     lines.extend(row(f"C++ DF{df}", counts) for df, counts in ours["by_df"].items())
     lines.extend(row(f"C++ readsb signal byte {band}", counts)
                  for band, counts in ours["by_readsb_signal_byte"].items())
+    if "df17_overlap" in report:
+        overlap = report["df17_overlap"]
+        lines.extend(("", "Of the readsb DF17 frames, "
+                      f"{overlap['both']:,} matched both, {overlap['cpp_only']:,} matched only C++, "
+                      f"{overlap['matlab_only']:,} matched only MATLAB, and "
+                      f"{overlap['neither']:,} matched neither."))
     return "\n".join(lines) + "\n"
 
 
@@ -239,15 +247,19 @@ def run(args):
         samples = out / "window.iq"
         write_window(source, samples, start * stride, size * stride)
     ref_path, cand_path = out / "readsb.beast", out / "ours.beast"
+    # With repairs disabled, verbatim output forwards accepted frames as-is,
+    # including first replies that readsb would normally suppress.
     reference, readsb_run = capture_readsb(
         [args.readsb, "--device-type", "ifile", "--ifile", "-", "--iformat", readsb_format,
-         "--no-fix", "--net", "--quiet", "--stats"], samples, ref_path, out / "readsb.log", size, args.format)
+         "--no-fix", "--net", "--net-verbatim", "--quiet", "--stats"],
+        samples, ref_path, out / "readsb.log", size, args.format)
     demod_command = [args.demod, str(samples), "--format", demod_format, "--rate", str(RATE),
                      "--beast", str(cand_path)]
     with (out / "demod.log").open("wb") as log:
         subprocess.run(demod_command, stdout=log, stderr=log, check=True)
     tolerance = args.tolerance_samples * TICKS_PER_SAMPLE
-    ours = compare(reference, load_mode_s(cand_path), tolerance)
+    cpp_matches = set() if args.matlab_beast else None
+    ours = compare(reference, load_mode_s(cand_path), tolerance, cpp_matches)
     report = {
         "input": str(source), "iq_format": args.format, "demod_format": demod_format,
         "sample_rate_hz": RATE, "start_sample": start, "sample_count": size,
@@ -256,8 +268,14 @@ def run(args):
     }
     if args.matlab_beast:
         df17 = {payload: rows for payload, rows in reference.items() if int(payload[:2], 16) >> 3 == 17}
-        report["matlab_vs_readsb_df17"] = compare(
-            df17, load_mode_s(args.matlab_beast, df=17), tolerance)
+        matlab_matches = set()
+        matlab = compare(df17, load_mode_s(args.matlab_beast, df=17), tolerance, matlab_matches)
+        report["matlab_vs_readsb_df17"] = matlab
+        both = len(cpp_matches & matlab_matches)
+        cpp_count = ours["by_df"]["17"]["matched"]
+        report["df17_overlap"] = {"both": both, "cpp_only": cpp_count - both,
+                                  "matlab_only": matlab["matched"] - both,
+                                  "neither": matlab["reference_total"] - cpp_count - matlab["matched"] + both}
     (out / "comparison.json").write_text(json.dumps(report, indent=2) + "\n")
     (out / "comparison.md").write_text(summary_table(report))
     for label, row in (("C++ vs readsb", ours), ("MATLAB vs readsb DF17", report.get("matlab_vs_readsb_df17"))):

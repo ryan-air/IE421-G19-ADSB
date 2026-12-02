@@ -485,8 +485,10 @@ little-endian words. If the C++ build lacks `sc16q11`, the comparison uses
 `cs16` for C++ on the same words and records the fallback. Signal bands
 always use the readsb signal byte. The harness adds half a second of silence
 at either end of readsb's input to start and flush its local TCP output,
-and verifies the sample and message totals in readsb's log. The reported
-clock alignment accounts for the leading padding.
+and verifies the sample and message totals in readsb's log. It uses
+`--no-fix --net-verbatim` so readsb forwards all accepted, uncorrected
+frames, including first replies its ordinary output can suppress. The
+reported clock alignment accounts for the leading padding.
 
 The output directory must be new. `comparison.json` includes the source
 window, decoder commands, Beast timestamp alignment, and counts overall,
@@ -497,10 +499,43 @@ Candidate-only frames can be genuine extra decodes, timing differences, or
 incorrect decodes. The command exits 1 below the gate and 2 if it cannot
 verify the run or align the timestamps.
 
-Use separate output directories for additional windows. For a third
+Omit `--duration` to read through the end of the file. Use separate output
+directories for additional windows. For a third
 implementation, pass `--matlab-beast FILE` with the Beast output from the
 [MATLAB adapter](bench/matlab/README.md) on the exact same unpadded IQ window.
-The MATLAB comparison covers DF17 and reports a separate result.
+The DF17 report includes how many readsb frames both receivers matched and
+how many only one did.
+
+#### November 30 real IQ results
+
+The professor's `rx2_20261130_192146.sc16` contains 1,939,079,168
+SC16Q11 samples at 2.4 MS/s (807.95 seconds). SHA-256
+`f1c278a770431466d94d165d0aee11f40366fae85bd7d6f0ba0c4a66a78c0525`.
+The run used the C++ demodulator from `b60ebe1` with its default settings,
+readsb v3.16.21 (`3219318`), and exact payloads matched within four input
+samples (1.67 µs) after fitting a constant clock offset. Each window starts
+with fresh decoder state and also appears in the full recording.
+
+| Window (s) | readsb | Matched | readsb only | C++ only | readsb frames recovered |
+|---|---:|---:|---:|---:|---:|
+| Full recording | 335,768 | 321,722 | 14,046 | 39,632 | 95.82% |
+| 0–60 | 23,556 | 22,690 | 866 | 2,672 | 96.32% |
+| 240–300 | 24,803 | 23,813 | 990 | 2,935 | 96.01% |
+| 480–540 | 24,799 | 23,852 | 947 | 2,986 | 96.18% |
+| 720–780 | 25,360 | 24,278 | 1,082 | 3,121 | 95.73% |
+
+Across the full file, C++ recovered 98.42% of DF17 (76,877 of 78,113)
+and 88.00% of DF11 (56,039 of 63,684). The lowest readsb signal band
+(Beast bytes 0–15) contained 12,518 of the 14,046 reference-only frames.
+The signal byte is readsb's reported level, distinct from SNR. Tightening
+the match tolerance to one sample retained 321,650 of the 321,722 matches.
+With C++ weak-bit flips disabled, the same reference contained 320,254
+matches overall (95.38%) and 75,750 DF17 matches (96.97%).
+
+This recording clears the 90% readsb-relative target. The result is a
+measurement on one capture and the C++-only count is unverified by an
+independent ground truth. See the [real IQ MATLAB comparison](bench/matlab/README.md#real-iq-comparison)
+for the first-minute DF17 overlap.
 
 ### IQ into the live pipeline
 
@@ -611,7 +646,7 @@ Consistent with [TEAM.md](TEAM.md) and README_UPDATES.md §22.6.
 | **Linux benchmark host** (≥ 8 cores, root, isolated cores; ideally Intel RDT) | Every latency number marked **Benchmark host** above; tail analysis (explain every p99.9 outlier class); the PGO and ablation table; a 10,000-aircraft load; the noisy-neighbor isolation matrix (CAT/MBA, needs RDT) |
 | **NIC with AF_XDP zero-copy** (two ports cabled together) | AF_XDP zero-copy numbers (`bench/lab/run.sh --steps xdp`); the plan's ≥ 2× lower p99 TX target |
 | Hardware-timestamping NIC and a second host | Hardware timestamps and PTP (on hold; the professor said software/TSC timestamps are enough) |
-| **RTL-SDR** at ≥ 2.4 MS/s (the Fall 2025 Pi setup), ideally with a GPS-disciplined reference | Real IQ recordings; demodulator sensitivity ≥ 90% of readsb's on the same recording; USB transfer-size sweep; a live `librtlsdr` source; the transponder frequency study; decoder ≥ 99.9% agreement with readsb on real traffic (or OpenSky data) |
+| **RTL-SDR** at ≥ 2.4 MS/s (the Fall 2025 Pi setup), ideally with a GPS-disciplined reference | USB transfer-size sweep; a live `librtlsdr` source; the transponder frequency study; decoder ≥ 99.9% agreement with readsb on real traffic (or OpenSky data) |
 | A second RTL-SDR | Real two-receiver A/B numbers |
 | Camera and a site (CMI approach path) | Minimal camera fusion (plan §13) |
 | Public Nasdaq ITCH 5.0 files (no hardware) | Workstream J |

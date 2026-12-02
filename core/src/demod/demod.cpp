@@ -21,7 +21,8 @@ std::size_t bytes_per_sample(SampleFormat f) noexcept {
   switch (f) {
     case SampleFormat::kCu8:
     case SampleFormat::kCs8: return 2;
-    case SampleFormat::kCs16: return 4;
+    case SampleFormat::kCs16:
+    case SampleFormat::kSc16q11: return 4;
     case SampleFormat::kCf32: return 8;
   }
   return 2;
@@ -32,6 +33,7 @@ const char* format_name(SampleFormat f) noexcept {
     case SampleFormat::kCu8: return "cu8";
     case SampleFormat::kCs8: return "cs8";
     case SampleFormat::kCs16: return "cs16";
+    case SampleFormat::kSc16q11: return "sc16q11";
     case SampleFormat::kCf32: return "cf32";
   }
   return "?";
@@ -41,6 +43,7 @@ bool parse_format(const std::string& s, SampleFormat& out) noexcept {
   if (s == "cu8" || s == "uc8") { out = SampleFormat::kCu8; return true; }
   if (s == "cs8" || s == "ci8" || s == "sc8") { out = SampleFormat::kCs8; return true; }
   if (s == "cs16" || s == "ci16_le" || s == "sc16") { out = SampleFormat::kCs16; return true; }
+  if (s == "sc16q11" || s == "SC16Q11") { out = SampleFormat::kSc16q11; return true; }
   if (s == "cf32" || s == "cf32_le" || s == "fc32") { out = SampleFormat::kCf32; return true; }
   return false;
 }
@@ -118,15 +121,17 @@ void magnitudes(const std::uint8_t* data, std::size_t n, SampleFormat f, Magnitu
     case SampleFormat::kCs8:
       mag_loop<std::int8_t>(data, n, 1.0f / 128.0f, m, [](std::int8_t v) { return static_cast<float>(v); }, out);
       return;
-    case SampleFormat::kCs16: {
+    case SampleFormat::kCs16:
+    case SampleFormat::kSc16q11: {
       // Little-endian 16-bit: assemble from bytes (no alignment assumption).
+      const float scale = f == SampleFormat::kSc16q11 ? 1.0f / 2048.0f : 1.0f / 32768.0f;
       for (std::size_t k = 0; k < n; ++k) {
         const auto* p = data + 4 * k;
         const auto i = static_cast<std::int16_t>(static_cast<std::uint16_t>(p[0] | p[1] << 8));
         const auto q = static_cast<std::int16_t>(static_cast<std::uint16_t>(p[2] | p[3] << 8));
         const float fi = static_cast<float>(i);
         const float fq = static_cast<float>(q);
-        out[k] = (m == Magnitude::kAlphaMaxBetaMin ? ambm(fi, fq) : std::sqrt(fi * fi + fq * fq)) * (1.0f / 32768.0f);
+        out[k] = (m == Magnitude::kAlphaMaxBetaMin ? ambm(fi, fq) : std::sqrt(fi * fi + fq * fq)) * scale;
       }
       return;
     }
@@ -153,6 +158,7 @@ bool validate(const DemodConfig& c, std::string* why) {
   if (!(c.gate_ratio >= 0.0 && c.gate_ratio <= 1000.0)) return fail("gate_ratio must be in [0, 1000]");
   if (!(c.resume_overlap_us >= 0.0 && c.resume_overlap_us <= 56.0)) return fail("resume_overlap_us must be in [0, 56]");
   if (!(c.address_ttl_s > 0.0 && c.address_ttl_s <= 1e6)) return fail("address_ttl_s must be in (0, 1e6]");
+  if (c.weak_bits < 0 || c.weak_bits > 2) return fail("weak_bits must be in [0, 2]");
   if (!(c.first_arrival_us >= 0.0 && c.first_arrival_us <= 200.0)) return fail("first_arrival_us must be in [0, 200]");
   if (!(c.first_arrival_match > 0.0 && c.first_arrival_match <= 1.0)) return fail("first_arrival_match must be in (0, 1]");
   if (!(c.duplicate_window_us >= 0.0 && c.duplicate_window_us <= 1e6)) return fail("duplicate_window_us must be in [0, 1e6]");
@@ -967,9 +973,23 @@ void Demodulator::scan(bool final) {
       int bits = 0;
       std::uint32_t icao = 0;
       int corrected = -1;
+      int flipped[2] = {-1, -1};
     } best;
     bool any_preamble = false;
     bool saw_unknown_address = false;
+    bool saw_fix_unknown = false;
+    // Failed phases' readings, for the weak-bit flips (after step 3b).
+    struct Weak {
+      std::uint8_t bytes[14];
+      int bits;
+      int phase;
+      std::uint32_t syn;
+      int bit[2];
+      float quality;
+      float signal;
+    };
+    Weak weak[16];
+    int n_weak = 0;
     int seq_phase = -1;
     float seq_quality = 0.0f;
     for (int p = 0; p < im.phases; ++p) {
@@ -1026,6 +1046,7 @@ void Demodulator::scan(bool final) {
       std::uint32_t icao = 0;
       int corrected = -1;
       bool unknown = false;
+      bool fix_unknown = false;
       auto check = [&](std::uint8_t* fb, int nbits) {
         const unsigned fdf = fb[0] >> 3;
         const std::uint32_t syn = modes::crc24_syndrome(fb, static_cast<std::size_t>(nbits / 8));
@@ -1041,8 +1062,17 @@ void Demodulator::scan(bool final) {
             for (int i = 5; i < nbits; ++i) {
               if (tab[i] == syn) {
                 fb[i / 8] = static_cast<std::uint8_t>(fb[i / 8] ^ (0x80u >> (i % 8)));
-                corrected = i;
                 address();  // the bit may have been in the address
+                // A repair is trusted only for an aircraft already known:
+                // one wrong-bit choice among ~100 turns garbage into a
+                // CRC-valid frame from a made-up address otherwise.
+                if (!im.addresses.contains(icao, base_ + static_cast<std::uint64_t>(t), im.ttl)) {
+                  fb[i / 8] = static_cast<std::uint8_t>(fb[i / 8] ^ (0x80u >> (i % 8)));
+                  address();
+                  fix_unknown = true;
+                  return 0;
+                }
+                corrected = i;
                 return 2;
               }
             }
@@ -1061,10 +1091,39 @@ void Demodulator::scan(bool final) {
       unsigned df = bytes[0] >> 3;
       int bits = df >= 16 ? 112 : 56;
       int score = 0;
-      if (supported_df(df) && fits(bits)) {
+      const bool read_all = supported_df(df) && fits(bits);
+      if (read_all) {
         im.chips_into(m, t, p, kPreambleChips + 12, kPreambleChips + 2 * bits, cv);
         read_bits(5, bits);
         score = check(bytes, bits);
+        if (fix_unknown) saw_fix_unknown = true;
+      }
+      if (score == 0 && read_all && cfg_.weak_bits > 0 &&
+          (df == 11 || df == 17 || df == 18 || cfg_.weak_bits_address_parity)) {
+        // The two least certain bits after the format field. In DF11 the
+        // last 7 parity bits also carry the interrogator code: left out.
+        const int flip_end = df == 11 ? bits - 7 : bits;
+        Weak& w = weak[n_weak++];
+        std::memcpy(w.bytes, bytes, sizeof bytes);
+        w.bits = bits;
+        w.phase = p;
+        w.syn = modes::crc24_syndrome(bytes, static_cast<std::size_t>(bits / 8));
+        w.quality = signal - quiet;
+        w.signal = signal;
+        float m0 = 1e30f, m1 = 1e30f;
+        w.bit[0] = w.bit[1] = -1;
+        for (int i = 5; i < flip_end; ++i) {
+          const float d = std::fabs(cv[kPreambleChips + 2 * i] - cv[kPreambleChips + 2 * i + 1]);
+          if (d < m0) {
+            m1 = m0;
+            w.bit[1] = w.bit[0];
+            m0 = d;
+            w.bit[0] = i;
+          } else if (d < m1) {
+            m1 = d;
+            w.bit[1] = i;
+          }
+        }
       }
       // Remember the most promising phase that failed, for step 3b.
       if (score == 0 && signal - quiet > seq_quality) {
@@ -1132,9 +1191,76 @@ void Demodulator::scan(bool final) {
         }
       }
     }
+    // Weak-bit flips: the failed phases, clearest preamble first; the
+    // weakest bit alone, then the second weakest, then both. Accepted only
+    // for a known address (see DemodConfig::weak_bits).
+    if (best.score == 0 && n_weak > 0) {
+      for (int a = 1; a < n_weak; ++a) {
+        for (int b = a; b > 0 && weak[b].quality > weak[b - 1].quality; --b) std::swap(weak[b], weak[b - 1]);
+      }
+      // A start one or two samples before the true one often reads two
+      // bits wrong, one where no flip reaches (format bits, DF11's last
+      // seven); a flip there would take the frame away from the start that
+      // reads it right, or give it a wrong interrogator code. So flips are
+      // tried only where the preamble fits best: if a start within the
+      // next microsecond fits better, that start reads the frame (and
+      // flips there if it must).
+      bool later_fits_better = false;
+      const auto ahead = static_cast<std::ptrdiff_t>(std::ceil(spu_));
+      for (std::ptrdiff_t dt = 1; dt <= ahead && !later_fits_better; ++dt) {
+        for (int p = 0; p < im.phases && !later_fits_better; ++p) {
+          float psum = 0.0f, qsum = 0.0f;
+          for (int c : kPulseChips) psum += im.chip(m, t + dt, p, c);
+          for (int c : kQuietChips) qsum += im.chip(m, t + dt, p, c);
+          later_fits_better = psum / (4.0f * chip_len) - qsum / 12.0f > weak[0].quality;
+        }
+      }
+      if (later_fits_better) n_weak = 0;
+      const std::uint64_t now = base_ + static_cast<std::uint64_t>(t);
+      for (int k = 0; k < n_weak && best.score == 0; ++k) {
+        Weak& w = weak[k];
+        const std::uint32_t* tab = w.bits == 56 ? im.syn56 : im.syn112;
+        const unsigned wdf = w.bytes[0] >> 3;
+        const int tries = cfg_.weak_bits == 1 ? 1 : 3;
+        for (int c = 0; c < tries; ++c) {
+          const int f0 = c == 1 ? w.bit[1] : w.bit[0];
+          const int f1 = c == 2 ? w.bit[1] : -1;
+          if (f0 < 0 || (c == 2 && f1 < 0)) continue;
+          std::uint8_t fb[14];
+          std::memcpy(fb, w.bytes, sizeof fb);
+          std::uint32_t syn = w.syn ^ tab[f0];
+          fb[f0 / 8] = static_cast<std::uint8_t>(fb[f0 / 8] ^ (0x80u >> (f0 % 8)));
+          if (f1 >= 0) {
+            syn ^= tab[f1];
+            fb[f1 / 8] = static_cast<std::uint8_t>(fb[f1 / 8] ^ (0x80u >> (f1 % 8)));
+          }
+          std::uint32_t addr = syn;
+          bool ok = false;
+          if (wdf == 17 || wdf == 18 || wdf == 11) {
+            addr = std::uint32_t{fb[1]} << 16 | std::uint32_t{fb[2]} << 8 | fb[3];
+            ok = syn == 0 && im.addresses.contains(addr, now, im.ttl);
+          } else {
+            ok = im.addresses.contains(syn, now, im.ttl);
+          }
+          if (!ok) continue;
+          best.score = 2;
+          best.phase = w.phase;
+          best.signal = w.signal;
+          std::memcpy(best.bytes, fb, sizeof fb);
+          best.bits = w.bits;
+          best.icao = addr;
+          best.corrected = -1;
+          best.flipped[0] = f0;
+          best.flipped[1] = f1;
+          best.margin = 0.0f;
+          break;
+        }
+      }
+    }
     if (best.score == 0) {
       ++stats_.bad_crc;
       if (saw_unknown_address) ++stats_.unknown_address;
+      if (saw_fix_unknown) ++stats_.fix_unknown;
       continue;
     }
 
@@ -1444,14 +1570,18 @@ void Demodulator::scan(bool final) {
       f.snr_db = noise > 0 && amplitude > 0 ? 20.0f * std::log10(static_cast<float>(amplitude) / noise) : 99.0f;
       f.margin = best.margin;
       f.corrected_bit = static_cast<std::int8_t>(best.corrected);
+      f.flipped_bits[0] = static_cast<std::int8_t>(best.flipped[0]);
+      f.flipped_bits[1] = static_cast<std::int8_t>(best.flipped[1]);
+      if (best.flipped[0] >= 0) ++stats_.weak_flipped;
       ++stats_.frames;
       ++stats_.by_df[f.df];
       if (best.corrected >= 0) ++stats_.corrected;
       if (echo_delay > 0) ++stats_.retimed;
       im.last_pos = pos_out;
     }
-    // A verified DF11/17/18 address makes Address/Parity replies from it acceptable.
-    if (best.score >= 2) im.addresses.add(best.icao, base_ + static_cast<std::uint64_t>(t));
+    // A verified DF11/17/18 address makes Address/Parity replies from it
+    // acceptable; a repaired or flipped frame (score 2) never does.
+    if (best.score >= 3) im.addresses.add(best.icao, base_ + static_cast<std::uint64_t>(t));
     // Resume shortly before the message's end: the next reply's preamble
     // may overlap its last microseconds (a busy channel). Less than the
     // shortest message, so the same message is never found twice.

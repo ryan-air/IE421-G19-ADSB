@@ -35,11 +35,14 @@ void to_complex(const std::uint8_t* data, std::size_t n, SampleFormat f, float* 
         out[k] = static_cast<float>(static_cast<std::int8_t>(data[k])) * (1.0f / 128.0f);
       return;
     case SampleFormat::kCs16:
+    case SampleFormat::kSc16q11: {
+      const float scale = f == SampleFormat::kSc16q11 ? 1.0f / 2048.0f : 1.0f / 32768.0f;
       for (std::size_t k = 0; k < 2 * n; ++k) {
         const auto v = static_cast<std::int16_t>(static_cast<std::uint16_t>(data[2 * k] | data[2 * k + 1] << 8));
-        out[k] = static_cast<float>(v) * (1.0f / 32768.0f);
+        out[k] = static_cast<float>(v) * scale;
       }
       return;
+    }
     case SampleFormat::kCf32:
       std::memcpy(out, data, 8 * n);
       for (std::size_t k = 0; k < 2 * n; ++k)

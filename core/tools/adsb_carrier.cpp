@@ -43,7 +43,8 @@ void usage() {
   std::fprintf(stderr,
                "usage: adsb-carrier INPUT [options] (CSV on stdout)\n"
                "  INPUT                 NAME.sigmf-data / NAME.sigmf-meta, a raw IQ file, or - (stdin)\n"
-               "  --format F            cu8 | cs8 | cs16 | cf32 (raw input; SigMF gives it)\n"
+               "  --format F            cu8 | cs8 | cs16 | sc16q11 | cf32 (raw input; SigMF gives it;\n"
+               "                        sc16q11 = 12-bit values in 16 bits, readsb SC16Q11)\n"
                "  --rate HZ             sample rate (raw input; default 2.4e6)\n"
                "  --center HZ           tuned frequency (default: SigMF core:frequency, else 1090e6)\n"
                "  --receiver LAT,LON[,ALT_M]  receiver antenna (default: the SigMF adsb:receiver)\n"

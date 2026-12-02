@@ -78,6 +78,26 @@ All timestamps are taken inside one container, so every probe shares one clock.
 
 So the two decoders agree position for position; the difference is readsb's single-bit repair, which the new decoder leaves out by default. `FIX=1 bench/legacy/compare-positions.sh 1000 60 7` runs the new decoder with `--fix` (single-bit repair of DF17/18; results in `positions-n1000-fix/`): it then has 0.9994 of readsb's positions; what remains is mostly readsb printing unchanged positions again, and frames with a wrong format bit, which are never repaired.
 
+#### On real traffic
+
+`REC=FILE.adsbrec RECEIVER=LAT,LON FIX=1 bench/legacy/compare-positions.sh` does the same with an existing recording, such as an hour imported from the professor's capture with `adsb-beast-import` (receiver 41.878, −87.647). It is fed to readsb at 1×, so it takes as long as the recording. **Keep the machine awake and the lid open:** a sleep or a closed lid stalls the feeder (`feed.json` `max_lateness_ms`), readsb then drops input ("not enough CPU"), and its side is wrong from there on. `compare_positions.py` warns about it, and `--window FROM:TO` (seconds into the recording) restricts both scripts to a clean stretch. Two runs gave identical numbers over the same stretch.
+
+`compare_fields.py DIR DECODE.jsonl --window FROM:TO` (with `adsb-decode t.adsbrec --fix -o DECODE.jsonl`) compares every other field readsb prints. readsb fills each SBS line from the message it just decoded, not from its track, so this is a decoder comparison: each SBS line is matched to one frame of that aircraft in the second before readsb's output (no frame twice: the earliest unmatched one that agrees on every field the line printed, else the one carrying most of them), and its values are compared with that frame's; with `--fix`, surface speeds are read from the repaired frame. Three readsb habits are modelled: its airborne ground speed is `sqrtf(ns² + ew² + 0.5)`; at 0 kt that is still above 0, so it prints a track of 0°; and its surface speed is the middle of the movement code's interval, where ours is the lower bound.
+
+Evening hour of 2026-11-19 (17:24–18:24 local, 2.0 M frames), seconds 30–2,460 (the rest of that run was spoiled by a host sleep), track engine with readsb's CPR windows and source rules, `--fix`:
+
+| | |
+|---|---|
+| Fields readsb printed: callsign, altitude, ground speed, track, vertical rate, squawk | 1,153,351, **all equal** (100.0000%) |
+| Positions: new decoder / readsb SBS `MSG,2` + `MSG,3` | 140,553 / 142,568 |
+| Matched one to one | 140,454 |
+| Ours that readsb also has | **99.93%**. The 99 others: 43 surface positions before readsb's first fix of that aircraft (ours also decodes surface frames against the receiver, readsb only against the aircraft's own position), 15 within 2 m of a readsb position another of ours took, 41 surface or airborne not classified further |
+| readsb's that we also have (readsb's 1,787 reprints of a position we sent once left out) | **99.77%** of 140,781. Of the 327 others, 322: our track expired after 60 s without frames and has no position yet, while readsb decodes lone frames against the aircraft's previous position for up to 10 minutes; 5 unexplained |
+
+Before readsb's CPR rules were ported (fixed 10 s / 25 s pair windows, local decoding against a position at most 60 s old, no source ranking) the same stretch gave 99.91% and 99.18%: readsb pairs airborne frames up to 19 s × 500 kt / ground speed apart (at most 30 s), and surface frames up to 50 s at 25 kt or less.
+
+**GNSS height.** Positions with GNSS height (TC 20–22) carry it in the same 12-bit field as barometric altitude. readsb and our decoder read it with the 25 ft encoding; pyModeS 3.7 reads it as whole metres. On the first day of the capture (64 such frames): during smooth climbs the 25 ft reading steps 500, 525, 550 … 650 ft while the metres reading goes 406, 410, 413, 416, 472 ft (steps of 3–4 ft, then 56 ft, where the Q bit sits); and for the one aircraft that also sent barometric altitude and its GNSS–baro difference, the 25 ft reading is within 75–325 ft of baro + difference, the metres reading 628 ft or more off. The 25 ft encoding is right.
+
 Finally the recording is replayed through the new pipeline's core alone (`adsb-replay --pipeline --speed 1 --busy-wait`: no network, no readsb), for context.
 
 ## Caveats

@@ -389,6 +389,12 @@ Check the report's host-stall warning first: if the core replay's release lag p9
 ```bash
 bench/legacy/compare-positions.sh 1000 60 7           # AIRCRAFT SECONDS SEED (default 300 90 5)
 FIX=1 bench/legacy/compare-positions.sh 1000 60 7     # new decoder with single-bit repair
+# real traffic: one hour of the professor's capture at 1x (keep the machine awake, lid open)
+core/build/release/tools/adsb-beast-import CAPTURE.beast -o eve.adsbrec --receiver 41.878,-87.647 --from 7.4 --hours 1
+REC=eve.adsbrec RECEIVER=41.878,-87.647 FIX=1 bench/legacy/compare-positions.sh
+python3 bench/legacy/compare_positions.py bench/legacy/out/positions-eve-fix --window 30:3600
+core/build/release/tools/adsb-decode eve.adsbrec --fix -o eve.jsonl
+python3 bench/legacy/compare_fields.py bench/legacy/out/positions-eve-fix eve.jsonl --window 30:3600
 ```
 
 About a minute plus the duration, in the bench image. Output: `bench/legacy/out/positions-n<N>/summary.txt` (`positions-n<N>-fix/` with `FIX=1`). Expected at 1,000 aircraft, 60 s, seed 7: new decoder 84,495 positions vs readsb `MSG,3` + `MSG,2` 84,797 (0.36% fewer), 0 unexplained differences; with `FIX=1`, 0.9994 of readsb's positions.

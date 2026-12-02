@@ -1,5 +1,7 @@
 import importlib.util
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -10,6 +12,15 @@ spec.loader.exec_module(compare_iq)
 
 
 class ComparisonTest(unittest.TestCase):
+    def test_truth_scorer_loads_by_path_without_pythonpath(self):
+        scorer = Path(__file__).resolve().with_name("iq-score.py")
+        subprocess.run(
+            [sys.executable, "-I", "-c",
+             "import runpy, sys; assert runpy.run_path(sys.argv[1])['parse_beast'](b'') == []",
+             str(scorer)],
+            check=True,
+        )
+
     def test_alignment_and_one_to_one_matching(self):
         anchors = {f"8D{i:026X}": [(100 * i, 64)] for i in range(1, 4)}
         reference = {**anchors, "28" + "00" * 6: [(500, 2), (530, 32), (700, 255)]}

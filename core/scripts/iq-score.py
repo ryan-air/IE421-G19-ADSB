@@ -45,11 +45,18 @@ downlink format. --require checks thresholds and exits 1 if one fails:
 
 import argparse
 import collections
+import importlib.util
 import json
+from pathlib import Path
 import re
 import sys
 
-from beast_frames import parse_beast
+# The IQ shell checks also load this CLI by file path, with no scripts
+# directory on sys.path. Resolve its sibling relative to this file.
+_beast_spec = importlib.util.spec_from_file_location("beast_frames", Path(__file__).with_name("beast_frames.py"))
+_beast = importlib.util.module_from_spec(_beast_spec)
+_beast_spec.loader.exec_module(_beast)
+parse_beast = _beast.parse_beast
 
 BANDS = [(-99, 0), (0, 5), (5, 10), (10, 15), (15, 20), (20, 30), (30, 99)]
 

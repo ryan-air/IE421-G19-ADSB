@@ -496,7 +496,7 @@ cd core
 scripts/check-carrier.sh build/release
 ```
 
-11 checks on generator scenarios with known offsets, drifts, Doppler and receiver error. **CI:** step *Carrier frequency* in job `iq`.
+15 checks on generator scenarios with known offsets, drifts, Doppler and receiver error, including a one-sided tail of high transponders. **CI:** step *Carrier frequency* in job `iq`.
 
 | Result (60 aircraft, 60 s, 2.4 MS/s, receiver +12 ppm known) | Source | Where measured |
 |---|---|---|

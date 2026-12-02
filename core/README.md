@@ -417,21 +417,22 @@ How far is each aircraft's transmitter from 1090 MHz, and how much does it drift
   The fit's residuals give a standard error (over the effective number of samples). `coherence` (1 = one clean carrier across the message) flags collisions and transmitters whose phase jumps between pulses. ADC-clipped samples are left out; `adsb-carrier` marks them before it removes the DC offset, which would otherwise move them below the clip level. A fit that moves more than two grid steps from the grid's peak is rejected.
 - **Per recording** ([`adsb-carrier`](tools/adsb_carrier.cpp)): demodulates, estimates every frame, runs the frames through the track engine, and computes each message's Doppler from the aircraft's decoded position (moved forward from its last accepted fix, changed or not, with its velocity) and velocity. Output is one CSV row per frame; the centre frequency comes from the SigMF metadata. About 12–23× real time at 2.4 MS/s on one core.
 - **The study** ([`carrier-study.py`](scripts/carrier-study.py)):
-  - **Receiver error:** given (`--rx-ppm`, a GPS-disciplined or calibrated receiver), or estimated as the value that makes the mean aircraft offset zero (good only to about 100 kHz / √N, and printed with its standard error).
+  - **Receiver error:** given (`--rx-ppm`, a GPS-disciplined or calibrated receiver), or estimated from the aircraft (printed with a bootstrap standard error). The default (`--rx-estimate shorth`) puts the centre of the main group of aircraft at zero offset: the shortest interval holding half of the aircraft's mean offsets locates it, then the median of every aircraft within 2.5 σ of it (σ from that interval's width). Real fleets have a one-sided tail of high transponders, which pulls a plain mean (`--rx-estimate mean`, the old default) off; see *Real capture* below.
   - **Receiver drift** (`--rx-drift BIN_S`, a receiver warming up): alternating least squares with each aircraft's own offset and drift, and one receiver value per time bin. It is measured from t = 0, so a given or estimated ppm is the LO error at the start. The population's mean drift is taken as zero. Without receiver drift the option only adds noise.
   - **Per aircraft:** offset, drift with its standard error, residual spread, and Allan deviation at 1–50 s, of the offsets and of the residuals after the drift fit.
   - **Groups:** by emitter category and by type (`--types`: a CSV, or `ads/aircraft-types-by-hex.json` for the FAA class of US registrations).
   - **Ground truth:** `--truth` scores it all against the generator.
 
-[`scripts/check-carrier.sh`](scripts/check-carrier.sh) (CI job `iq`, 11 checks), generator scenarios:
+[`scripts/check-carrier.sh`](scripts/check-carrier.sh) (CI job `iq`, 15 checks), generator scenarios:
 
 | Scenario | Result |
 |---|---|
 | 60 aircraft, 60 s, 2.4 MS/s cu8, receiver +12 ppm known | per message: error p50 23 Hz, p95 117 Hz; reported sigma right (\|err/σ\| p50 0.75; 0.67 = exact); Doppler error p50 0.4 Hz, p95 2.5 Hz. Per aircraft: offset error p50 6 Hz, p90 11 Hz; drift error p50 0.08 Hz/s |
-| The same, receiver ppm estimated from the aircraft | +27.8 ± 12.4 ppm (true +12): the aircraft's own scatter (σ ≈ 100 kHz) limits it; differences between aircraft keep their 6 Hz |
+| The same, receiver ppm estimated from the aircraft | main group (default) +13.3 ± 23.0 ppm, mean +28.6 ± 12.7 ppm (true +12): the generator's symmetric σ = 100 kHz scatter limits both, and on it the main-group estimate is the noisier one; differences between aircraft keep their 6 Hz |
 | Offsets up to ±1 MHz (σ 500 kHz) at 2.4 MS/s | measured (largest 0.9 MHz), same per-aircraft precision |
 | LO drifting 0.02 ppm/s (22 Hz/s) for 120 s | without `--rx-drift`, every drift is 22 Hz/s off; with `--rx-drift 10`: receiver drift 0.01996 ppm/s found, aircraft drifts within 0.04 Hz/s, offsets within 3 Hz of each other plus a common 10 Hz from extrapolating the receiver drift back to t = 0 |
 | Transmitters within 1 kHz, receiver +50 ppm drifting 0.005 ppm/s | the ppm at t = 0 estimated from the aircraft within 0.3 ppm (a sign or timing error in the ppm would show here) |
+| The same with every third aircraft moved up by 5–200 kHz (a one-sided tail) | main group: within 0.3 ppm, all 15 moved aircraft left out of the group; the mean is pulled ≥ 10 ppm off |
 | 6 MS/s cs16, a reflector 12 dB down, DC offset | multipath is the largest error: 92 Hz per message, and not in the reported sigma; aircraft offsets still within 15 Hz (their geometry changes) |
 
 Findings that matter for the real study:
@@ -439,6 +440,8 @@ Findings that matter for the real study:
 - **Phase coherence is assumed.** A transmitter whose phase jumps between pulses (old cavity-oscillator transponders) has coherence < 0.5 in the unit test. Such aircraft are listed as "mostly incoherent", not measured.
 - **The receiver's crystal limits absolute offsets:** an RTL-SDR at 1 ppm is 1.09 kHz off. Aircraft-to-aircraft differences and drifts don't need a reference. Absolute offsets better than ~10 ppm / √(N/60) need a GPS-disciplined receiver or a known reference signal.
 - `--lo-drift` on `adsb-iqsynth` (new) drifts only the LO. The sample clock's drift would shift every sample position, and the truth assumes they are fixed.
+
+**Real capture** (the professor's, 2026-11-30: 13.5 min, SC16Q11 at 2.4 MS/s, receiver locked to a reference; he measured it −0.078…−0.080 ppm against an ATSC pilot from Willis Tower at 530 MHz, "IIRC" locked, not guaranteed): with `--rx-ppm -0.079`, 75 of 105 aircraft (≥ 100 messages) form a group at a median of +3.6 kHz (σ 13.5 kHz, drift p50 0.45 Hz/s) and 30 a tail at +33…+224 kHz (28 of them airliners, drift p50 1.24 Hz/s), none below −30 kHz. Estimated from the aircraft instead: main group +0.02 ± 1.95 ppm, mean −25.9 ± 4.3 ppm. The main group landing on 1090.000 MHz with an independent reference is evidence that the reference holds. 30 aircraft were mostly incoherent. What the tail is (older transponder oscillators?) is open.
 
 On a real recording (an RTL-SDR at 2.4 MS/s; keep the gain below clipping):
 

@@ -484,7 +484,8 @@ step_legacy() {
 # Transponder frequency study (plan 22.5): a recording at 1090 MHz, every
 # message's carrier frequency (adsb-carrier), then per aircraft
 # (carrier-study.py). The receiver's own error is estimated from the
-# aircraft (an RTL-SDR's crystal is not a reference) and its drift removed.
+# main group of aircraft (an RTL-SDR's crystal is not a reference) and its
+# drift removed.
 step_carrier() {
   set -e
   local work="$OUT/carrier" secs="$SDR_SECONDS" input fmt_args=()
@@ -537,7 +538,7 @@ print(f"frames with clipped samples: {clipped} of {len(rows)} ({100 * share:.1f}
 if share > 0.05:
     print("WARNING: more than 5% of the frames clip: lower --sdr-gain")
 EOF2
-  echo "## carrier-study.py (receiver ppm estimated from the aircraft, drift removed in 10 s bins)"
+  echo "## carrier-study.py (receiver ppm from the main group of aircraft, drift removed in 10 s bins)"
   local study=(python3 "$CORE/scripts/carrier-study.py" "$work/messages.csv" --rx-drift 10
                --types "$ROOT/ads/aircraft-types-by-hex.json")
   "${study[@]}" --aircraft-out "$work/aircraft.csv" | tee "$work/study.txt"

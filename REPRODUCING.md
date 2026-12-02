@@ -460,6 +460,42 @@ python3 scripts/iq-score.py /tmp/scene.sigmf-meta /tmp/scene.beast
 | Messages vs readsb: busy 6,332 / 6,257; weak signals 1,136 / 1,029 (+10%); impairments 2,462 / 2,391; multipath 1,364 / 1,134; starts within 0.14 samples (readsb 0.54) | core/README.md *Demodulator* | Machine-independent (readsb varies ~0.5% run to run) |
 | Speed, one thread, 2.4 MS/s, 40 s busy: 6.07 ns/sample (69× real time); readsb 5.35 ns on the same laptop | same | Laptop (A/B alternated, medians). **Benchmark host**; the plan's target is ≤ 10 cycles/sample on AVX2. Not in `bench/lab/run.sh` yet |
 
+### Real IQ demodulator comparison
+
+Run from the repository root with a raw 2.4 MS/s capture and the pinned
+readsb binary built above. Keep captures and run output under an ignored
+directory or outside the repository.
+
+```bash
+python3 core/scripts/compare-iq.py /path/to/capture.iq \
+  --format sc16q11 --demod core/build/release/tools/adsb-demod \
+  --readsb /tmp/readsb/readsb --start 0 --duration 60 \
+  --out core/build/real-iq/first-minute
+```
+
+Use `cu8` for unsigned 8-bit samples, `cs16` for full-scale signed 16-bit
+little-endian samples, and `sc16q11` for signed Q11 samples stored in 16-bit
+little-endian words. If the C++ build lacks `sc16q11`, the comparison uses
+`cs16` for C++ on the same words and records the fallback. Signal bands
+always use the readsb signal byte. The harness adds half a second of silence
+at either end of readsb's input to start and flush its local TCP output,
+and verifies the sample and message totals in readsb's log. The reported
+clock alignment accounts for the leading padding.
+
+The output directory must be new. `comparison.json` includes the source
+window, decoder commands, Beast timestamp alignment, and counts overall,
+by downlink format, and by reference signal band. `comparison.md` contains
+the report table. Each frame on either side can match once. The default
+gate is 90% of **readsb's frames recovered**.
+Candidate-only frames can be genuine extra decodes, timing differences, or
+incorrect decodes. The command exits 1 below the gate and 2 if it cannot
+verify the run or align the timestamps.
+
+Use separate output directories for additional windows. For a third
+implementation, pass `--matlab-beast FILE` with the Beast output from the
+[MATLAB adapter](bench/matlab/README.md) on the exact same unpadded IQ window.
+The MATLAB comparison covers DF17 and reports a separate result.
+
 ### IQ into the live pipeline
 
 ```bash

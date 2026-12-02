@@ -49,44 +49,9 @@ import json
 import re
 import sys
 
+from beast_frames import parse_beast
+
 BANDS = [(-99, 0), (0, 5), (5, 10), (10, 15), (15, 20), (20, 30), (30, 99)]
-
-
-def parse_beast(data):
-    """(timestamp, HEX) for every Mode S frame in a Beast byte stream.
-
-    A frame starts at a 0x1A that is not an escape: inside frames a data
-    byte 0x1A is sent twice. The stream is first split into frames on those
-    starts, whatever their type (status frames 0x34 and others included), so
-    a doubled 0x1A inside any frame can never be taken for a frame start.
-    Only types 0x31 (Mode A/C), 0x32 (Mode S short) and 0x33 (long) with a
-    complete body are returned.
-    """
-    lengths = {0x31: 2, 0x32: 7, 0x33: 14}
-    out, i, n = [], 0, len(data)
-    frame = None  # [type, unescaped body] of the frame being collected
-
-    def finish(f):
-        if f and f[0] in lengths and len(f[1]) == 7 + lengths[f[0]]:
-            out.append((int.from_bytes(f[1][:6], "big"), f[1][7:].hex().upper()))
-
-    while i < n:
-        c = data[i]
-        if c == 0x1A:
-            if i + 1 < n and data[i + 1] == 0x1A:
-                if frame is not None:
-                    frame[1].append(0x1A)  # escaped data byte
-                i += 2
-                continue
-            finish(frame)
-            frame = [data[i + 1], bytearray()] if i + 1 < n else None
-            i += 2
-            continue
-        if frame is not None:
-            frame[1].append(c)
-        i += 1
-    finish(frame)
-    return out
 
 
 def load(meta_path, decoded_path):

@@ -14,7 +14,8 @@
 #   * busy airspace (150 aircraft), cu8 and cs16: clean messages at 15-30 dB
 #     SNR >= 98%, no false DF17, few other false decodes, every start within
 #     half a sample of the truth
-#   * weak signals (noise figure 22 dB): at least as many messages as readsb
+#   * weak signals (noise figure 22 dB): at least as many messages as readsb;
+#     weak-bit flips add messages over --weak-bits 0
 #   * receiver impairments (40 ppm, DC offset, IQ imbalance) and strong
 #     multipath still decode; under multipath the false decodes are echoes
 #   * echoes (step 6): frames decoded from an echo take their direct path's
@@ -190,6 +191,19 @@ if [[ -f "$WORK/weak.readsb.json" ]]; then
 fi
 python3 "$SCORE" "$WORK/weak.sigmf-meta" "$WORK/weak.ours" --require "false17<=0" --require "false<=30" >/dev/null &&
   ok "weak: no false DF17, few false decodes" || bad "weak: false decodes"
+# Weak-bit flips (default 1): against --weak-bits 0 they add matched
+# messages and no false decode.
+"$DEMOD" "$WORK/weak.sigmf-meta" --weak-bits 0 --beast "$WORK/weak.w0" 2>/dev/null
+python3 "$SCORE" "$WORK/weak.sigmf-meta" "$WORK/weak.w0" --json >"$WORK/weak.w0.json"
+if python3 - "$WORK/weak.w0.json" "$WORK/weak.ours.json" <<'PYCHK'
+import json, sys
+a, b = (json.load(open(p)) for p in sys.argv[1:3])
+ma, mb = a["timing"]["matched"], b["timing"]["matched"]
+print(f"    weak-bit flips: matched {ma} -> {mb}, false {a['false']} -> {b['false']}")
+sys.exit(0 if mb > ma and b["false"] <= a["false"] else 1)
+PYCHK
+then ok "weak: weak-bit flips add messages and no false decode"
+else bad "weak: weak-bit flips"; fi
 
 echo "== impairments and multipath"
 scenario imp cu8 UC8 --aircraft 100 --duration 6 --tail 1 --seed 12 --ppm 40 --dc 0.01,-0.01 --iq-imbalance 0.05,3

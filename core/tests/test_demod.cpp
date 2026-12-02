@@ -12,6 +12,7 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <set>
 #include <vector>
 
 #include "adsb/common/hash.hpp"
@@ -95,8 +96,10 @@ std::vector<std::uint8_t> as_bytes(const std::vector<float>& iq, SampleFormat f)
     switch (f) {
       case SampleFormat::kCu8: out[i] = static_cast<std::uint8_t>(std::lround(v * 127.5 + 127.5)); break;
       case SampleFormat::kCs8: out[i] = static_cast<std::uint8_t>(static_cast<std::int8_t>(std::lround(v * 127.0))); break;
-      case SampleFormat::kCs16: {
-        const auto s = static_cast<std::uint16_t>(static_cast<std::int16_t>(std::lround(v * 32767.0)));
+      case SampleFormat::kCs16:
+      case SampleFormat::kSc16q11: {
+        const double fs = f == SampleFormat::kSc16q11 ? 2047.0 : 32767.0;
+        const auto s = static_cast<std::uint16_t>(static_cast<std::int16_t>(std::lround(v * fs)));
         out[2 * i] = static_cast<std::uint8_t>(s & 0xFF);
         out[2 * i + 1] = static_cast<std::uint8_t>(s >> 8);
         break;
@@ -195,6 +198,9 @@ TEST(Demod, ParsesFormatNames) {
   EXPECT_TRUE(parse_format("ci8", f) && f == SampleFormat::kCs8);
   EXPECT_TRUE(parse_format("ci16_le", f) && f == SampleFormat::kCs16);
   EXPECT_TRUE(parse_format("cf32_le", f) && f == SampleFormat::kCf32);
+  EXPECT_TRUE(parse_format("sc16q11", f) && f == SampleFormat::kSc16q11);
+  EXPECT_TRUE(parse_format("SC16Q11", f) && f == SampleFormat::kSc16q11);
+  EXPECT_EQ(bytes_per_sample(SampleFormat::kSc16q11), 4u);
   EXPECT_FALSE(parse_format("ci16_be", f));
   EXPECT_EQ(bytes_per_sample(SampleFormat::kCs16), 4u);
 }
@@ -222,6 +228,22 @@ TEST(Demod, RejectsBadConfigurations) {
   EXPECT_TRUE(bad([](DemodConfig& c) { c.first_arrival_match = 0; }));
   EXPECT_TRUE(bad([](DemodConfig& c) { c.first_arrival_match = 1.5; }));
   EXPECT_TRUE(bad([](DemodConfig& c) { c.duplicate_window_us = -1; }));
+  EXPECT_TRUE(bad([](DemodConfig& c) { c.weak_bits = -1; }));
+  EXPECT_TRUE(bad([](DemodConfig& c) { c.weak_bits = 3; }));
+}
+
+// SC16Q11 (readsb's name): 12-bit ADC values in 16-bit words, full scale
+// 2048, so a pulse at half of full scale reads 0.5, not 1/32 of it.
+TEST(Demod, Sc16q11IsTwelveBitFullScale) {
+  std::vector<std::uint8_t> b(4);
+  const std::int16_t i = 1024, q = 0;
+  std::memcpy(b.data(), &i, 2);
+  std::memcpy(b.data() + 2, &q, 2);
+  float m16 = 0, m12 = 0;
+  magnitudes(b.data(), 1, SampleFormat::kCs16, Magnitude::kExact, &m16);
+  magnitudes(b.data(), 1, SampleFormat::kSc16q11, Magnitude::kExact, &m12);
+  EXPECT_FLOAT_EQ(m16, 1024.0f / 32768.0f);
+  EXPECT_FLOAT_EQ(m12, 0.5f);
 }
 
 // ---------------------------------------------------------------------------
@@ -281,7 +303,7 @@ TEST(Demod, EveryFormatGivesTheSameFrames) {
   const auto iq = render(bursts, 2.4e6, 2400 * 2, 0.01);
   const auto ref = demod_all(as_bytes(iq, SampleFormat::kCf32), SampleFormat::kCf32, DemodConfig{});
   ASSERT_EQ(ref.size(), 6u);
-  for (SampleFormat f : {SampleFormat::kCu8, SampleFormat::kCs8, SampleFormat::kCs16}) {
+  for (SampleFormat f : {SampleFormat::kCu8, SampleFormat::kCs8, SampleFormat::kCs16, SampleFormat::kSc16q11}) {
     const auto got = demod_all(as_bytes(iq, f), f, DemodConfig{});
     ASSERT_EQ(got.size(), ref.size()) << format_name(f);
     for (std::size_t i = 0; i < got.size(); ++i) {
@@ -361,25 +383,44 @@ TEST(Demod, ADf17AddressAlsoCounts) {
 // ---------------------------------------------------------------------------
 
 TEST(Demod, FixesOneWrongBitOnlyWhenAsked) {
+  const Frame known = adsb::modes::encode_df11(0x4B1612, 5);
   const Frame good = position_frame(0x4B1612, 3);
   Frame bad = good;
   bad.bytes[5] ^= 0x10;  // bit 43
-  const auto iq = render({{bad, 40, 0.3}}, 2.4e6, 1200, 0.01);
+  const auto iq = render({{known, 40, 0.3}, {bad, 200, 0.3}}, 2.4e6, 1200, 0.01);
   DemodStats st;
-  EXPECT_TRUE(demod_floats(iq, DemodConfig{}, &st).empty());
+  EXPECT_EQ(demod_floats(iq, DemodConfig{}, &st).size(), 1u);
   EXPECT_GE(st.bad_crc, 1u);
   DemodConfig fix;
   fix.fix_single_bit = true;
   const auto frames = demod_floats(iq, fix, &st);
-  ASSERT_EQ(frames.size(), 1u);
-  EXPECT_EQ(hex(frames[0]), hex(good));
-  EXPECT_EQ(frames[0].corrected_bit, 43);
+  ASSERT_EQ(frames.size(), 2u);
+  EXPECT_EQ(hex(frames[1]), hex(good));
+  EXPECT_EQ(frames[1].corrected_bit, 43);
   EXPECT_EQ(st.corrected, 1u);
+  EXPECT_EQ(st.fix_unknown, 0u);
 }
 
-// A fixed bit inside the address: the frame reports, and whitelists, the
-// corrected address, not the one received.
+// A repair is trusted only for a known aircraft: one wrong-bit choice among
+// ~100 makes a CRC-valid frame from a made-up address. The dropped frame
+// does not make its address known either.
+TEST(Demod, FixesOnlyFramesOfKnownAircraft) {
+  const Frame good = position_frame(0x4B1612, 3);
+  Frame bad = good;
+  bad.bytes[5] ^= 0x10;  // bit 43
+  const Frame df5 = adsb::modes::encode_df5(0x4B1612, 0x1200);
+  DemodConfig fix;
+  fix.fix_single_bit = true;
+  DemodStats st;
+  EXPECT_TRUE(demod_floats(render({{bad, 40, 0.3}, {df5, 200, 0.3}}, 2.4e6, 1200, 0.01), fix, &st).empty());
+  EXPECT_GE(st.fix_unknown, 1u);  // per scan position: neighbours see it too
+  EXPECT_EQ(st.corrected, 0u);
+}
+
+// A fixed bit inside the address: the frame reports the corrected address,
+// not the one received; a repaired frame never makes an address known.
 TEST(Demod, AFixedAddressBitGivesTheRightAddress) {
+  const Frame known = adsb::modes::encode_df11(0x4B1612, 5);
   const Frame good = position_frame(0x4B1612, 3);
   Frame bad = good;
   bad.bytes[2] ^= 0x08;  // bit 20
@@ -387,12 +428,13 @@ TEST(Demod, AFixedAddressBitGivesTheRightAddress) {
   const Frame df5_wrong = adsb::modes::encode_df5(0x4B1E12, 0x1200);  // the received, wrong address
   DemodConfig fix;
   fix.fix_single_bit = true;
-  const auto frames = demod_floats(render({{bad, 40, 0.3}, {df5_wrong, 200, 0.3}, {df5_right, 300, 0.3}}, 2.4e6, 1200, 0.01), fix);
-  ASSERT_EQ(frames.size(), 2u);
-  EXPECT_EQ(hex(frames[0]), hex(good));
-  EXPECT_EQ(frames[0].icao, 0x4B1612u);
-  EXPECT_EQ(frames[0].corrected_bit, 20);
-  EXPECT_EQ(hex(frames[1]), hex(df5_right));
+  const auto frames = demod_floats(
+      render({{known, 40, 0.3}, {bad, 200, 0.3}, {df5_wrong, 400, 0.3}, {df5_right, 500, 0.3}}, 2.4e6, 1600, 0.01), fix);
+  ASSERT_EQ(frames.size(), 3u);
+  EXPECT_EQ(hex(frames[1]), hex(good));
+  EXPECT_EQ(frames[1].icao, 0x4B1612u);
+  EXPECT_EQ(frames[1].corrected_bit, 20);
+  EXPECT_EQ(hex(frames[2]), hex(df5_right));
 }
 
 // The single-bit fix never touches the format bits. The one way to reach
@@ -413,12 +455,133 @@ TEST(Demod, NeverFixesTheFormatBits) {
   EXPECT_TRUE(demod_floats(render({{df16, 40, 0.3}}, 2.4e6, 1200, 0.01), fix).empty());
 }
 
+// ---------------------------------------------------------------------------
+// Weak-bit flips
+// ---------------------------------------------------------------------------
+
+// Low-SNR copies of real frames: a strong DF11 (when `known`) makes the
+// aircraft known, then 300 DF17 / DF4 / DF11 replies at amplitude 0.05 in
+// noise (sigma 0.01: SNR ~ 14 dB, where single bit errors are common).
+// Returns {frames decoded, frames that are not one that was sent, flipped}.
+struct FlipRun {
+  std::size_t decoded = 0, wrong = 0, flipped = 0, ap = 0;
+  std::size_t marked = 0;     // frames whose flipped_bits are set
+  std::size_t two_bits = 0;   // ... with two bits flipped
+  std::size_t bad_bit = 0;    // flipped bits in the format field or DF11's last 7
+  std::vector<std::pair<std::string, double>> frames;  // hex, start (samples)
+};
+FlipRun flip_run(int weak_bits, bool known) {
+  std::uint32_t icao = 0x4B1612;
+  std::vector<Burst> bursts;
+  std::set<std::string> sent;
+  if (known) {
+    bursts.push_back({adsb::modes::encode_df11(icao, 5), 20.0, 0.3, 0, 0});
+    sent.insert(hex(bursts.back().frame));
+  }
+  for (int k = 0; k < 300; ++k) {
+    // Unknown: every reply from a new, scattered address (consecutive ones
+    // would be one parity bit apart, so a single error would read as a
+    // neighbour that is already known: a real but separate hazard).
+    if (!known) icao = (0x9E3779u * static_cast<std::uint32_t>(k + 1)) & 0xFFFFFFu;
+    const Frame f = k % 3 == 0   ? position_frame(icao, k)
+                    : k % 3 == 1 ? adsb::modes::encode_df4(icao, 30000 + 100 * k)
+                                 : adsb::modes::encode_df11(icao, 5, static_cast<unsigned>(k % 2 ? 0 : 9));
+    sent.insert(hex(f));
+    bursts.push_back({f, 300.0 + 300.0 * k, 0.05, 0.37 * k, 0});
+  }
+  DemodConfig c;
+  c.weak_bits = weak_bits;
+  DemodStats st;
+  const auto frames = demod_floats(render(bursts, 2.4e6, static_cast<std::size_t>(2.4 * (300.0 * 300 + 600)), 0.01, 9), c, &st);
+  FlipRun r;
+  r.decoded = frames.size();
+  for (const auto& f : frames) {
+    if (!sent.count(hex(f))) ++r.wrong;
+    if (f.df == 4) ++r.ap;
+    r.frames.emplace_back(hex(f), f.sample_pos);
+    if (f.flipped_bits[0] < 0) continue;
+    ++r.marked;
+    if (f.flipped_bits[1] >= 0) ++r.two_bits;
+    const int limit = f.df == 11 ? 56 - 7 : 8 * f.len;
+    for (int b : {f.flipped_bits[0], f.flipped_bits[1]}) {
+      if (b != -1 && (b < 5 || b >= limit)) ++r.bad_bit;
+    }
+  }
+  r.flipped = st.weak_flipped;
+  return r;
+}
+
+TEST(Demod, WeakBitFlipsRecoverLowSnrFramesOfAKnownAircraft) {
+  const FlipRun off = flip_run(0, true), one = flip_run(1, true), two = flip_run(2, true);
+  // Measured: 301 sent -> 178 / 196 / 215 decoded, 0 / 18 / 37 flipped.
+  EXPECT_GT(one.decoded, off.decoded + 10);
+  EXPECT_GT(two.decoded, one.decoded + 10);
+  EXPECT_EQ(off.flipped, 0u);
+  EXPECT_GT(one.flipped, 10u);
+  EXPECT_GT(two.ap, off.ap);  // Address/Parity frames are recovered too
+  // No flipped frame is one that was not sent. (The plain reading has 4:
+  // DF11s with an error in the interrogator-code field, which no check can
+  // see; the flips add none.)
+  EXPECT_EQ(one.wrong, off.wrong);
+  EXPECT_EQ(two.wrong, off.wrong);
+  // Every flipped frame says which bits, never in the format field or
+  // DF11's interrogator-code bits; two-bit flips happen with weak_bits 2.
+  EXPECT_EQ(one.marked, one.flipped);
+  EXPECT_EQ(two.marked, two.flipped);
+  EXPECT_EQ(one.two_bits, 0u);
+  EXPECT_GT(two.two_bits, 2u);
+  EXPECT_EQ(one.bad_bit + two.bad_bit, 0u);
+  // Flips only add: every frame the plain reading finds is still found, at
+  // the same start (a flip at an earlier start must not take it).
+  for (const FlipRun* run : {&one, &two}) {
+    std::size_t lost = 0;
+    for (const auto& [h, pos] : off.frames) {
+      bool found = false;
+      for (const auto& [h2, pos2] : run->frames) found = found || (h2 == h && std::fabs(pos2 - pos) < 0.5);
+      if (!found) ++lost;
+    }
+    EXPECT_EQ(lost, 0u);
+  }
+}
+
+// A flipped frame never keeps an address known: after a strong DF11, only
+// low-SNR DF4 replies follow (Address/Parity frames, which never refresh
+// an address themselves); once the address times out, none decodes, even
+// though flips recovered some before.
+TEST(Demod, WeakBitFlipsDoNotKeepAnAddressKnown) {
+  const std::uint32_t icao = 0x4B1612;
+  std::vector<Burst> bursts;
+  bursts.push_back({adsb::modes::encode_df11(icao, 5), 20.0, 0.3, 0, 0});
+  for (int k = 0; k < 300; ++k) bursts.push_back({adsb::modes::encode_df4(icao, 30000 + 100 * k), 300.0 + 300.0 * k, 0.05, 0.37 * k, 0});
+  DemodConfig c;
+  c.weak_bits = 2;
+  c.address_ttl_s = 0.03;
+  DemodStats st;
+  const auto frames = demod_floats(render(bursts, 2.4e6, static_cast<std::size_t>(2.4 * (300.0 * 300 + 600)), 0.01, 9), c, &st);
+  std::size_t before = 0, after = 0;
+  for (const auto& f : frames) (f.sample_pos < 2.4e6 * 0.03 ? before : after) += 1;
+  EXPECT_GT(st.weak_flipped, 3u);
+  EXPECT_GT(before, 20u);
+  EXPECT_EQ(after, 0u);
+}
+
+// The same replies from an aircraft never verified: no flip is accepted
+// (Address/Parity frames do not decode at all, and DF17/DF11 only as read).
+TEST(Demod, WeakBitFlipsNeedAKnownAircraft) {
+  const FlipRun off = flip_run(0, false), two = flip_run(2, false);
+  EXPECT_EQ(two.flipped, 0u);
+  EXPECT_EQ(two.decoded, off.decoded);
+  EXPECT_EQ(two.wrong, off.wrong);
+}
+
 // Noise, silence, a constant carrier, full-scale clipping and a pulse train
 // that is not Mode S: nothing comes out.
 TEST(Demod, NoiseAndJunkGiveNoFrames) {
   DemodConfig fix;
   fix.fix_single_bit = true;
-  for (const DemodConfig& cfg : {DemodConfig{}, fix}) {
+  DemodConfig weak;
+  weak.weak_bits = 2;
+  for (const DemodConfig& cfg : {DemodConfig{}, fix, weak}) {
     DemodStats st;
     EXPECT_TRUE(demod_floats(render({}, 2.4e6, 2'400'000, 0.05, 7), cfg, &st).empty());
     // The filters before the bit reading keep noise cheap (measured: the
@@ -796,21 +959,37 @@ std::string pin_of(const std::vector<DemodFrame>& frames, const DemodStats& st) 
   return adsb::Sha256::hex(sha.finish()).substr(0, 16) + " " + std::to_string(frames.size());
 }
 
+// weak_bits 0 pins the output as it was before weak-bit flips existed.
+DemodConfig no_flips() {
+  DemodConfig c;
+  c.weak_bits = 0;
+  return c;
+}
+
 TEST(DemodScenario, OutputIsPinned) {
   const Scenario sc = scenario(40, 1.0, 33);
   DemodStats st;
-  const auto frames = demod_all(sc.cu8, SampleFormat::kCu8, DemodConfig{}, 0, &st);
+  const auto frames = demod_all(sc.cu8, SampleFormat::kCu8, no_flips(), 0, &st);
   EXPECT_EQ(pin_of(frames, st), "7f3519b88bfb0b0f 183");
+  DemodStats sd;
+  // Here every frame reads without a flip, so the default output is the same.
+  const auto with_flips = demod_all(sc.cu8, SampleFormat::kCu8, DemodConfig{}, 0, &sd);
+  EXPECT_EQ(pin_of(with_flips, sd) + " " + std::to_string(sd.weak_flipped), "7f3519b88bfb0b0f 183 0");
 }
 
 // Weak signals (noise figure 22 dB): many preambles fail the half-bit
-// reading, so the sequence detector decides a good share of the frames.
+// reading, so the sequence detector decides a good share of the frames,
+// and the default weak-bit flip recovers some of the rest.
 TEST(DemodScenario, WeakSignalOutputIsPinned) {
   const Scenario sc = scenario(60, 1.0, 34, 22.0);
   DemodStats st;
-  const auto frames = demod_all(sc.cu8, SampleFormat::kCu8, DemodConfig{}, 0, &st);
+  const auto frames = demod_all(sc.cu8, SampleFormat::kCu8, no_flips(), 0, &st);
   EXPECT_GT(st.sequence_decoded, 5u);
   EXPECT_EQ(pin_of(frames, st), "a65c4e5264a2da9c 48");
+  DemodStats sd;
+  const auto with_flips = demod_all(sc.cu8, SampleFormat::kCu8, DemodConfig{}, 0, &sd);
+  EXPECT_GT(sd.weak_flipped, 0u);
+  EXPECT_EQ(pin_of(with_flips, sd) + " " + std::to_string(sd.weak_flipped), "1a1f09e5cfd5c984 49 1");
 }
 
 // ---------------------------------------------------------------------------

@@ -33,11 +33,14 @@ void usage() {
   std::fprintf(stderr,
                "usage: adsb-demod INPUT [options]\n"
                "  INPUT                 NAME.sigmf-data / NAME.sigmf-meta, a raw IQ file, or - (stdin)\n"
-               "  --format F            cu8 | cs8 | cs16 | cf32 (raw input; SigMF gives it)\n"
+               "  --format F            cu8 | cs8 | cs16 | sc16q11 | cf32 (raw input; SigMF gives it;\n"
+               "                        sc16q11 = 12-bit values in 16 bits, readsb SC16Q11)\n"
                "  --rate HZ             sample rate (raw input; default 2.4e6)\n"
                "  --beast FILE|-        write frames as Beast binary\n"
                "  --raw FILE|-          write frames as text (*HEX;)\n"
-               "  --fix                 correct one wrong bit in DF11/17/18 frames\n"
+               "  --fix                 correct one wrong bit in DF11/17/18 frames (known aircraft only)\n"
+               "  --weak-bits N         when a frame fails, flip its N (0-2) least certain bits;\n"
+               "                        known aircraft only (default 1, 0 = off)\n"
                "  --no-sequence         no sequence detector when the half-bit reading fails\n"
                "  --phases N            fractional starts tried per sample (default 5)\n"
                "  --magnitude M         exact | lut | ambm (default exact; lut is cu8 only)\n"
@@ -128,6 +131,14 @@ int main(int argc, char** argv) {
     else if (a == "--beast") beast_path = next();
     else if (a == "--raw") raw_path = next();
     else if (a == "--fix") cfg.fix_single_bit = true;
+    else if (a == "--weak-bits") {
+      const double v = num();
+      if (!(v >= 0 && v <= 2) || v != std::floor(v)) {
+        std::fprintf(stderr, "adsb-demod: --weak-bits must be 0, 1 or 2\n");
+        return 2;
+      }
+      cfg.weak_bits = static_cast<int>(v);
+    }
     else if (a == "--no-sequence") cfg.sequence_detector = false;
     else if (a == "--phases") {
       const double v = num();
@@ -286,7 +297,11 @@ int main(int argc, char** argv) {
                  static_cast<unsigned long long>(s.samples), static_cast<double>(s.samples) / cfg.sample_rate_hz,
                  cfg.sample_rate_hz / 1e6, adsb::demod::format_name(fmt), static_cast<unsigned long long>(s.frames));
     std::fprintf(stderr, ", %llu of them by the sequence detector", static_cast<unsigned long long>(s.sequence_decoded));
-    if (cfg.fix_single_bit) std::fprintf(stderr, " (%llu with one bit fixed)", static_cast<unsigned long long>(s.corrected));
+    if (cfg.fix_single_bit) {
+      std::fprintf(stderr, " (%llu with one bit fixed; %llu fixable dropped: unknown address)",
+                   static_cast<unsigned long long>(s.corrected), static_cast<unsigned long long>(s.fix_unknown));
+    }
+    if (cfg.weak_bits > 0) std::fprintf(stderr, " (%llu by weak-bit flips)", static_cast<unsigned long long>(s.weak_flipped));
     std::fprintf(stderr, "\n  echoes: %llu frames moved to their direct path, %llu duplicates dropped",
                  static_cast<unsigned long long>(s.retimed), static_cast<unsigned long long>(s.duplicates));
     std::fprintf(stderr, "\n  by format:");

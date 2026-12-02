@@ -91,7 +91,7 @@ void on_signal(int) { g_stop.store(true); }
                "IQ input (our demodulator instead of readsb; README_UPDATES.md §5):\n"
                "  --iq PATH             IQ samples: NAME.sigmf-meta / .sigmf-data (format and rate from the\n"
                "                        metadata), a raw file, or - for stdin; adsb-live stops at its end\n"
-               "  --iq-format F         cu8 | cs8 | cs16 | cf32 (raw input)\n"
+               "  --iq-format F         cu8 | cs8 | cs16 | sc16q11 | cf32 (raw input)\n"
                "  --iq-rate HZ          sample rate (raw input; default 2.4e6)\n"
                "  --iq-block N          samples per block, like an SDR's USB transfer (default 16384)\n"
                "  --iq-buffers N        blocks the IQ ring holds (default 16); when full, blocks are dropped\n"
@@ -103,6 +103,8 @@ void on_signal(int) { g_stop.store(true); }
                "                        (a live receiver on stdin, e.g. rtl_sdr -f 1090e6 -s 2.4e6 - | adsb-live\n"
                "                        --iq - --iq-format cu8 --iq-speed 0 --iq-drop)\n"
                "  --iq-fix              correct one wrong bit in DF11/17/18 frames\n"
+               "  --iq-weak-bits N      when a frame fails, flip its N (0-2) least certain bits; known aircraft\n"
+               "                        only (default 1, 0 = off)\n"
                "  --iq-first-arrival US echoes: a frame whose direct path failed up to US earlier takes its\n"
                "                        time (default 40; 0 = off)\n"
                "  --iq-duplicate-window US  drop copies of a frame within US (long echoes; default 200, 0 = off)\n"
@@ -295,6 +297,14 @@ int main(int argc, char** argv) {
     else if (a == "--fake-unplug-after") fake_opt.unplug_after_bytes = std::strtoull(val().c_str(), nullptr, 10);
     else if (a == "--fake-stall-after") fake_opt.stall_after_bytes = std::strtoull(val().c_str(), nullptr, 10);
     else if (a == "--iq-fix") iq_cfg.demod.fix_single_bit = true;
+    else if (a == "--iq-weak-bits") {
+      const std::string v = val();
+      if (v != "0" && v != "1" && v != "2") {
+        std::fprintf(stderr, "adsb-live: --iq-weak-bits must be 0, 1 or 2\n");
+        return 2;
+      }
+      iq_cfg.demod.weak_bits = v[0] - '0';
+    }
     else if (a == "--iq-first-arrival") iq_cfg.demod.first_arrival_us = std::strtod(val().c_str(), nullptr);
     else if (a == "--iq-duplicate-window") iq_cfg.demod.duplicate_window_us = std::strtod(val().c_str(), nullptr);
     else if (a == "--iq-modeac") iq_cfg.demod.mode_ac = true;
@@ -432,7 +442,7 @@ int main(int argc, char** argv) {
       }
       if (!iq_rate_given) cfg.sample_rate_hz = rate;
     } else if (iq_format.empty() || !adsb::demod::parse_format(iq_format, cfg.format)) {
-      std::fprintf(stderr, "adsb-live: raw --iq input needs --iq-format cu8|cs8|cs16|cf32\n");
+      std::fprintf(stderr, "adsb-live: raw --iq input needs --iq-format cu8|cs8|cs16|sc16q11|cf32\n");
       return nullptr;
     }
     if (!iq_format.empty() && sigmf) {

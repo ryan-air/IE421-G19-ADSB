@@ -64,12 +64,13 @@ enum class SampleFormat : std::uint8_t {
   kCu8,   // unsigned 8-bit I/Q, 127.5 = zero (RTL-SDR, readsb UC8)
   kCs8,   // signed 8-bit
   kCs16,  // signed 16-bit little-endian (readsb SC16)
+  kSc16q11,  // the same layout holding 12-bit values, full scale 2048 (readsb SC16Q11)
   kCf32,  // 32-bit float little-endian, full scale 1.0
 };
 
 [[nodiscard]] std::size_t bytes_per_sample(SampleFormat f) noexcept;  // per complex sample
 [[nodiscard]] const char* format_name(SampleFormat f) noexcept;
-// Accepts cu8/cs8/cs16/cf32 and the SigMF names (ci8, ci16_le, cf32_le).
+// Accepts cu8/cs8/cs16/sc16q11/cf32 and the SigMF names (ci8, ci16_le, cf32_le).
 [[nodiscard]] bool parse_format(const std::string& s, SampleFormat& out) noexcept;
 
 enum class Magnitude : std::uint8_t {
@@ -81,7 +82,7 @@ enum class Magnitude : std::uint8_t {
 [[nodiscard]] const char* magnitude_name(Magnitude m) noexcept;
 
 // Magnitudes of n samples, relative to full scale (cu8 127.5 counts, cs8
-// 128, cs16 32768, cf32 1.0). kLut applies to cu8 only; other formats use
+// 128, cs16 32768, sc16q11 2048, cf32 1.0). kLut applies to cu8 only; other formats use
 // kExact for it.
 void magnitudes(const std::uint8_t* data, std::size_t n, SampleFormat f, Magnitude m, float* out) noexcept;
 
@@ -104,6 +105,19 @@ struct DemodConfig {
   // half-bits (step 3b).
   bool sequence_detector = true;
   bool fix_single_bit = false;      // correct one wrong bit in DF11/17/18
+  // When every phase and the sequence detector fail, flip up to this many
+  // of the least certain bits (smallest |first - second half|) of each
+  // failed phase's reading, one at a time and then together (0-2; 0 =
+  // off), but only where the preamble fits best within the next
+  // microsecond. A flipped frame is accepted only for an address already
+  // known (a verified DF11/17/18 within address_ttl_s): DF17/18 and DF11
+  // need a zero syndrome (DF11 interrogator code 0: other codes after a
+  // flip were mostly code 0 with a parity bit still wrong), Address/Parity
+  // formats the known address. Flipped and fixed frames never make an
+  // address known or keep it known. Default 1: on real IQ one flip added
+  // 3.4% frames and lost none; two added 3.4% more, lost one, and gave the
+  // only Address/Parity altitudes that disagreed with ADS-B.
+  int weak_bits = 1;
   double address_ttl_s = 60.0;      // Address/Parity frames need an address seen this recently
   // Echoes (multipath). A reply can be garbled by its own echo, which
   // arrives a few microseconds later, overlaps it and decodes on its own:
@@ -162,6 +176,8 @@ struct DemodFrame {
   float margin = 0.0f;              // mean |first - second half| / signal over the bits
                                     // (Mode A/C: the smallest distance of a slot from the decision point)
   std::int8_t corrected_bit = -1;   // bit index fixed by fix_single_bit, or -1
+  // Bits flipped by weak_bits (bytes hold the flipped frame), or -1.
+  std::int8_t flipped_bits[2] = {-1, -1};
   // > 0: the decoded copy was an echo this long after the direct path;
   // sample_pos and signal are the direct path's (step 6).
   float echo_delay_us = 0.0f;
@@ -174,6 +190,8 @@ struct DemodStats {
   std::uint64_t preambles = 0;      // positions with at least one phase passing step 2
   std::uint64_t frames = 0;         // frames emitted
   std::uint64_t corrected = 0;      // of which one bit was fixed
+  std::uint64_t weak_flipped = 0;   // ... of which weak bits were flipped (weak_bits)
+  std::uint64_t fix_unknown = 0;    // fixable frames dropped: address not known
   std::uint64_t sequence_decoded = 0;  // ... read by the sequence detector (step 3b)
   std::uint64_t bad_crc = 0;        // preambles whose every phase failed the check
   std::uint64_t unknown_address = 0;  // ... of which an Address/Parity frame had an unseen address

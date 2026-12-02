@@ -163,7 +163,9 @@ check "iq: no block dropped on either line (else the demodulator is slower than 
   "[[ \$(grep -cE ', 0 blocks dropped' '$WORK/q.txt') -eq 2 ]] || { grep -E 'blocks dropped' '$WORK/q.txt'; false; }"
 check "iq: matched copies = frames both demodulators decoded" "[[ $both -gt 100 && $(field "$WORK/q.txt" arbiter multi) -eq $both ]]"
 check "iq: forwarded = the union" "[[ $(field "$WORK/q.txt" arbiter forwarded) -eq $union ]]"
-check "iq: line B's sample clock +20.000 ppm" "grep -q 'rate +20.000 ppm' '$WORK/q.txt'"
+# 0.05 ppm is about two 12 MHz timestamp ticks over this four-second clip.
+check "iq: line B's sample clock within 0.05 ppm of +20 ppm" \
+  "awk '\$1 == \"arb\" && \$2 == \"clock\" && \$7 == \"rate\" { rate = \$8 + 0; ok = (rate >= 19.95 && rate <= 20.05) } END { exit !ok }' '$WORK/q.txt'"
 check "live: line B on line A's own source is refused" \
   "! '$T/adsb-live' --port '$PORT_A' --b-port '$PORT_A' --duration 1 --quiet >/dev/null 2>&1"
 check "iq: unpaced A/B is refused" \

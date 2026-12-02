@@ -41,6 +41,7 @@ void usage() {
                "  --fix                 correct one wrong bit in DF11/17/18 frames (known aircraft only)\n"
                "  --weak-bits N         when a frame fails, flip its N (0-2) least certain bits;\n"
                "                        known aircraft only (default 1, 0 = off)\n"
+               "  --weak-bits-ap        also allow weak-bit flips on Address/Parity replies\n"
                "  --no-sequence         no sequence detector when the half-bit reading fails\n"
                "  --phases N            fractional starts tried per sample (default 5)\n"
                "  --magnitude M         exact | lut | ambm (default exact; lut is cu8 only)\n"
@@ -139,6 +140,7 @@ int main(int argc, char** argv) {
       }
       cfg.weak_bits = static_cast<int>(v);
     }
+    else if (a == "--weak-bits-ap") cfg.weak_bits_address_parity = true;
     else if (a == "--no-sequence") cfg.sequence_detector = false;
     else if (a == "--phases") {
       const double v = num();

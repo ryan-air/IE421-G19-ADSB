@@ -491,6 +491,7 @@ FlipRun flip_run(int weak_bits, bool known) {
   }
   DemodConfig c;
   c.weak_bits = weak_bits;
+  c.weak_bits_address_parity = true;
   DemodStats st;
   const auto frames = demod_floats(render(bursts, 2.4e6, static_cast<std::size_t>(2.4 * (300.0 * 300 + 600)), 0.01, 9), c, &st);
   FlipRun r;
@@ -555,6 +556,7 @@ TEST(Demod, WeakBitFlipsDoNotKeepAnAddressKnown) {
   for (int k = 0; k < 300; ++k) bursts.push_back({adsb::modes::encode_df4(icao, 30000 + 100 * k), 300.0 + 300.0 * k, 0.05, 0.37 * k, 0});
   DemodConfig c;
   c.weak_bits = 2;
+  c.weak_bits_address_parity = true;
   c.address_ttl_s = 0.03;
   DemodStats st;
   const auto frames = demod_floats(render(bursts, 2.4e6, static_cast<std::size_t>(2.4 * (300.0 * 300 + 600)), 0.01, 9), c, &st);
@@ -563,6 +565,29 @@ TEST(Demod, WeakBitFlipsDoNotKeepAnAddressKnown) {
   EXPECT_GT(st.weak_flipped, 3u);
   EXPECT_GT(before, 20u);
   EXPECT_EQ(after, 0u);
+}
+
+TEST(Demod, AddressParityWeakBitFlipsAreOptIn) {
+  constexpr std::uint32_t actual = 0x4B1612;
+  constexpr std::uint32_t cached = actual ^ (1u << 9);
+  std::vector<Burst> bursts{{adsb::modes::encode_df11(cached, 5), 1820.0, 0.3}};
+  for (int k = 0; k < 300; ++k) {
+    bursts.push_back({adsb::modes::encode_df4(actual, 30000), 6000.0 + 300.0 * k, 0.05, 0.37 * k});
+  }
+  const auto samples = render(bursts, 2.4e6, 235000, 0.01, 9);
+  auto replies = [&](const DemodConfig& cfg) {
+    const auto frames = demod_floats(samples, cfg);
+    return std::count_if(frames.begin(), frames.end(), [](const DemodFrame& frame) {
+      return frame.df == 4 && frame.icao == cached;
+    });
+  };
+  DemodConfig disabled;
+  disabled.weak_bits = 0;
+  DemodConfig opted_in;
+  opted_in.weak_bits_address_parity = true;
+  const auto baseline = replies(disabled);
+  EXPECT_EQ(replies(DemodConfig{}), baseline);
+  EXPECT_GT(replies(opted_in), baseline);
 }
 
 // The same replies from an aircraft never verified: no flip is accepted

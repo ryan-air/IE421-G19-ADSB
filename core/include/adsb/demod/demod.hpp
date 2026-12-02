@@ -111,13 +111,12 @@ struct DemodConfig {
   // off), but only where the preamble fits best within the next
   // microsecond. A flipped frame is accepted only for an address already
   // known (a verified DF11/17/18 within address_ttl_s): DF17/18 and DF11
-  // need a zero syndrome (DF11 interrogator code 0: other codes after a
-  // flip were mostly code 0 with a parity bit still wrong), Address/Parity
-  // formats the known address. Flipped and fixed frames never make an
-  // address known or keep it known. Default 1: on real IQ one flip added
-  // 3.4% frames and lost none; two added 3.4% more, lost one, and gave the
-  // only Address/Parity altitudes that disagreed with ADS-B.
+  // need a zero syndrome (DF11 interrogator code 0). Flipped and fixed
+  // frames never make an address known or keep it known.
   int weak_bits = 1;
+  // A cached Address/Parity syndrome alone can assign a damaged reply
+  // to a different aircraft, so weak-bit flips for those formats are opt-in.
+  bool weak_bits_address_parity = false;
   double address_ttl_s = 60.0;      // Address/Parity frames need an address seen this recently
   // Echoes (multipath). A reply can be garbled by its own echo, which
   // arrives a few microseconds later, overlaps it and decodes on its own:

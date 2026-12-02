@@ -1098,7 +1098,8 @@ void Demodulator::scan(bool final) {
         score = check(bytes, bits);
         if (fix_unknown) saw_fix_unknown = true;
       }
-      if (score == 0 && read_all && cfg_.weak_bits > 0) {
+      if (score == 0 && read_all && cfg_.weak_bits > 0 &&
+          (df == 11 || df == 17 || df == 18 || cfg_.weak_bits_address_parity)) {
         // The two least certain bits after the format field. In DF11 the
         // last 7 parity bits also carry the interrogator code: left out.
         const int flip_end = df == 11 ? bits - 7 : bits;

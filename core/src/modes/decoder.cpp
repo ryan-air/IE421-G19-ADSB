@@ -90,7 +90,7 @@ void set_ground_from_fs(DecodedMsg& out, unsigned fs) noexcept {
 double wrap_degrees(double deg) noexcept {
   double r = std::fmod(deg, 360.0);
   if (r < 0) r += 360.0;
-  return r >= 360.0 ? 0.0 : r;
+  return r >= 360.0 ? 0.0 : r + 0.0;  // + 0.0 turns -0.0 (atan2(-0.0, y)) into 0.0
 }
 
 void decode_identification(const FrameBits& b, DecodedMsg& out) noexcept {

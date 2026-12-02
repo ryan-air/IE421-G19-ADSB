@@ -19,7 +19,16 @@
 //    group is ignored and counted.
 //  * Positions: CPR global decoding from an even/odd pair within the pair
 //    window, otherwise local decoding against the track's recent position
-//    (or, for surface positions, the receiver). A position implying an
+//    (or, for surface positions, the receiver). The windows are readsb's
+//    (track.c v3.16.21): airborne pairs up to 19 s x 500 kt / ground speed,
+//    at most 30 s (10 s without a ground speed from the last 20 s); surface
+//    pairs 25 s, 50 s at 25 kt or less; local decoding against a track
+//    position up to 10 minutes old (surface frames: 60 s) and within 100 NM
+//    of it. As in readsb, a
+//    frame from a lower source (TIS-B < ADS-R < ADS-B) is not kept while the
+//    slot of its parity holds a better source's frame under 15 s old, pairs
+//    only with a frame of its own source, and gives no position while the
+//    current one came from a better source less than 15 s ago. A position implying an
 //    impossible speed is rejected, unless consecutive global decodes keep
 //    disagreeing with the stored position, in which case the stored one is
 //    assumed wrong and replaced.
@@ -65,9 +74,19 @@ struct EngineConfig {
   double receiver_lon = 0.0;
 
   std::uint64_t track_timeout_ns = 60'000'000'000ULL;
-  std::uint64_t cpr_pair_window_ns = 10'000'000'000ULL;          // airborne
+  // Airborne pair window: cpr_pair_window_ns without a recent ground speed;
+  // with pair_window_by_speed, 19 s x 500 kt / speed up to
+  // cpr_pair_window_max_ns while the speed is under 20 s old (readsb).
+  std::uint64_t cpr_pair_window_ns = 10'000'000'000ULL;
+  std::uint64_t cpr_pair_window_max_ns = 30'000'000'000ULL;
+  bool pair_window_by_speed = true;
   std::uint64_t surface_pair_window_ns = 25'000'000'000ULL;
-  std::uint64_t local_decode_max_age_ns = 60'000'000'000ULL;
+  std::uint64_t surface_pair_window_slow_ns = 50'000'000'000ULL;  // frame says <= 25 kt (pair_window_by_speed)
+  std::uint64_t local_decode_max_age_ns = 600'000'000'000ULL;   // airborne: 10 min, as readsb
+  std::uint64_t surface_local_decode_max_age_ns = 60'000'000'000ULL;  // surface: see apply_position
+  double local_decode_max_range_nm = 100.0;                     // from the track's position
+  // The source rules for positions (above); off = every source alike.
+  bool position_source_priority = true;
   std::uint64_t dedup_window_ns = 2'000'000ULL;                   // 2 ms
   double max_speed_kt = 1000.0;          // airborne plausibility limit
   double max_surface_speed_kt = 200.0;
@@ -109,6 +128,7 @@ struct EngineStats {
   std::uint64_t cpr_local = 0;
   std::uint64_t cpr_unresolved = 0;      // no pair and no reference yet
   std::uint64_t cpr_rejected = 0;        // implausible jump
+  std::uint64_t cpr_lower_source = 0;    // ignored: a better source's frame / position is under 15 s old
   std::uint64_t cpr_reanchored = 0;     // tracks moved by the first global fix after a reset
   std::uint64_t cpr_resets = 0;         // rejections in a row that cleared both CPR slots
   std::uint64_t table_full = 0;
@@ -517,6 +537,7 @@ class BasicTrackEngine {
         const auto gs = static_cast<std::uint16_t>(
             std::min<long>(65534, std::lround(static_cast<double>(m.ground_speed_kt) * 10.0)));
         set_field(h.gs_dkt, gs, h.valid, kHasGroundSpeed, mask, um::kGroundSpeed);
+        c.gs_ts_ns = rx;
       }
       if (m.has(modes::kFieldTrack)) {
         auto t = static_cast<std::uint16_t>(std::lround(static_cast<double>(m.track_deg) * 100.0));
@@ -638,6 +659,30 @@ class BasicTrackEngine {
     return 60.0 * std::sqrt(x * x + y * y);
   }
 
+  static constexpr std::uint64_t kSourceStaleNs = 15'000'000'000ULL;  // readsb TRACK_STALE
+
+  // readsb cpr_global_airborne_max_elapsed: 19 s at 500 kt, longer when
+  // slower (integer knots, as readsb), at most 30 s; 10 s without a ground
+  // speed received in the last 20 s.
+  std::uint64_t airborne_pair_window(const HotTrack& h, const ColdTrack& c, std::uint64_t rx) const noexcept {
+    // The ground speed's own age (an airspeed or vertical-rate message does
+    // not refresh it); a velocity frame newer than this one wraps the
+    // difference, which falls back to the 10 s window.
+    if (!cfg_.pair_window_by_speed || !(h.valid & kHasGroundSpeed) || rx - c.gs_ts_ns > 20'000'000'000ULL) {
+      return cfg_.cpr_pair_window_ns;
+    }
+    const std::uint64_t speed_kt = std::max<std::uint64_t>(h.gs_dkt / 10u, 1u);
+    return std::min(cfg_.cpr_pair_window_max_ns, std::uint64_t{19'000'000'000} * 500u / speed_kt);
+  }
+
+  // readsb: 50 s if this frame's movement field says 25 kt or less, else 25 s.
+  // readsb takes the interval's midpoint and ours its lower bound (which is
+  // 0.5 kt lower in the 1 kt steps around 25 kt), hence "< 25" here.
+  std::uint64_t surface_pair_window(const modes::DecodedMsg& m) const noexcept {
+    const bool slow = cfg_.pair_window_by_speed && m.has(modes::kFieldGroundSpeed) && m.ground_speed_kt < 25.0f;
+    return slow ? cfg_.surface_pair_window_slow_ns : cfg_.surface_pair_window_ns;
+  }
+
   void apply_position(HotTrack& h, ColdTrack& c, const modes::DecodedMsg& m, std::uint64_t rx,
                       std::uint16_t& mask) noexcept {
     const bool surface = m.cpr_surface;
@@ -686,11 +731,19 @@ class BasicTrackEngine {
     // A frame whose position is rejected is not kept (readsb restores the
     // aircraft to its state before such a message): one corrupt frame that
     // passed the CRC must not pair again with every later frame.
+    // readsb accept_cpr / accept_data: a lower source's frame is not kept
+    // while this parity's slot holds a better source's frame under 15 s old.
+    const std::uint8_t src = altitude_source(m);  // same ranking (readsb datasource_t)
+    const bool prio = cfg_.position_source_priority;
+    if (prio && slot.valid && src < slot.source && rx - slot.ts_ns < kSourceStaleNs) {
+      ++stats_.cpr_lower_source;
+      return;
+    }
     const CprSlot kept = slot;
     slot = CprSlot{m.cpr, rx, true, surface, modes::position_nic(m.tc, version, nic_a, m.nic_supplement_b, nic_c),
-                   (version == 0 || version > 2) ? modes::position_nuc(m.tc) : std::uint8_t{0}};
+                   (version == 0 || version > 2) ? modes::position_nuc(m.tc) : std::uint8_t{0}, src};
 
-    const std::uint64_t window = surface ? cfg_.surface_pair_window_ns : cfg_.cpr_pair_window_ns;
+    const std::uint64_t window = surface ? surface_pair_window(m) : airborne_pair_window(h, c, rx);
     const bool have_pos = (h.valid & kHasPosition) != 0;
     const modes::LatLon prev{h.lat_e7 / 1e7, h.lon_e7 / 1e7};
 
@@ -699,7 +752,7 @@ class BasicTrackEngine {
     bool track_relative = false;  // local decode against the track's own position
 
     // 1. Global decode from an even/odd pair.
-    if (other.valid && other.surface == surface && rx - other.ts_ns <= window) {
+    if (other.valid && other.surface == surface && (!prio || other.source == src) && rx - other.ts_ns <= window) {
       const modes::CprFrame& even = m.cpr.odd ? other.frame : m.cpr;
       const modes::CprFrame& odd = m.cpr.odd ? m.cpr : other.frame;
       if (!surface) {
@@ -711,12 +764,23 @@ class BasicTrackEngine {
       global = fix.has_value();
     }
     // 2. Local decode against the track's recent position (not while
-    // re-anchoring: that position is the one in doubt). Surface and
-    // airborne alike, as readsb: on landing or take-off the track's last
-    // position, at most a minute old, is well within half a zone (45 NM
-    // for surface frames).
-    if (!fix && have_pos && !c.reanchoring && rx - h.pos_ts_ns <= cfg_.local_decode_max_age_ns) {
+    // re-anchoring: that position is the one in doubt), within 100 NM of it
+    // (readsb doLocalCPR). Airborne up to 10 minutes, as readsb: a wrong
+    // decode lands at least 260 NM away (a 360 NM zone minus the limit).
+    // Surface frames only up to surface_local_decode_max_age_ns (60 s):
+    // surface zones are 90 NM, so a wrong decode can land inside 100 NM, and
+    // an aircraft that flew for minutes before landing can be 45 NM or more
+    // from its last position (readsb tries the receiver first for surface
+    // pairs instead; here the receiver decodes it, step 3).
+    // Unlike readsb, any accepted position is a reference, not only after a
+    // global fix (readsb localCPR_allow_ac_rel), and the age runs from the
+    // last position, not the last reliable one (seenPosReliable).
+    const std::uint64_t local_age = surface ? cfg_.surface_local_decode_max_age_ns : cfg_.local_decode_max_age_ns;
+    if (!fix && have_pos && !c.reanchoring && rx - h.pos_ts_ns <= local_age) {
       fix = surface ? modes::cpr_local_surface(m.cpr, prev) : modes::cpr_local_airborne(m.cpr, prev);
+      if (fix && approx_distance_nm(prev.lat, prev.lon, fix->lat, fix->lon) > cfg_.local_decode_max_range_nm) {
+        fix.reset();
+      }
       track_relative = fix.has_value();
     }
     // 3. Surface positions only, as a last resort: local decode against the
@@ -734,13 +798,31 @@ class BasicTrackEngine {
       return;
     }
 
+    // readsb accept_data(position_valid): no position from a lower source
+    // while the current one came from a better source less than 15 s ago.
+    // After a local decode the frame stays in its slot (readsb: result -1);
+    // after a global one readsb marks the message bad and reverts it whole
+    // (result -2), so the frame is rolled back here too (defensive: with the
+    // slot rule above a lower-source global pair cannot meet a better-source
+    // position under 15 s old, whose frame still holds its slot).
+    if (prio && have_pos && src < c.pos_source && rx - h.pos_ts_ns < kSourceStaleNs) {
+      if (global) slot = kept;
+      ++stats_.cpr_lower_source;
+      apply_ground();
+      return;
+    }
+
     // Plausibility against the previous accepted position. Once rejected
     // global fixes have cleared the slots, the first global fix from two new
     // frames re-anchors the track unchecked (readsb: reliability reached 0).
     if (have_pos && !(global && c.reanchoring)) {
       const double dist = approx_distance_nm(prev.lat, prev.lon, fix->lat, fix->lon);
       const double dt_h = static_cast<double>(rx > h.pos_ts_ns ? rx - h.pos_ts_ns : 0) / 3.6e12;
-      const double vmax = surface ? cfg_.max_surface_speed_kt : cfg_.max_speed_kt;
+      // The surface limit only between two surface positions (readsb
+      // speed_check: a->pos_surface): a landing aircraft's first surface fix
+      // is measured against its last airborne position.
+      const bool prev_surface = (h.wire_flags & protocol::track_flags::kSurfacePosition) != 0;
+      const double vmax = surface && prev_surface ? cfg_.max_surface_speed_kt : cfg_.max_speed_kt;
       const double allowed = vmax * dt_h + 0.5;  // +0.5 NM for CPR / timing slack
       if (dist > allowed && receiver_relative) {
         // Ambiguous, not wrong: treat the frame as unresolved (kept for
@@ -800,6 +882,7 @@ class BasicTrackEngine {
     h.lon_e7 = lon_e7;
     h.valid |= kHasPosition;
     h.pos_ts_ns = rx;
+    c.pos_source = src;
     namespace tf = protocol::track_flags;
     h.wire_flags = static_cast<std::uint8_t>(surface ? (h.wire_flags | tf::kSurfacePosition)
                                                      : (h.wire_flags & ~tf::kSurfacePosition));

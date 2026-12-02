@@ -570,29 +570,30 @@ TEST(TrackEngine, ImplausibleJumpIsRejectedThenReanchored) {
   pos(40.0, -88.0, false);
   pos(40.0, -88.0, true);  // established at (40, -88)
   ASSERT_EQ(e->stats().cpr_global, 1u);
-  // The aircraft "teleports" 3 degrees north. Each new frame pairs with an
+  // The aircraft "teleports" 1 degree north (60 NM: within the 100 NM of a
+  // local decode, so those are rejected too, not unresolved). Each new frame pairs with an
   // old one (rejected frames are not kept), so every fix disagrees with the
   // stored position: the third rejection in a row (reanchor after 2) clears
   // both CPR slots.
-  pos(43.0, -88.0, false);
-  pos(43.0, -88.0, true);
-  pos(43.0, -88.0, false);
+  pos(41.0, -88.0, false);
+  pos(41.0, -88.0, true);
+  pos(41.0, -88.0, false);
   EXPECT_EQ(e->stats().cpr_rejected, 3u);
   EXPECT_EQ(e->stats().cpr_reanchored, 0u);
   // The next frame has no partner and may not decode against the doubted
   // position; the one after it completes a pair of new frames, and that
   // global fix replaces the position without the jump check.
-  pos(43.0, -88.0, true);
+  pos(41.0, -88.0, true);
   EXPECT_EQ(e->stats().cpr_reanchored, 0u);
   EXPECT_NEAR(sink.updates.back().lat_e7 / 1e7, 40.0, 1e-3);
-  pos(43.0, -88.0, false);
+  pos(41.0, -88.0, false);
   EXPECT_EQ(e->stats().cpr_reanchored, 1u);
   EXPECT_EQ(e->stats().cpr_rejected, 3u);
-  EXPECT_NEAR(sink.updates.back().lat_e7 / 1e7, 43.0, 1e-3);
+  EXPECT_NEAR(sink.updates.back().lat_e7 / 1e7, 41.0, 1e-3);
   // Afterwards the track is checked again as usual.
   pos(40.0, -88.0, true);
   EXPECT_EQ(e->stats().cpr_rejected, 4u);
-  EXPECT_NEAR(sink.updates.back().lat_e7 / 1e7, 43.0, 1e-3);
+  EXPECT_NEAR(sink.updates.back().lat_e7 / 1e7, 41.0, 1e-3);
 }
 
 // The reset forgets both CPR frames: the fix that re-anchors the track is
@@ -771,7 +772,7 @@ TEST(TrackEngine, SparseSurfaceFramesNearAndFarFromTheReceiver) {
       feed(*e, modes::encode_surface_position(kIcao, 5, 90, modes::cpr_encode(lat, lon, i % 2 == 1, true)), t, sink);
     ASSERT_GE(e->stats().cpr_global, 2u) << near;
     ASSERT_NEAR(last_lat(sink), lat, 1e-3) << near;
-    // 90 s without positions (past local_decode_max_age_ns); all-call
+    // 90 s without positions (past surface_local_decode_max_age_ns); all-call
     // replies keep the track alive (track_timeout_ns 60 s).
     for (int k = 0; k < 9; ++k) {
       t += 10 * kSec;
@@ -1696,6 +1697,205 @@ TEST_F(EndToEnd, NaiveEngineProducesIdenticalOutput) {
   auto flat = std::make_unique<TrackEngine>();
   auto naive = std::make_unique<NaiveTrackEngine>();
   EXPECT_EQ(run(*flat), run(*naive));
+}
+
+// ---- readsb's pairing windows, local-decode limits and source rules ------
+
+modes::Frame df18(modes::Frame f, unsigned cf) {
+  f.bytes[0] = static_cast<std::uint8_t>((18u << 3) | cf);
+  modes::write_parity(f.bytes, f.len, 0);
+  return f;
+}
+
+modes::Frame airborne(double lat, double lon, bool odd) {
+  return modes::encode_airborne_position(kIcao, 35000, modes::cpr_encode(lat, lon, odd, false));
+}
+
+// readsb: 19 s x 500 kt / ground speed, at most 30 s; 10 s without a ground
+// speed from the last 20 s.
+TEST(TrackEngine, AirbornePairWindowFollowsTheGroundSpeed) {
+  struct Case {
+    double speed_kt;      // 0: no velocity message
+    std::uint64_t gap_ms; // between the even and the odd frame
+    bool pairs;
+  };
+  for (const Case& k : {Case{0, 9'900, true}, Case{0, 10'100, false}, Case{250, 29'900, true},
+                        Case{250, 30'100, false}, Case{500, 18'900, true}, Case{500, 19'100, false},
+                        Case{1000, 9'400, true}, Case{1000, 9'600, false}}) {
+    auto e = std::make_unique<TrackEngine>();
+    CollectSink sink;
+    const std::uint64_t t0 = 10 * kSec;
+    if (k.speed_kt > 0) feed(*e, modes::encode_velocity(kIcao, 0, k.speed_kt, 0), t0, sink);
+    feed(*e, airborne(40.5, -88.0, false), t0 + 1, sink);
+    // Keep the speed fresh (it must be under 20 s old when the odd frame arrives).
+    if (k.speed_kt > 0) feed(*e, modes::encode_velocity(kIcao, 0, k.speed_kt, 0), t0 + k.gap_ms * 1'000'000 / 2, sink);
+    feed(*e, airborne(40.5, -88.0, true), t0 + 1 + k.gap_ms * 1'000'000, sink);
+    EXPECT_EQ(e->stats().cpr_global, k.pairs ? 1u : 0u) << k.speed_kt << " kt, " << k.gap_ms << " ms";
+  }
+}
+
+TEST(TrackEngine, AStaleGroundSpeedFallsBackToTheTenSecondWindow) {
+  auto e = std::make_unique<TrackEngine>();
+  CollectSink sink;
+  feed(*e, modes::encode_velocity(kIcao, 0, 250, 0), 10 * kSec, sink);
+  feed(*e, airborne(40.5, -88.0, false), 15 * kSec, sink);
+  // 31 s after the velocity message: its 30 s window would allow the pair
+  // (16 s), but the speed is over 20 s old.
+  feed(*e, airborne(40.5, -88.0, true), 31 * kSec, sink);
+  EXPECT_EQ(e->stats().cpr_global, 0u);
+  EngineConfig fixed;
+  fixed.pair_window_by_speed = false;
+  auto f = std::make_unique<TrackEngine>(fixed);
+  feed(*f, modes::encode_velocity(kIcao, 0, 250, 0), 10 * kSec, sink);
+  feed(*f, airborne(40.5, -88.0, false), 15 * kSec, sink);
+  feed(*f, modes::encode_velocity(kIcao, 0, 250, 0), 20 * kSec, sink);
+  feed(*f, airborne(40.5, -88.0, true), 26 * kSec, sink);
+  EXPECT_EQ(f->stats().cpr_global, 0u) << "switched off: always 10 s";
+}
+
+// Surface: 50 s when the frame says 25 kt or less (readsb's midpoint; our
+// lower bound 24 kt is readsb's 24.5), otherwise 25 s.
+TEST(TrackEngine, SurfacePairWindowIsLongerForSlowTraffic) {
+  for (const auto& [kt, gap_s, pairs] : {std::tuple{5.0, 45u, true}, std::tuple{24.0, 45u, true},
+                                         std::tuple{25.0, 45u, false}, std::tuple{5.0, 55u, false},
+                                         std::tuple{30.0, 24u, true}}) {
+    auto e = std::make_unique<TrackEngine>(chicago_receiver());
+    CollectSink sink;
+    const std::uint64_t t0 = 10 * kSec;
+    feed(*e, modes::encode_surface_position(kIcao, kt, 90, modes::cpr_encode(41.9868, -87.9029, false, true)), t0,
+         sink);
+    // Keep the track alive without positions.
+    for (std::uint64_t s = 20; s < gap_s; s += 20) feed(*e, modes::encode_df11(kIcao, 4), t0 + s * kSec, sink);
+    const std::uint64_t global = e->stats().cpr_global;
+    feed(*e, modes::encode_surface_position(kIcao, kt, 90, modes::cpr_encode(41.9868, -87.9029, true, true)),
+         t0 + gap_s * kSec, sink);
+    EXPECT_EQ(e->stats().cpr_global, global + (pairs ? 1u : 0u)) << kt << " kt, " << gap_s << " s";
+  }
+}
+
+// readsb decodes against the track's position for up to 10 minutes, within
+// 100 NM of it; beyond that the frame is unresolved, not rejected.
+TEST(TrackEngine, LocalDecodeAgainstTheTrackUpToTenMinutesAndOneHundredMiles) {
+  struct Case {
+    std::uint64_t after_s;
+    double dlat;  // north of the track's position (1 deg = 60 NM)
+    bool local;
+  };
+  for (const Case& k : {Case{300, 0.5, true}, Case{590, 1.5, true}, Case{590, 1.75, false}, Case{610, 0.5, false}}) {
+    auto e = std::make_unique<TrackEngine>();
+    CollectSink sink;
+    std::uint64_t t = 10 * kSec;
+    feed(*e, airborne(40.5, -88.0, false), t, sink);
+    feed(*e, airborne(40.5, -88.0, true), t + kSec, sink);
+    ASSERT_EQ(e->stats().cpr_global, 1u);
+    const std::uint64_t end = t + k.after_s * kSec;
+    for (t += 30 * kSec; t < end; t += 30 * kSec) feed(*e, modes::encode_df11(kIcao), t, sink);
+    const auto before = e->stats();
+    feed(*e, airborne(40.5 + k.dlat, -88.0, false), end, sink);
+    const auto& s = e->stats();
+    EXPECT_EQ(s.cpr_local, before.cpr_local + (k.local ? 1u : 0u)) << k.after_s << " s, " << k.dlat;
+    EXPECT_EQ(s.cpr_unresolved, before.cpr_unresolved + (k.local ? 0u : 1u)) << k.after_s << " s, " << k.dlat;
+    EXPECT_EQ(s.cpr_rejected, before.cpr_rejected) << k.after_s << " s, " << k.dlat;
+    if (k.local) {
+      EXPECT_NEAR(last_lat(sink), 40.5 + k.dlat, 1e-3);
+    }
+  }
+}
+
+// readsb's source rules for positions: an ADS-R (DF18 CF 6) frame is not
+// kept while the slot of its parity holds an ADS-B frame under 15 s old,
+// pairs only with a frame of its own source, and gives no position while
+// the current one came from ADS-B less than 15 s ago.
+TEST(TrackEngine, RebroadcastPositionsWaitForAdsbToGoStale) {
+  auto e = std::make_unique<TrackEngine>();
+  CollectSink sink;
+  feed(*e, airborne(40.5, -88.0, false), 10 * kSec, sink);
+  feed(*e, airborne(40.5, -88.0, true), 10 * kSec + kSec / 2, sink);
+  ASSERT_EQ(e->stats().cpr_global, 1u);
+  // ADS-R 5 s later: both slots hold ADS-B frames under 15 s old, so
+  // neither parity is kept.
+  feed(*e, df18(airborne(40.51, -88.0, false), 6), 15 * kSec, sink);
+  feed(*e, df18(airborne(40.51, -88.0, true), 6), 16 * kSec, sink);
+  EXPECT_EQ(e->stats().cpr_lower_source, 2u);
+  // ADS-B even at 20 s moves the position (pairs with the ADS-B odd frame).
+  feed(*e, airborne(40.505, -88.0, false), 20 * kSec, sink);
+  EXPECT_NEAR(last_lat(sink), 40.505, 1e-3);
+  const std::size_t n = sink.updates.size();
+  // ADS-R odd at 27 s: the odd slot's ADS-B frame is 16.5 s old, so this one
+  // is kept, but it cannot pair with the ADS-B even frame, and its local
+  // decode is refused: the position came from ADS-B 7 s ago.
+  feed(*e, df18(airborne(40.52, -88.0, true), 6), 27 * kSec, sink);
+  EXPECT_EQ(e->stats().cpr_lower_source, 3u);
+  EXPECT_EQ(e->stats().cpr_global, 2u);
+  EXPECT_EQ(sink.updates.size(), n) << "no update from the rebroadcast";
+  // ADS-R even at 36 s (ADS-B even 16 s old): kept, pairs with the ADS-R odd
+  // frame (same source, 9 s apart).
+  feed(*e, df18(airborne(40.53, -88.0, false), 6), 36 * kSec, sink);
+  EXPECT_EQ(e->stats().cpr_global, 3u);
+  EXPECT_NEAR(last_lat(sink), 40.53, 1e-3);
+  // ADS-B again: a better source is always taken.
+  feed(*e, airborne(40.535, -88.0, true), 37 * kSec, sink);
+  EXPECT_NEAR(last_lat(sink), 40.535, 1e-3);
+  // A new track (no position, so the position rule cannot apply): an ADS-B
+  // even frame and an ADS-R odd one do not pair; switched off they do.
+  auto g = std::make_unique<TrackEngine>();
+  feed(*g, airborne(40.5, -88.0, false), 10 * kSec, sink);
+  feed(*g, df18(airborne(40.5, -88.0, true), 6), 12 * kSec, sink);
+  EXPECT_EQ(g->stats().cpr_global, 0u);
+  EXPECT_EQ(g->stats().cpr_unresolved, 2u);
+  // Switched off, every source counts alike.
+  EngineConfig off;
+  off.position_source_priority = false;
+  auto f = std::make_unique<TrackEngine>(off);
+  feed(*f, airborne(40.5, -88.0, false), 10 * kSec, sink);
+  feed(*f, airborne(40.5, -88.0, true), 10 * kSec + kSec / 2, sink);
+  feed(*f, df18(airborne(40.51, -88.0, false), 6), 15 * kSec, sink);
+  EXPECT_EQ(f->stats().cpr_lower_source, 0u);
+  EXPECT_EQ(f->stats().cpr_global, 2u);
+  auto h = std::make_unique<TrackEngine>(off);
+  feed(*h, airborne(40.5, -88.0, false), 10 * kSec, sink);
+  feed(*h, df18(airborne(40.5, -88.0, true), 6), 12 * kSec, sink);
+  EXPECT_EQ(h->stats().cpr_global, 1u);
+}
+
+// Airborne frames decode against the track for 10 minutes, surface frames
+// only for 60 s: an aircraft last seen airborne 61 NM north 9 minutes ago,
+// now taxiing at O'Hare, would decode a surface zone off (29 NM north of
+// the track, inside the 100 NM limit). The receiver places it instead.
+TEST(TrackEngine, SurfaceFramesAfterMinutesAirborneDecodeAgainstTheReceiver) {
+  auto e = std::make_unique<TrackEngine>(chicago_receiver());
+  CollectSink sink;
+  std::uint64_t t = 10 * kSec;
+  feed(*e, airborne(43.0, -87.90, false), t, sink);
+  feed(*e, airborne(43.0, -87.90, true), t + kSec, sink);
+  ASSERT_NEAR(last_lat(sink), 43.0, 1e-3);
+  const std::uint64_t end = t + 540 * kSec;
+  for (t += 30 * kSec; t < end; t += 30 * kSec) feed(*e, modes::encode_df11(kIcao), t, sink);
+  for (std::uint64_t i = 0; i < 4; ++i, t += kSec / 2) {
+    feed(*e, modes::encode_surface_position(kIcao, 10, 90, modes::cpr_encode(41.98, -87.90, i % 2 == 1, true)), t,
+         sink);
+    EXPECT_NEAR(last_lat(sink), 41.98, 1e-3) << i;
+  }
+  EXPECT_EQ(e->stats().cpr_rejected, 0u);
+}
+
+// readsb times the ground speed itself (gs_valid): an airspeed message does
+// not keep the 30 s window open.
+TEST(TrackEngine, OnlyAGroundSpeedKeepsTheLongPairWindow) {
+  for (const bool ground_speed : {true, false}) {
+    auto e = std::make_unique<TrackEngine>();
+    CollectSink sink;
+    feed(*e, modes::encode_velocity(kIcao, 0, 250, 0), 10 * kSec, sink);
+    feed(*e,
+         ground_speed ? modes::encode_velocity(kIcao, 0, 250, 0)
+                      : modes::encode_airspeed_heading(kIcao, 0.0, 260.0, true, 0),
+         50 * kSec, sink);
+    // 15 s apart; at the odd frame the ground speed is 20 s old (still
+    // counts) or 60 s old (10 s window).
+    feed(*e, airborne(40.5, -88.0, false), 55 * kSec, sink);
+    feed(*e, airborne(40.5, -88.0, true), 70 * kSec, sink);
+    EXPECT_EQ(e->stats().cpr_global, ground_speed ? 1u : 0u) << ground_speed;
+  }
 }
 
 }  // namespace

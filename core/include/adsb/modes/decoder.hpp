@@ -179,9 +179,11 @@ struct DecodedMsg {
   std::int8_t corrected_bit = -1; // bit repaired by fix_single_bit (0 = first bit), else -1
 
   // For TC 20-22 (GNSS height) the 12-bit field is decoded with the same 25 ft
-  // encoding as barometric altitude, matching readsb/dump1090 (our oracle).
-  // pyModeS instead reads it as metres; the readsb differential diff on real
-  // traffic is the arbiter if the two ever disagree.
+  // encoding as barometric altitude, as readsb/dump1090 do. pyModeS 3.7 reads
+  // it as metres, which real traffic rules out (bench/legacy/README.md, GNSS
+  // height): on the professor's capture the 25 ft reading climbs in even 25 ft
+  // steps and lands near barometric altitude + the GNSS-baro difference; the
+  // metres reading jumps 3-4 ft, then 56 ft, and misses by 600 ft or more.
   std::int32_t altitude_ft = 0;
   bool altitude_gnss = false;     // true: GNSS height (TC 20-22); false: baro
 

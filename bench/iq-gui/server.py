@@ -86,14 +86,16 @@ REFLECTOR_FIELDS = {
     "alt": ("Altitude (m)", 250, -500, 20000),
     "loss": ("Loss (dB)", 15, 0, 200),
 }
+COLLISION = {
+    "mode": "schedule", "duration": 2, "seed": 1, "format": "cs16", "full_scale": -43,
+    "tx_jitter_sd": 0, "ground_reflection": 0.35,
+    "reflectors": [{"lat": 40.06, "lon": -88.25, "alt": 250, "loss": 18}],
+}
 PRESETS = {
     "Busy airspace": {},
     "Weak signals": {"noise_figure": 22},
-    "Scheduled collisions": {"mode": "schedule", "duration": 2, "format": "cs16",
-                             "full_scale": -43, "tx_jitter_sd": 0, "ground_reflection": 0.35},
-    "Radio horizon": {"mode": "schedule", "duration": 2, "format": "cs16", "full_scale": -43,
-                      "tx_jitter_sd": 0, "ground_reflection": 0.35, "k_factor": 3,
-                      "reflectors": [{"lat": 40.06, "lon": -88.25, "alt": 250, "loss": 18}]},
+    "Scheduled collisions": COLLISION,
+    "Radio horizon": COLLISION | {"k_factor": 3},
     "Ground-echo Doppler": {"aircraft": 60, "duration": 2, "seed": 7, "max_range": 20, "format": "cs16",
                            "full_scale": -43, "antenna_height": 900, "ground_reflection": 0.6, "reflectors": []},
     "Carrier stability": {"aircraft": 60, "duration": 60, "tx_drift_sd": 0.5, "ppm": 12, "carrier": True},

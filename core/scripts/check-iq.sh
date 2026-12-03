@@ -14,6 +14,8 @@
 #     rendered message
 #   * a mounted transmit antenna changes the samples and annotated power
 #     independently of the payload, arrival time and Doppler
+#   * enabling the ground ray's Doppler changes the IQ without moving
+#     packet arrivals and exposes the independently shifted path in SigMF
 #   * readsb decodes the cu8 (UC8) and cs16 (SC16) files: clean messages at
 #     15-30 dB SNR at >= 97% (stronger ones clip at the default gain), no
 #     false DF17 and few other false decodes, every timestamp within one sample of the truth (readsb's
@@ -122,6 +124,31 @@ for a, b in zip(before, after):
     assert abs(b["adsb:power_dbm"] - a["adsb:power_dbm"] - b["adsb:tx_antenna_gain_db"]) < 0.011
 EOF
 then ok "transmit mounting changes the IQ and power truth"; else bad "transmit antenna model"; fi
+
+echo "== ground-bounce Doppler"
+scene=(--aircraft 60 --duration 2 --seed 7 --max-range 20 --antenna-height 900 --ground-reflection 0.6 --format cs16)
+"$SYNTH" -o "$WORK/shared-doppler" "${scene[@]}" >/dev/null
+"$SYNTH" -o "$WORK/ground-doppler" "${scene[@]}" --ground-bounce-doppler >/dev/null
+if ! cmp -s "$WORK/shared-doppler.sigmf-data" "$WORK/ground-doppler.sigmf-data" &&
+    python3 - "$WORK/shared-doppler.sigmf-meta" "$WORK/ground-doppler.sigmf-meta" <<'EOF'
+import json, sys
+with open(sys.argv[1]) as f:
+    shared = json.load(f)
+with open(sys.argv[2]) as f:
+    ground = json.load(f)
+assert ground["global"]["adsb:channel"]["ground_bounce_doppler"]
+before, after = shared["annotations"], ground["annotations"]
+assert len(before) == len(after) > 0
+assert any(abs(path["doppler_hz"] - frame["adsb:doppler_hz"]) > 1
+           for frame in after for path in frame["adsb:path_truth"] if path["kind"] == "ground")
+for a, b in zip(before, after):
+    for key in ("adsb:hex", "adsb:sample_pos", "adsb:power_dbm", "adsb:observed_hz"):
+        assert a[key] == b[key]
+    paths = b["adsb:path_truth"]
+    assert len(paths) == b["adsb:paths"]
+    assert paths[0] == {"kind": "direct", "delay_s": 0, "doppler_hz": b["adsb:doppler_hz"]}
+EOF
+then ok "each ground ray can have its own Doppler"; else bad "ground-bounce Doppler"; fi
 
 echo "== readsb decodes the files"
 # readsb's own false decodes (DF11/16/20/21 whose parity noise satisfies,

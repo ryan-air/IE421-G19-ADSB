@@ -476,6 +476,61 @@ and the stock [MATLAB receiver adapter](bench/matlab/README.md).
 
 Never transmit these files over the air.
 
+#### Ground reflection Doppler
+
+Generate the same traffic at two receiver heights. The third recording
+uses the elevated geometry with the default shared Doppler. Run from
+`core/`.
+
+```bash
+mkdir -p build/ground-doppler-study
+common=(--aircraft 60 --duration 2 --seed 7 --max-range 20 \
+  --ground-reflection 0.6 --format cs16 --full-scale -43)
+for height in 10 900; do
+  ./build/release/tools/adsb-iqsynth -o "build/ground-doppler-study/height-$height" \
+    "${common[@]}" --antenna-height "$height" --ground-bounce-doppler
+done
+./build/release/tools/adsb-iqsynth -o build/ground-doppler-study/height-900-shared \
+  "${common[@]}" --antenna-height 900
+```
+
+In each enabled recording, take the absolute difference between the
+`ground` and `direct` values of `doppler_hz` in `adsb:path_truth`. Both
+heights had ground reflections for all 699 rendered messages.
+
+| Receiver height above ground | Median difference | 95th percentile | Maximum |
+|---|---:|---:|---:|
+| 10 m | 0.046 Hz | 0.405 Hz | 0.563 Hz |
+| 900 m | 4.143 Hz | 36.352 Hz | 50.731 Hz |
+
+The generator's integration check uses the elevated case to verify that
+the new model changes the samples while the payload, direct arrival time,
+direct power, and direct frequency stay fixed. The link test compares the
+predicted shift to a numerical derivative of the reflected path length.
+
+Score the two elevated recordings with `iq-score.py --df 17` and the
+[MATLAB receiver adapter](bench/matlab/README.md). Each recording contains
+502 DF17 messages. The one difference in MATLAB was a collided message.
+
+| Ground ray Doppler at 900 m | C++ matched | MATLAB R2025b matched |
+|---|---:|---:|
+| Shared with the direct ray | 336 | 250 |
+| Computed from its own path | 336 | 249 |
+
+For an independent check, use a 500 m aircraft climbing at 30 m/s, a
+1,000 m receiver, and about 1.24 km of horizontal separation. The C++
+link test uses this geometry. The transmitter frequency is 1090.13 MHz.
+In MATLAB R2025b, pass a constant complex tone on both inputs of
+`widebandTwoRayChannel` with `CombinedRaysOutput=false`. Measure each
+ray's phase change per sample after its arrival. For this short link, the
+flat-surface MATLAB reference and the effective-Earth model agreed to
+within 0.02 Hz. [MathWorks two-ray channel](https://www.mathworks.com/help/radar/ref/widebandtworaychannel-system-object.html)
+
+| Model | Direct Doppler | Ground Doppler |
+|---|---:|---:|
+| C++ effective Earth | +40.699 Hz | −83.993 Hz |
+| MATLAB flat surface | +40.713 Hz | −83.999 Hz |
+
 ### Demodulator
 
 For a separate receiver implementation, see the [MATLAB comparison harness](bench/matlab/README.md).

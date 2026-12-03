@@ -75,11 +75,14 @@ and radio-horizon loss.
 | Aircraft antenna | Compare `--tx-antenna bottom` and `--tx-antenna top` with the same seed, range and `--tx-shadow` | Decode behavior as the aircraft antenna changes direct and reflected signal strength |
 | Radio horizon | `--max-range 200 --k-factor 1`, then `--k-factor 1.333` with the same range | Decode behavior under different refraction assumptions |
 | Doppler control | Compare defaults with `--no-doppler` | Decode agreement with and without geometry-derived Doppler |
+| Ground reflection Doppler | Hold the seed, receiver height, and `--ground-reflection` fixed, then enable `--ground-bounce-doppler` | Decode and carrier estimation differences when the ground ray has its own Doppler |
 | Frequency estimator | Vary `--tx-offset-sd`, `--tx-drift-sd`, `--tx-jitter-sd`, and receiver `--lo-drift` | Estimation error against known offsets and drift using `adsb-carrier` |
 
 The frequency row exercises the method, including Doppler and receiver-error
 removal. Estimating stability by aircraft type requires real IQ and aircraft
 type metadata. See the [carrier study procedure](../../REPRODUCING.md#transponder-carrier-frequency-study-method).
+The [ground reflection experiment](../../REPRODUCING.md#ground-reflection-doppler)
+provides a paired input for the elevated receiver case.
 
 ## Measured comparison
 

@@ -136,7 +136,7 @@ Measured on the M2 laptop with `adsb-beast-serve` (below) as the load source, 3,
 | Transmitter | Per aircraft: power 125–500 W, carrier offset from 1090 MHz (Gaussian, default σ 100 kHz, clamped to the ±1 MHz tolerance), linear drift; per message: jitter. All of it is in the truth |
 | Geometry | WGS-84 positions; free-space path loss; propagation delay; vertical dipole receive antenna (2.15 dBi at the horizon, a null overhead) or isotropic |
 | Aircraft antenna (optional) | `--tx-antenna bottom` or `top` selects a mounted vertical monopole pattern. `--tx-shadow DB` sets the opposite-hemisphere loss. The default `omni` uses the original isotropic transmitter. |
-| Doppler | From the range rate along the line of sight, f_rx = f_tx (1 − ṙ/c): about ±0.9 kHz at 250 m/s |
+| Doppler | From each path's one-way range rate. Direct and fixed-reflector paths have their own Doppler by default. `--ground-bounce-doppler` gives the ground reflection its own Doppler and records per-path truth. |
 | Atmosphere | Effective-Earth radio horizon (k = 4/3; larger k models ducting), then a diffraction loss per km beyond it (default 1 dB/km), so aircraft fade out below the horizon. Gaseous absorption and rain are under 0.01 dB/km at L band and are left out |
 | Multipath | Two-ray ground reflection over the same effective Earth as the horizon: the specular point (found by bisection), the path difference, and the divergence factor of a convex surface; \|Γ\| with phase π. Up to six fixed specular reflectors (buildings, hills) give delayed echoes, each with the Doppler of its own path and the diffraction loss of each leg beyond its horizon. A delayed copy's carrier phase comes from the LO frequency (x(t − τ)·e^(−j2π·f_LO·τ)) |
 | Mode A/C (optional) | Off by default (`--modeac-rate HZ`, mean replies per airborne aircraft per second). Replies to simulated SSR radars: each of `--modeac-radars` (default 3) rotates in 4.5–12 s with a `--modeac-beam` (default 3°) beam and interrogates an aircraft in a burst while the beam passes, at the PRF that gives the asked-for rate; each interrogation is Mode C with probability `--modeac-mode-c` (default 0.5), else Mode A, and is answered with probability 0.9. Mode A replies carry the squawk (with SPI for the `--modeac-spi` share of aircraft that have ident pressed), Mode C replies the altitude in the Gillham code to the nearest 100 ft; aircraft on the ground do not reply. Pulse train per ICAO Annex 10 / DO-181: F1, then C1 A1 C2 A2 C4 A4 X B1 D1 B2 D2 B4 D4 1.45 µs apart, F2 at 20.3 µs, SPI 4.35 µs after F2, 0.45 µs pulses with the same edges, transmitter, channel and receiver as Mode S. Mode A/C draws use their own random streams: the Mode S messages and their samples do not change (only collision flags can, where a reply overlaps) |
@@ -146,6 +146,44 @@ Measured on the M2 laptop with `adsb-beast-serve` (below) as the load source, 3,
 Each output sample averages 8 points over its sample period (the integrate-and-dump of a decimating receiver), so arrival times and pulse edges fall anywhere between samples. Any rate works (2.0, 2.4 and 12 MS/s are tested). Output is a [SigMF](https://sigmf.org) recording: `NAME.sigmf-data` and `NAME.sigmf-meta`. The metadata has the configuration, every transmitter (power, offset, drift: the truth for the frequency-stability study, §22.5), and one annotation per message: sample position, hex, SNR, received power, range, elevation, range rate, transmitter offset, Doppler, the frequency as it appears in the samples, collisions, and the aircraft's position.
 
 For a mounted aircraft antenna, `--tx-power` specifies horizontal EIRP. Gain falls toward the vertical axis of the antenna, and the shadow loss ramps in over the first 5° of the blocked hemisphere. Its default of 15 dB is a scenario parameter. The direct ray, ground reflection, and each fixed reflection use their own departure angles from the aircraft. SigMF records the mount and loss in `adsb:tx_antenna` and the direct ray's gain relative to horizontal EIRP in each `adsb:tx_antenna_gain_db` annotation. This is a fixed, level-aircraft model that approximates installed monopole patterns. [Transport Canada ADS-B installation guidance](https://tc.canada.ca/en/aviation/reference-centre/advisory-circulars/advisory-circular-ac-no-500-029)
+
+#### Doppler, multipath, and frequency stability
+
+The one-way shift is `f_D = -f_tx * (dL/dt) / c`, where `L` is the total
+propagation distance for a ray. A positive range rate is receding. At 1090
+MHz, 250 m/s of radial motion gives about 909 Hz of shift. At 300 m/s, a
+120 µs extended squitter accumulates about 47° of carrier phase rotation
+while its propagation delay changes by about 0.12 ns. The generator updates
+the geometry for every message and holds the delay, gain, and Doppler rate
+of phase rotation constant within that message. [NASA/JPL Doppler model](https://ntrs.nasa.gov/api/citations/19930019853/downloads/19930019853.pdf#page=77),
+[ITU-R M.2413 waveform and carrier tolerance](https://www.itu.int/dms_pub/itu-r/opb/rep/R-REP-M.2413-2017-PDF-E.pdf#page=6)
+
+The direct ray uses the aircraft velocity projected onto the line of sight
+in WGS-84 Earth-fixed coordinates. For a fixed reflector, only the aircraft
+to reflector leg changes length. With `--ground-bounce-doppler`, the ground
+ray adds the rate of change of its two-ray excess path to the direct range
+rate. The specular point moves along the surface as the aircraft moves.
+The model uses a smooth surface and a fixed, configurable effective Earth
+radius for the horizon and ground reflection. Site-specific terrain,
+weather profiles, and moving scatterers are outside this model.
+[MathWorks wideband two-ray channel](https://www.mathworks.com/help/radar/ref/widebandtworaychannel-system-object.html),
+[ITU-R P.834 effective Earth radius](https://www.itu.int/rec/R-REC-P.834-9-201712-I/en)
+
+Transponder offset, drift, and jitter, and receiver oscillator error are
+separate inputs. A 1 ppm receiver error is 1,090 Hz at 1090 MHz. For
+transponder stability measurements, account for both direct-path Doppler
+and receiver oscillator error. Treat a strong echo as a coherent mixture
+when analyzing its effect on the frequency estimate.
+
+The default ground bounce shares the direct ray's Doppler. With
+`--ground-bounce-doppler`, each SigMF annotation's `adsb:path_truth`
+lists the ray kind, delay relative to the direct arrival, and geometric
+Doppler in hertz. `adsb:observed_hz` remains the direct ray's frequency as
+it appears in the samples, after receiver LO and sample clock effects.
+`--no-doppler` sets the geometric shift of every ray to zero. See the
+[paired receiver-height experiment](../REPRODUCING.md#ground-reflection-doppler).
+
+#### Generator validation
 
 The output is the same bytes on every platform and for any thread count: the signal path uses [`portable_math.hpp`](include/adsb/common/portable_math.hpp) (sin, cos, log, exp and atan from + − × ÷ only, since libm results differ between platforms in the last bit), and noise is seeded per 65,536-sample chunk. `test_iq.cpp` pins a hash of a whole scenario; it is equal on macOS Clang, Linux GCC 14 and Clang 18.
 

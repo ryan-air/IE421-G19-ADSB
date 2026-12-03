@@ -388,6 +388,60 @@ TEST(IqLink, TwoRayGroundBounceOverTheEffectiveEarth) {
   EXPECT_NEAR(compute_link(site, far, cfg).paths[1].delay_s * kC, 0.765, 0.02);
 }
 
+TEST(IqLink, GroundBounceDopplerFollowsTheReflectedPathLength) {
+  IqConfig cfg = clean_config();
+  cfg.ground_reflection = 0.5;
+  cfg.ground_bounce_doppler = true;
+  cfg.rx_ppm = 12.0;
+  const Site site{0.005, 0.0, 0.0, 1'000.0};
+  Emitter aircraft;
+  aircraft.lon = 0.01;
+  aircraft.alt_m = 500.0;
+  aircraft.carrier_offset_hz = 130'000.0;
+  constexpr double dt = 0.04;
+  constexpr double equatorial = 6'378'137.0;
+  constexpr double f = 1.0 / 298.257223563;
+  constexpr double meridional = equatorial * (1.0 - f) * (1.0 - f);
+  const double tx_hz = cfg.center_hz + aircraft.carrier_offset_hz;
+  const double lo_hz = cfg.center_hz * (1.0 + cfg.rx_ppm * 1e-6);
+  auto length_at = [&](double t) {
+    Emitter shifted = aircraft;
+    shifted.lon += t * aircraft.vel_east_mps / (equatorial + aircraft.alt_m) * 180.0 / M_PI;
+    shifted.lat += t * aircraft.vel_north_mps / (meridional + aircraft.alt_m) * 180.0 / M_PI;
+    shifted.alt_m += t * aircraft.vel_up_mps;
+    const auto link = compute_link(site, shifted, cfg);
+    EXPECT_TRUE(link.has_ground_reflection);
+    return link.range_m + link.paths[1].delay_s * kC;
+  };
+  // A climbing aircraft approaches the high receiver but moves away
+  // from its specular ground point. Check the derivative of the actual
+  // simulated path, then repeat with horizontal and vertical motion mixed.
+  aircraft.vel_up_mps = 30.0;
+  const auto climb = compute_link(site, aircraft, cfg);
+  ASSERT_TRUE(climb.has_ground_reflection);
+  EXPECT_GT(climb.doppler_hz, 30.0);
+  EXPECT_LT(climb.paths[1].freq_hz - (tx_hz - lo_hz), -30.0);
+  for (double east : {0.0, -180.0, 180.0}) {
+    aircraft.vel_east_mps = east;
+    aircraft.vel_north_mps = east / 2.0;
+    const auto link = compute_link(site, aircraft, cfg);
+    // Cancel the leading finite-difference error without subtracting
+    // metre-scale distances at unnecessarily small time steps.
+    const double coarse_rate = (length_at(dt) - length_at(-dt)) / (2 * dt);
+    const double fine_rate = (length_at(dt / 2) - length_at(-dt / 2)) / dt;
+    const double measured_rate = (4 * fine_rate - coarse_rate) / 3;
+    EXPECT_NEAR(link.paths[1].freq_hz, tx_hz * (1.0 - measured_rate / kC) - lo_hz, 1e-4);
+  }
+  cfg.ground_bounce_doppler = false;
+  const auto legacy = compute_link(site, aircraft, cfg);
+  EXPECT_EQ(legacy.paths[1].freq_hz, legacy.paths[0].freq_hz);
+  cfg.ground_bounce_doppler = true;
+  cfg.doppler = false;
+  const auto disabled = compute_link(site, aircraft, cfg);
+  EXPECT_EQ(disabled.paths[0].freq_hz, tx_hz - lo_hz);
+  EXPECT_EQ(disabled.paths[1].freq_hz, tx_hz - lo_hz);
+}
+
 TEST(IqLink, GroundBounceSpreadsOffTheConvexEarth) {
   // A 1,500 m antenna (a mountain top) and an aircraft 250 km out: the
   // reflection point is far from both, and the divergence factor matters.

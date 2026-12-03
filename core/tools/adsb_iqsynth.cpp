@@ -67,6 +67,7 @@ namespace {
                "  --tx-shadow DB       opposite-hemisphere loss for bottom or top (default 15)\n"
                "channel:\n"
                "  --no-doppler\n"
+               "  --ground-bounce-doppler  use the ground ray's own Doppler and annotate each path\n"
                "  --k-factor K          effective Earth radius factor (default 1.333; larger = ducting)\n"
                "  --diffraction DB/KM   loss beyond the radio horizon (default 1)\n"
                "  --ground-reflection G two-ray |Gamma| (default 0.3; 0 = off)\n"
@@ -200,6 +201,7 @@ int main(int argc, char** argv) {
       }
     } else if (a == "--tx-shadow") cfg.tx_shadow_db = num(val(), a.c_str());
     else if (a == "--no-doppler") cfg.doppler = false;
+    else if (a == "--ground-bounce-doppler") cfg.ground_bounce_doppler = true;
     else if (a == "--k-factor") cfg.k_factor = num(val(), a.c_str());
     else if (a == "--diffraction") cfg.diffraction_db_per_km = num(val(), a.c_str());
     else if (a == "--ground-reflection") cfg.ground_reflection = num(val(), a.c_str());

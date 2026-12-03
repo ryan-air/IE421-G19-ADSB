@@ -67,6 +67,18 @@ double antenna_gain_db(AntennaPattern p, double elevation_rad) {
   return std::max(-40.0, pm::power_to_db(1.64 * f * f));
 }
 
+// A vertical quarter-wave monopole over a ground plane has the shape of
+// one half of a vertical half-wave dipole. Normalize at the horizon so
+// the configured transmitter power is the horizontal EIRP. For a finite
+// fuselage, fade in the configured shadow loss across five degrees.
+double tx_antenna_gain_db(const IqConfig& cfg, double from_h, double to_h, double distance, double re) {
+  if (cfg.tx_antenna == TxAntenna::kOmni) return 0.0;
+  const double elevation = pm::atan2(to_h - from_h - distance * distance / (2.0 * re), std::max(distance, 1e-3));
+  const double blocked = cfg.tx_antenna == TxAntenna::kTop ? -elevation : elevation;
+  const double shadow = std::clamp(blocked / (5.0 * kDeg), 0.0, 1.0) * cfg.tx_shadow_db;
+  return antenna_gain_db(AntennaPattern::kDipole, elevation) - pm::power_to_db(1.64) - shadow;
+}
+
 double fspl_db(double range_m, double freq_hz) {
   return 20.0 * pm::log10(4.0 * pm::kPi * std::max(range_m, 1.0) * freq_hz / kC);
 }
@@ -170,6 +182,7 @@ struct Bounce {
   double delta_m;      // reflected minus direct path length
   double divergence;   // spreading of the ray bundle off a convex surface
   double grazing_rad;
+  double tx_distance_m;  // ground distance from the aircraft to the specular point
 };
 bool spherical_bounce(double h_r, double h_t, double d, double re, Bounce& out) {
   if (d < 1.0) return false;
@@ -195,6 +208,7 @@ bool spherical_bounce(double h_r, double h_t, double d, double re, Bounce& out) 
   out.delta_m = 4.0 * hr * ht / (r1 + r2);
   out.divergence = 1.0 / std::sqrt(1.0 + 2.0 * d1 * d2 / (re * (hr + ht)));
   out.grazing_rad = pm::atan2(hr + ht, d);
+  out.tx_distance_m = d2;
   return true;
 }
 
@@ -359,7 +373,8 @@ bool validate_iq_config(const IqConfig& c, std::string* why) {
       !in(c.iq_gain_imbalance, -0.5, 0.5, "IQ gain imbalance") || !in(c.iq_phase_deg, -45, 45, "IQ phase") ||
       !in(c.tx_power_min_dbm, -50, 90, "tx power min") || !in(c.tx_power_max_dbm, c.tx_power_min_dbm, 90, "tx power max") ||
       !in(c.tx_offset_sd_hz, 0, 1e6, "tx offset spread") || !in(c.tx_drift_sd_hz_per_s, 0, 1e4, "tx drift spread") ||
-      !in(c.tx_jitter_sd_hz, 0, 1e5, "tx jitter") || !in(c.rise_us, 1e-3, 1, "rise time") ||
+      !in(c.tx_jitter_sd_hz, 0, 1e5, "tx jitter") || !in(c.tx_shadow_db, 0, 60, "tx shadow loss") ||
+      !in(c.rise_us, 1e-3, 1, "rise time") ||
       !in(c.fall_us, 1e-3, 1, "fall time") || !in(c.k_factor, 0.1, 100, "k-factor") ||
       !in(c.diffraction_db_per_km, 0, 100, "diffraction") || !in(c.ground_reflection, 0, 1, "ground reflection") ||
       !in(c.min_snr_db, -100, 100, "min SNR") || !in(c.tail_s, 0, 3600, "tail") ||
@@ -404,8 +419,9 @@ LinkResult compute_link(const Site& site, const Emitter& e, const IqConfig& cfg)
 
   const double f_tx = cfg.center_hz + e.carrier_offset_hz;
   r.antenna_gain_db = antenna_gain_db(cfg.antenna, el);
+  r.tx_antenna_gain_db = tx_antenna_gain_db(cfg, h_t, h_r, d, re);
   r.path_loss_db = fspl_db(r.range_m, f_tx) + cfg.diffraction_db_per_km * beyond_km;
-  r.power_dbm = e.power_dbm + r.antenna_gain_db - r.path_loss_db - cfg.cable_loss_db;
+  r.power_dbm = e.power_dbm + r.antenna_gain_db + r.tx_antenna_gain_db - r.path_loss_db - cfg.cable_loss_db;
 
   const double f_lo = cfg.center_hz * (1.0 + cfg.rx_ppm * 1e-6);
   // A copy delayed by tau, mixed down by the LO, is x(t - tau) times
@@ -427,7 +443,9 @@ LinkResult compute_link(const Site& site, const Emitter& e, const IqConfig& cfg)
   // horizon (the ground hides the reflection point).
   Bounce b;
   if (cfg.ground_reflection > 0 && d <= r.horizon_m && spherical_bounce(h_r, h_t, d, re, b)) {
-    const double g = std::sqrt(pm::db_to_power(antenna_gain_db(cfg.antenna, -b.grazing_rad) - r.antenna_gain_db));
+    const double rx_gain_delta = antenna_gain_db(cfg.antenna, -b.grazing_rad) - r.antenna_gain_db;
+    const double tx_gain_delta = tx_antenna_gain_db(cfg, h_t, 0.0, b.tx_distance_m, re) - r.tx_antenna_gain_db;
+    const double g = std::sqrt(pm::db_to_power(rx_gain_delta + tx_gain_delta));
     r.paths[r.n_paths++] = {b.delta_m / kC, amp * cfg.ground_reflection * b.divergence * g,
                             delay_phase(b.delta_m), r.baseband_hz};
   }
@@ -447,8 +465,9 @@ LinkResult compute_link(const Site& site, const Emitter& e, const IqConfig& cfg)
     const double dt = ground_distance(e.lat, e.lon, refl.lat, refl.lon);
     const double beyond1 = std::max(0.0, dt - std::sqrt(2.0 * re * h_t) - std::sqrt(2.0 * re * h_p));
     const double beyond2 = std::max(0.0, dr - std::sqrt(2.0 * re * h_r) - std::sqrt(2.0 * re * h_p));
-    const double p_dbm = e.power_dbm + antenna_gain_db(cfg.antenna, el_r) - fspl_db(total, f_tx) - refl.loss_db -
-                         cfg.diffraction_db_per_km * (beyond1 + beyond2) / 1000.0 - cfg.cable_loss_db;
+    const double tx_gain = tx_antenna_gain_db(cfg, h_t, h_p, dt, re);
+    const double p_dbm = e.power_dbm + antenna_gain_db(cfg.antenna, el_r) + tx_gain - fspl_db(total, f_tx) -
+                         refl.loss_db - cfg.diffraction_db_per_km * (beyond1 + beyond2) / 1000.0 - cfg.cable_loss_db;
     const double rdot_leg = l1 > 0 ? dot(v, leg1) / l1 : 0.0;  // the reflector does not move
     r.paths[r.n_paths++] = {(total - r.range_m) / kC, std::sqrt(pm::db_to_power(p_dbm - cfg.full_scale_dbm)),
                             delay_phase(total - r.range_m), baseband(rdot_leg)};
@@ -741,6 +760,10 @@ std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPl
           r.alt_m, r.loss_db);
   }
   j.add("]},\n");
+  if (cfg.tx_antenna != TxAntenna::kOmni) {
+    j.add("    \"adsb:tx_antenna\": {\"mount\": \"%s\", \"shadow_db\": %.3f},\n",
+          cfg.tx_antenna == TxAntenna::kTop ? "top" : "bottom", cfg.tx_shadow_db);
+  }
   j.add("    \"adsb:generator\": {\"seed\": %llu, \"traffic_seed\": %llu, \"oversample\": %d, \"rise_us\": %.3f, "
         "\"fall_us\": %.3f, \"tx_offset_sd_hz\": %.3f, \"tx_drift_sd_hz_per_s\": %.4f, \"tx_jitter_sd_hz\": %.3f, "
         "\"min_snr_db\": %.2f, \"tail_s\": %.3f, \"start_rx_ns\": %llu},\n",
@@ -802,6 +825,9 @@ std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPl
     j.add("\"adsb:snr_db\": %.2f, \"adsb:power_dbm\": %.2f, \"adsb:range_m\": %.1f, \"adsb:elevation_deg\": %.3f, "
           "\"adsb:range_rate_mps\": %.3f, ",
           m.snr_db, m.link.power_dbm, m.link.range_m, m.link.elevation_deg, m.link.range_rate_mps);
+    if (cfg.tx_antenna != TxAntenna::kOmni) {
+      j.add("\"adsb:tx_antenna_gain_db\": %.3f, ", m.link.tx_antenna_gain_db);
+    }
     j.add("\"adsb:tx_offset_hz\": %.3f, \"adsb:doppler_hz\": %.3f, \"adsb:observed_hz\": %.3f, "
           "\"adsb:paths\": %d, \"adsb:collided\": %s, ",
           m.tx_offset_hz, m.link.doppler_hz, m.observed_hz, m.link.n_paths, m.collided ? "true" : "false");

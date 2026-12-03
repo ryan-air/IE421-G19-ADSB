@@ -135,6 +135,7 @@ Measured on the M2 laptop with `adsb-beast-serve` (below) as the load source, 3,
 | Waveform | Mode S PPM: preamble pulses at 0, 1, 3.5, 4.5 µs, then 56 or 112 bits of 1 µs; trapezoidal pulses (rise 0.08 µs, fall 0.12 µs by default); carrier phase continuous across the message |
 | Transmitter | Per aircraft: power 125–500 W, carrier offset from 1090 MHz (Gaussian, default σ 100 kHz, clamped to the ±1 MHz tolerance), linear drift; per message: jitter. All of it is in the truth |
 | Geometry | WGS-84 positions; free-space path loss; propagation delay; vertical dipole receive antenna (2.15 dBi at the horizon, a null overhead) or isotropic |
+| Aircraft antenna (optional) | `--tx-antenna bottom` or `top` selects a mounted vertical monopole pattern. `--tx-shadow DB` sets the opposite-hemisphere loss. The default `omni` uses the original isotropic transmitter. |
 | Doppler | From the range rate along the line of sight, f_rx = f_tx (1 − ṙ/c): about ±0.9 kHz at 250 m/s |
 | Atmosphere | Effective-Earth radio horizon (k = 4/3; larger k models ducting), then a diffraction loss per km beyond it (default 1 dB/km), so aircraft fade out below the horizon. Gaseous absorption and rain are under 0.01 dB/km at L band and are left out |
 | Multipath | Two-ray ground reflection over the same effective Earth as the horizon: the specular point (found by bisection), the path difference, and the divergence factor of a convex surface; \|Γ\| with phase π. Up to six fixed specular reflectors (buildings, hills) give delayed echoes, each with the Doppler of its own path and the diffraction loss of each leg beyond its horizon. A delayed copy's carrier phase comes from the LO frequency (x(t − τ)·e^(−j2π·f_LO·τ)) |
@@ -143,6 +144,8 @@ Measured on the M2 laptop with `adsb-beast-serve` (below) as the load source, 3,
 | Receiver | One crystal for LO and sample clock (`--ppm`): it shifts every frequency and stretches sample time; thermal noise from the noise figure over the sample bandwidth; DC offset; IQ gain and phase imbalance; ADC clipping and quantization (`cu8` for RTL-SDR and readsb, `cs8`, `cs16`; `cf32` unquantized). `--full-scale` sets the gain: high gain (default −70 dBm) clips nearby aircraft, low gain loses distant ones in the 8-bit quantization, as with a real dongle |
 
 Each output sample averages 8 points over its sample period (the integrate-and-dump of a decimating receiver), so arrival times and pulse edges fall anywhere between samples. Any rate works (2.0, 2.4 and 12 MS/s are tested). Output is a [SigMF](https://sigmf.org) recording: `NAME.sigmf-data` and `NAME.sigmf-meta`. The metadata has the configuration, every transmitter (power, offset, drift: the truth for the frequency-stability study, §22.5), and one annotation per message: sample position, hex, SNR, received power, range, elevation, range rate, transmitter offset, Doppler, the frequency as it appears in the samples, collisions, and the aircraft's position.
+
+For a mounted aircraft antenna, `--tx-power` specifies horizontal EIRP. Gain falls toward the vertical axis of the antenna, and the shadow loss ramps in over the first 5° of the blocked hemisphere. Its default of 15 dB is a scenario parameter. The direct ray, ground reflection, and each fixed reflection use their own departure angles from the aircraft. SigMF records the mount and loss in `adsb:tx_antenna` and the direct ray's gain relative to horizontal EIRP in each `adsb:tx_antenna_gain_db` annotation. This is a fixed, level-aircraft model that approximates installed monopole patterns. [Transport Canada ADS-B installation guidance](https://tc.canada.ca/en/aviation/reference-centre/advisory-circulars/advisory-circular-ac-no-500-029)
 
 The output is the same bytes on every platform and for any thread count: the signal path uses [`portable_math.hpp`](include/adsb/common/portable_math.hpp) (sin, cos, log, exp and atan from + − × ÷ only, since libm results differ between platforms in the last bit), and noise is seeded per 65,536-sample chunk. `test_iq.cpp` pins a hash of a whole scenario; it is equal on macOS Clang, Linux GCC 14 and Clang 18.
 
@@ -175,7 +178,7 @@ python3 scripts/iq-score.py /tmp/scene.sigmf-meta decoded.beast    # or a --raw 
 ./build/release/tools/adsb-iqsynth -o /tmp/ac --aircraft 100 --duration 20 --modeac-rate 10 --modeac-spi 0.1
 ```
 
-Not modelled yet: aircraft antenna patterns and fuselage shadowing, terrain, intra-message frequency chirp, and the RTL-SDR's own filter shape. The [MATLAB comparison](../bench/matlab/README.md) runs the MathWorks example on the same synthetic IQ and scores DF17 against SigMF truth.
+Open model extensions include aircraft attitude, antenna diversity, measured patterns by airframe, terrain, intra-message frequency chirp, and the RTL-SDR's filter shape. The [MATLAB comparison](../bench/matlab/README.md) runs the MathWorks example on the same synthetic IQ and scores DF17 against SigMF truth.
 
 ### Tools and scripts
 

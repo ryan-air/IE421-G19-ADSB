@@ -443,6 +443,32 @@ scripts/check-carrier.sh build/release                     # transponder frequen
 python3 scripts/iq-score.py /tmp/scene.sigmf-meta decoded.beast
 ```
 
+For a paired transmit-antenna test, keep the same seed and geometry.
+The low SNR cutoff retains the same transmissions in both truth files.
+
+```bash
+for mount in bottom top; do
+  ./build/release/tools/adsb-iqsynth -o "/tmp/tx-$mount" --seed 421 --max-range 20 \
+    --aircraft 80 --duration 6 --tail 1 --format cs16 --full-scale -43 \
+    --omni --noise-figure 15 --min-snr -100 --tx-antenna "$mount" --tx-shadow 20
+done
+```
+
+Compare `adsb:tx_antenna_gain_db` and `adsb:power_dbm` in the SigMF
+annotations. The generator test checks that changing the mount affects
+the IQ samples and received power while keeping the payload, arrival
+time, and Doppler fixed.
+
+With these settings, the top mount reduced median direct-path power by
+20 dB relative to the belly mount. Each file contained 1,949 DF17
+transmissions. These counts use `iq-score.py --df 17` against SigMF truth
+and the stock [MATLAB receiver adapter](bench/matlab/README.md).
+
+| Transmit mount | C++ matched | readsb v3.16.21 matched | MATLAB R2025b matched |
+|---|---:|---:|---:|
+| Belly | 1,814 | 1,804 | 1,771 |
+| Top | 508 | 431 | 308 |
+
 | Result (150 aircraft, 10 s, 2.4 MS/s, readsb v3.16.21) | Source | Where measured |
 |---|---|---|
 | Clean messages at 15–30 dB SNR: 98.8% decoded, timestamps within 0.66 samples (0.28 µs); 7–11 false decodes per 10 s, never a DF17 | core/README.md *Synthetic IQ* | Machine-independent (output is byte-identical on every platform) |

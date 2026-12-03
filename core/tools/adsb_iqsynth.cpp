@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -62,6 +63,8 @@ namespace {
                "  --tx-drift-sd HZ/S    per-aircraft drift spread (default 0.5)\n"
                "  --tx-jitter-sd HZ     per-message jitter (default 20)\n"
                "  --tx-power MIN,MAX    dBm (default 51,57: 125-500 W)\n"
+               "  --tx-antenna MOUNT   omni | bottom | top (default omni)\n"
+               "  --tx-shadow DB       opposite-hemisphere loss for bottom or top (default 15)\n"
                "channel:\n"
                "  --no-doppler\n"
                "  --k-factor K          effective Earth radius factor (default 1.333; larger = ducting)\n"
@@ -186,7 +189,17 @@ int main(int argc, char** argv) {
       const auto v = nums(val(), "--tx-power", 2);
       cfg.tx_power_min_dbm = v[0];
       cfg.tx_power_max_dbm = v[1];
-    } else if (a == "--no-doppler") cfg.doppler = false;
+    } else if (a == "--tx-antenna") {
+      const std::string_view mount = val();
+      if (mount == "omni") cfg.tx_antenna = adsb::sim::TxAntenna::kOmni;
+      else if (mount == "bottom") cfg.tx_antenna = adsb::sim::TxAntenna::kBottom;
+      else if (mount == "top") cfg.tx_antenna = adsb::sim::TxAntenna::kTop;
+      else {
+        std::fprintf(stderr, "adsb-iqsynth: --tx-antenna must be omni, bottom or top\n");
+        return 1;
+      }
+    } else if (a == "--tx-shadow") cfg.tx_shadow_db = num(val(), a.c_str());
+    else if (a == "--no-doppler") cfg.doppler = false;
     else if (a == "--k-factor") cfg.k_factor = num(val(), a.c_str());
     else if (a == "--diffraction") cfg.diffraction_db_per_km = num(val(), a.c_str());
     else if (a == "--ground-reflection") cfg.ground_reflection = num(val(), a.c_str());

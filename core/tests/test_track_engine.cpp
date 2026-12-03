@@ -1802,6 +1802,240 @@ TEST(TrackEngine, LocalDecodeAgainstTheTrackUpToTenMinutesAndOneHundredMiles) {
   }
 }
 
+// An aircraft silent for longer than the track timeout gets a new track.
+// readsb keeps the aircraft and decodes its next lone frame against the old
+// position (up to 10 minutes, 100 NM); here the expired track's position is
+// remembered for that, under the same limits plus the speed limit since it.
+TEST(TrackEngine, ANewTrackDecodesAgainstTheExpiredTracksPosition) {
+  struct Case {
+    std::uint64_t silence_s;  // from the last position to the lone frame
+    double dlat;              // north of the old position (1 deg = 60 NM)
+    bool keep;                // keep_expired_position
+    bool local;
+  };
+  // 90 s, 0.2 deg (12 NM at 1000 kt allows 25 NM): decoded. Switch off: not.
+  // 590 s, 1.5 deg: decoded; 1.75 deg (105 NM): too far; 610 s: too old.
+  // 70 s, 0.4 deg (24 NM, 1000 kt allows 19.9 NM): too fast.
+  for (const Case& k : {Case{90, 0.2, true, true}, Case{90, 0.2, false, false}, Case{590, 1.5, true, true},
+                        Case{590, 1.75, true, false}, Case{610, 0.5, true, false}, Case{70, 0.4, true, false}}) {
+    auto e = std::make_unique<TrackEngine>(EngineConfig{.keep_expired_position = k.keep});
+    CollectSink sink;
+    const std::uint64_t t = 10 * kSec;
+    feed(*e, airborne(40.5, -88.0, false), t, sink);
+    feed(*e, airborne(40.5, -88.0, true), t + kSec, sink);
+    ASSERT_EQ(e->stats().cpr_global, 1u);
+    const std::uint64_t end = t + kSec + k.silence_s * kSec;
+    e->advance(end - kSec / 2, sink);  // the old track expires (60 s)
+    ASSERT_EQ(e->stats().tracks_expired, 1u) << k.silence_s;
+    const auto before = e->stats();
+    feed(*e, airborne(40.5 + k.dlat, -88.0, false), end, sink);
+    const auto& s = e->stats();
+    const std::string what = std::to_string(k.silence_s) + " s, " + std::to_string(k.dlat) + (k.keep ? "" : ", off");
+    EXPECT_EQ(s.tracks_created, before.tracks_created + 1) << what;
+    EXPECT_EQ(s.cpr_local, before.cpr_local + (k.local ? 1u : 0u)) << what;
+    EXPECT_EQ(s.cpr_local_expired, before.cpr_local_expired + (k.local ? 1u : 0u)) << what;
+    EXPECT_EQ(s.cpr_unresolved, before.cpr_unresolved + (k.local ? 0u : 1u)) << what;
+    EXPECT_EQ(s.cpr_rejected, before.cpr_rejected) << what;
+    if (k.local) {
+      EXPECT_NEAR(last_lat(sink), 40.5 + k.dlat, 1e-3) << what;
+    }
+  }
+}
+
+// Only the aircraft's own expired track counts, and a track that already
+// has a position uses its own.
+TEST(TrackEngine, AnExpiredPositionServesOnlyItsAircraft) {
+  auto e = std::make_unique<TrackEngine>();
+  CollectSink sink;
+  feed(*e, airborne(40.5, -88.0, false), 10 * kSec, sink);
+  feed(*e, airborne(40.5, -88.0, true), 11 * kSec, sink);
+  const std::uint8_t nic = sink.updates.back().nic;
+  ASSERT_GT(nic, 0u);
+  e->advance(100 * kSec, sink);
+  ASSERT_EQ(e->stats().tracks_expired, 1u);
+  // Another aircraft near the same place: no reference, unresolved.
+  constexpr std::uint32_t kOther = 0xA1B2C4;
+  const std::uint64_t unresolved = e->stats().cpr_unresolved;
+  feed(*e, modes::encode_airborne_position(kOther, 30000, modes::cpr_encode(40.6, -88.0, false, false)),
+       101 * kSec, sink);
+  EXPECT_EQ(e->stats().cpr_unresolved, unresolved + 1);
+  EXPECT_EQ(e->stats().cpr_local_expired, 0u);
+  // The first aircraft: decoded against its old position, then the next
+  // lone frame against the new track's own position.
+  feed(*e, airborne(40.6, -88.0, false), 102 * kSec, sink);
+  // A fix against a position rests on it too: the weaker NIC (here equal).
+  EXPECT_EQ(sink.updates.back().nic, nic);
+  feed(*e, airborne(40.61, -88.0, false), 103 * kSec, sink);
+  EXPECT_EQ(e->stats().cpr_local_expired, 1u);
+  EXPECT_EQ(e->stats().cpr_local, 2u);
+  EXPECT_NEAR(last_lat(sink), 40.61, 1e-3);
+}
+
+// The table is fixed: 16 slots per address hash. When all 16 hold other
+// aircraft, the oldest position is overwritten; an aircraft's own entry is
+// replaced in place. (Addresses found with the engine's hash.)
+TEST(TrackEngine, ExpiredPositionsOverwriteTheOldestWhenTheirSlotsAreFull) {
+  auto home = [](std::uint32_t icao) { return ((icao * 2654435761u) >> 20) & 4095u; };
+  std::vector<std::uint32_t> same;
+  for (std::uint32_t a = 0x100000; same.size() < 18; ++a) {
+    if (home(a) == home(0x100000)) same.push_back(a);
+  }
+  auto e = std::make_unique<TrackEngine>();
+  CollectSink sink;
+  auto pos = [&](std::uint32_t icao, double lat, bool odd, std::uint64_t t) {
+    feed(*e, modes::encode_airborne_position(icao, 30000, modes::cpr_encode(lat, -88.0, odd, false)), t, sink);
+  };
+  // 17 aircraft get positions one after another, two seconds apart, and
+  // all expire, in that order (time advanced in steps, as a stream does):
+  // the 17th overwrites the first's (oldest) entry.
+  for (std::size_t i = 0; i < 17; ++i) {
+    const std::uint64_t t = (10 + 2 * i) * kSec;
+    pos(same[i], 40.5, false, t);
+    pos(same[i], 40.5, true, t + kSec / 2);
+  }
+  for (std::uint64_t t = 50; t <= 200; t += 5) e->advance(t * kSec, sink);
+  ASSERT_EQ(e->stats().tracks_expired, 17u);
+  EXPECT_EQ(e->stats().expired_positions_evicted, 1u);
+  // The first aircraft lost its reference; the second and the last kept theirs.
+  pos(same[0], 40.6, false, 201 * kSec);
+  EXPECT_EQ(e->stats().cpr_local_expired, 0u);
+  pos(same[1], 40.6, false, 202 * kSec);
+  pos(same[16], 40.6, false, 203 * kSec);
+  EXPECT_EQ(e->stats().cpr_local_expired, 2u);
+  // The second aircraft's next expiry replaces its own entry: no eviction.
+  for (std::uint64_t t = 205; t <= 400; t += 5) e->advance(t * kSec, sink);
+  EXPECT_EQ(e->stats().expired_positions_evicted, 1u);
+  pos(same[1], 40.7, false, 401 * kSec);
+  EXPECT_EQ(e->stats().cpr_local_expired, 3u);
+  EXPECT_NEAR(last_lat(sink), 40.7, 1e-3);
+  // Ten minutes on, every entry is too old to use: an 18th aircraft takes a
+  // stale slot without counting as an overwrite, and its entry works.
+  pos(same[17], 40.5, false, 1500 * kSec);
+  pos(same[17], 40.5, true, 1501 * kSec);
+  for (std::uint64_t t = 1505; t <= 1600; t += 5) e->advance(t * kSec, sink);
+  EXPECT_EQ(e->stats().expired_positions_evicted, 1u);
+  pos(same[17], 40.6, false, 1601 * kSec);
+  EXPECT_EQ(e->stats().cpr_local_expired, 4u);
+}
+
+// A fix against a remembered position rests on that position too: its NIC
+// and NUCp are the lower of the frame's and the position's.
+TEST(TrackEngine, AFixAgainstAnExpiredPositionTakesItsLowerIntegrity) {
+  auto e = std::make_unique<TrackEngine>();
+  CollectSink sink;
+  auto pos = [&](double lat, bool odd, unsigned tc, std::uint64_t t) {
+    feed(*e, modes::encode_airborne_position(kIcao, 35000, modes::cpr_encode(lat, -88.0, odd, false), tc), t,
+         sink);
+  };
+  pos(40.5, false, 13, 10 * kSec);  // TC 13: NIC 6, NUCp 5
+  pos(40.5, true, 13, 11 * kSec);
+  ASSERT_EQ(e->stats().cpr_global, 1u);
+  const std::uint8_t old_nic = sink.updates.back().nic, old_nuc = sink.updates.back().nuc_p;
+  ASSERT_GT(old_nic, 0u);
+  ASSERT_GT(old_nuc, 0u);
+  e->advance(100 * kSec, sink);
+  ASSERT_EQ(e->stats().tracks_expired, 1u);
+  pos(40.6, false, 9, 101 * kSec);  // TC 9: NIC 11, NUCp 9
+  ASSERT_EQ(e->stats().cpr_local_expired, 1u);
+  EXPECT_EQ(sink.updates.back().nic, old_nic);
+  EXPECT_EQ(sink.updates.back().nuc_p, old_nuc);
+  // The next frame pairs with that one: a global fix, with the frames' NIC.
+  pos(40.61, true, 9, 102 * kSec);
+  EXPECT_EQ(e->stats().cpr_global, 2u);
+  EXPECT_EQ(sink.updates.back().nic, 11u);
+}
+
+// Only airborne frames use a remembered position. (With the default 60 s
+// timeout a surface frame could not anyway: the surface local-decode age is
+// 60 s too; here the timeout is shorter.) Surface frames fall back on the
+// receiver.
+TEST(TrackEngine, SurfaceFramesDoNotUseAnExpiredPosition) {
+  EngineConfig cfg;
+  cfg.track_timeout_ns = 20 * kSec;
+  cfg.has_receiver = true;  // surface global decode needs a reference
+  cfg.receiver_lat = 41.878;
+  cfg.receiver_lon = -87.647;
+  auto e = std::make_unique<TrackEngine>(cfg);
+  CollectSink sink;
+  auto surf = [&](double lat, bool odd, std::uint64_t t) {
+    feed(*e, modes::encode_surface_position(kIcao, 5, 90, modes::cpr_encode(lat, -87.752, odd, true)), t, sink);
+  };
+  surf(41.786, false, 10 * kSec);
+  surf(41.786, true, 11 * kSec);
+  ASSERT_EQ(e->stats().cpr_global, 1u);
+  for (std::uint64_t t = 15; t <= 40; t += 5) e->advance(t * kSec, sink);
+  ASSERT_EQ(e->stats().tracks_expired, 1u);
+  // Resolved against the receiver (step 3), not the remembered position.
+  surf(41.787, false, 41 * kSec);
+  EXPECT_EQ(e->stats().cpr_local_expired, 0u);
+  EXPECT_NEAR(last_lat(sink), 41.787, 1e-3);
+}
+
+// A track that expires without ever having a position leaves the aircraft's
+// remembered position alone.
+TEST(TrackEngine, ATrackWithoutAPositionKeepsTheRememberedOne) {
+  auto e = std::make_unique<TrackEngine>();
+  CollectSink sink;
+  feed(*e, airborne(40.5, -88.0, false), 10 * kSec, sink);
+  feed(*e, airborne(40.5, -88.0, true), 11 * kSec, sink);
+  e->advance(100 * kSec, sink);
+  ASSERT_EQ(e->stats().tracks_expired, 1u);
+  // Back with replies only, then silent again.
+  feed(*e, modes::encode_df11(kIcao), 150 * kSec, sink);
+  feed(*e, modes::encode_df11(kIcao), 151 * kSec, sink);
+  ASSERT_EQ(e->stats().tracks_created, 2u);
+  for (std::uint64_t t = 155; t <= 250; t += 5) e->advance(t * kSec, sink);
+  ASSERT_EQ(e->stats().tracks_expired, 2u);
+  feed(*e, airborne(40.6, -88.0, false), 300 * kSec, sink);
+  EXPECT_EQ(e->stats().cpr_local_expired, 1u);
+  EXPECT_NEAR(last_lat(sink), 40.6, 1e-3);
+}
+
+// A position in doubt (the track was re-anchoring after rejected fixes when
+// it expired) is not remembered: here the stored position (40, -88) was
+// wrong, the aircraft is at 46. Decoded against 40, its next lone frame would
+// land a whole latitude zone (6 degrees, 360 NM) south of the truth.
+TEST(TrackEngine, APositionInDoubtIsNotRemembered) {
+  for (const bool earlier_entry : {false, true}) {
+    EngineConfig cfg;
+    cfg.reanchor_after_rejects = 2;
+    auto e = std::make_unique<TrackEngine>(cfg);
+    CollectSink sink;
+    std::uint64_t t = 10 * kSec;
+    auto pos = [&](double la, bool odd) {
+      feed(*e, airborne(la, -88.0, odd), t, sink);
+      t += kSec / 2;
+    };
+    if (earlier_entry) {
+      // An earlier track left (40.2, -88) in the table, and the next track
+      // starts from it: the doubted track's expiry must remove that entry.
+      pos(40.2, false);
+      pos(40.2, true);
+      t += 100 * kSec;
+      e->advance(t, sink);
+      ASSERT_EQ(e->stats().tracks_expired, 1u);
+      pos(40.0, false);
+      ASSERT_EQ(e->stats().cpr_local_expired, 1u);
+    }
+    pos(40.0, false);
+    pos(40.0, true);
+    pos(46.0, false);
+    pos(46.0, true);
+    pos(46.0, false);
+    ASSERT_EQ(e->stats().cpr_rejected, 3u) << earlier_entry;
+    const std::uint64_t expired = e->stats().tracks_expired;
+    for (std::uint64_t k = 0; k < 60; ++k) {
+      t += 5 * kSec;
+      e->advance(t, sink);
+    }
+    ASSERT_EQ(e->stats().tracks_expired, expired + 1) << earlier_entry;
+    const auto before = e->stats();
+    pos(46.0, true);
+    EXPECT_EQ(e->stats().cpr_local_expired, before.cpr_local_expired) << earlier_entry;
+    EXPECT_EQ(e->stats().cpr_unresolved, before.cpr_unresolved + 1) << earlier_entry;
+  }
+}
+
 // readsb's source rules for positions: an ADS-R (DF18 CF 6) frame is not
 // kept while the slot of its parity holds an ADS-B frame under 15 s old,
 // pairs only with a frame of its own source, and gives no position while

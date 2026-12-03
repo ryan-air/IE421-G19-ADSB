@@ -78,7 +78,7 @@ Tiers from README_UPDATES.md §3; status from TEAM.md.
 | Tier | Item | Status |
 |---|---|---|
 | Must | A: SIMD demodulator | Measured on synthetic IQ and one real capture. The 90% recall target was met on that capture. The 10-cycle target and USB sweep are open. |
-| Must | C: decoder | TC 29/31, Comm-B and optional single-bit repair. Real-traffic field comparison completed. Position recovery is 99.77% against a 99.9% target. |
+| Must | C: decoder | TC 29/31, Comm-B and optional single-bit repair. Real-traffic field comparison completed. Position recovery is 99.998% of readsb's positions (99.93% of ours are readsb's), against a 99.9% target. |
 | Must | D: track state | Built |
 | Must | E: multicast feed with gap recovery (kernel UDP) | Built |
 | Must | F: overload semantics | Built and tested to 10× saturation |
@@ -202,7 +202,7 @@ Each subsection: what was built, how it was verified, results, limitations. Owne
 |---|---|---|---|
 | Decode one DF17 frame | 22 ns | Laptop | core/README.md |
 | Positions vs readsb (1,000 aircraft, 60 s) | 0.9964 of readsb's; 0.9994 with `--fix`; 0 unexplained | Synthetic | bench/legacy/README.md |
-| Agreement with readsb on real traffic (target ≥ 99.9%) | All 1.15 million compared field values agreed. C++ recovered 99.77% of readsb's positions after excluding repeated positions. | Real Beast traffic, 40 min | [Decoder comparison](bench/legacy/README.md#on-real-traffic) |
+| Agreement with readsb on real traffic (target ≥ 99.9%) | All 1.15 million compared field values agreed. C++ recovered 99.998% of readsb's positions after excluding repeated positions; 99.93% of ours are readsb's. | Real Beast traffic, 40 min | [Decoder comparison](bench/legacy/README.md#on-real-traffic) |
 
 **Limitations.** TC 29 subtype 0, DF19 and other Comm-B registers remain open. The track engine uses confirmed BDS 6,0 heading and indicated airspeed for aircraft without recent ADS-B air data. The real-traffic comparison supports the 25 ft encoding for GNSS height. See [decoder and track limits](core/README.md#limits-and-next-steps) and the [real-traffic comparison](bench/legacy/README.md#on-real-traffic).
 
@@ -412,7 +412,7 @@ From README_UPDATES.md §19. `TODO (write)`: status per milestone at submission.
 | Milestone | Exit criteria (plan) | Status |
 |---|---|---|
 | M0 Foundations | CMake, CI, SPSC ring, clock, histogram; hardware checks; feed spec | |
-| M1 Demodulator + decoder | ≥ 90% of readsb on IQ recordings; USB sweep; decoder ≥ 99.9% agreement; fuzzers in CI | IQ target met on one capture and fuzzers run in CI. USB sweep and the real-traffic position agreement target are open. |
+| M1 Demodulator + decoder | ≥ 90% of readsb on IQ recordings; USB sweep; decoder ≥ 99.9% agreement; fuzzers in CI | IQ target met on one capture, fuzzers run in CI, and the real-traffic position agreement target met (99.998% of readsb's positions, 40 min). The USB sweep is open. |
 | M2 Track state + A/B | Open-addressing table with expiry; two-line arbitration live | |
 | M3 Feed (kernel UDP) | Publisher, recovery servers, feed-cli, gateway; TLA+ checks | |
 | M4 Measurement + overload | Determinism hash in CI; 10k aircraft; naive baseline; overload 2× and 10×; conflated feed; first benchmark report | |

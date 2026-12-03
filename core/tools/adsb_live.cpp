@@ -914,8 +914,8 @@ int main(int argc, char** argv) {
   std::printf("engine      %llu frames, %llu bad, %llu duplicates, A/P accepted %llu / rejected %llu\n",
               u(es.frames), u(es.bad_frames), u(es.duplicates), u(es.ap_accepted), u(es.ap_rejected));
   if (eng_cfg.fix_single_bit) std::printf("corrected   %llu frames (one bit repaired), %llu of them dropped (no confirmed track)\n", u(es.corrected), u(es.corrected_rejected));
-  std::printf("positions   global %llu, local %llu, unresolved %llu, rejected %llu\n", u(es.cpr_global),
-              u(es.cpr_local), u(es.cpr_unresolved), u(es.cpr_rejected));
+  std::printf("positions   global %llu, local %llu, unresolved %llu, rejected %llu; local against an expired track's position %llu\n",
+              u(es.cpr_global), u(es.cpr_local), u(es.cpr_unresolved), u(es.cpr_rejected), u(es.cpr_local_expired));
   std::printf("tracks      created %llu, expired %llu, live %zu\n", u(es.tracks_created), u(es.tracks_expired),
               engine->track_count());
   if (!record_path.empty()) {

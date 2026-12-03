@@ -128,7 +128,35 @@ I and Q word by 2048, write the values as interleaved little-endian
 float32, and set `core:sample_rate` to `2400000`. Use `decodeSigmf` and
 the default `mathworksReceiver` shown above. Pass the resulting Beast
 file to `compare-iq.py --matlab-beast` with the original SC16Q11 capture
-and `--start 0 --duration 60`.
+and `--start 0 --duration 60`. A window with no readsb DF17 frames has
+an undefined MATLAB recovery rate. MATLAB-only DF17 frames are still counted.
+
+### Real-capture diagnostics
+
+The diagnostic adapter in MATLAB R2025b Update 7 reproduced the stock
+Beast output byte for byte. Of the 1,321 readsb DF17 frames MATLAB missed,
+1,064 fell in readsb's lowest signal-byte band (0–15). The matching window
+was four input samples (1.67 µs) after clock alignment.
+
+| Stage at the expected arrival | Missed DF17 frames |
+|---|---:|
+| Selected a correlation peak within the window, but it failed the 16-chip preamble check | 725 |
+| Selected no correlation peak within the window | 134 |
+| Accepted the preamble, then rejected the payload on CRC | 439 |
+| Accepted the preamble, then read an unsupported downlink format | 23 |
+
+Of the 439 CRC rejections, 297 decoded payloads differed by one bit from
+the corresponding readsb payload. C++ recovered 97.05% of readsb's DF17
+frames on this window with weak-bit flips disabled.
+
+Two separate experiments on local copies of the example measured the
+effect of changing its preamble search. Permitting one of the 16 chips
+to disagree raised recovery to 4,233 of 5,218 (81.12%). It also raised
+the count of MATLAB outputs without a readsb match from 313 to 411.
+Keeping the stock preamble test and trying a second peak outside an
+8 µs radius of the strongest peak raised recovery to 3,929 (75.30%).
+Both experiments used the same first minute. The extra MATLAB outputs
+need independent ground truth to assess their validity.
 
 ## Where MATLAB loses DF17 messages
 

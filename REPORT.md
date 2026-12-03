@@ -4,7 +4,7 @@ IE 421 (High-Frequency Trading), University of Illinois Urbana-Champaign, Group 
 
 > **Status: skeleton.** This is the structure the team fills in for the final report. Results already in the repository are filled in, each with its source file and where it was measured. **Laptop** means an Apple M2 laptop (macOS, or Linux in Docker Desktop's VM), usually under background load: medians are indicative, tails are not. Placeholders:
 > - `TODO (benchmark host)`: rerun on the Linux benchmark host (`bench/lab/run.sh`);
-> - `TODO (real recordings)`: needs RTL-SDR recordings or OpenSky data;
+> - `TODO (real recordings)`: needs further capture analysis or additional recordings;
 > - `TODO (write)`: prose still to write.
 >
 > How to reproduce every number: [REPRODUCING.md](REPRODUCING.md). The plan this report follows: [README_UPDATES.md](README_UPDATES.md).
@@ -77,8 +77,8 @@ Tiers from README_UPDATES.md §3; status from TEAM.md.
 
 | Tier | Item | Status |
 |---|---|---|
-| Must | A: SIMD demodulator | Built, on synthetic IQ; SIMD (NEON/SSE2), 10-cycle target not met; real recordings `TODO (real recordings)` |
-| Must | C: decoder | Built; TC 29/31, Comm-B, optional single-bit repair; agreement on real traffic `TODO (real recordings)` |
+| Must | A: SIMD demodulator | Measured on synthetic IQ and one real capture. The 90% recall target was met on that capture. The 10-cycle target and USB sweep are open. |
+| Must | C: decoder | TC 29/31, Comm-B and optional single-bit repair. Real-traffic field comparison completed. Position recovery is 99.77% against a 99.9% target. |
 | Must | D: track state | Built |
 | Must | E: multicast feed with gap recovery (kernel UDP) | Built |
 | Must | F: overload semantics | Built and tested to 10× saturation |
@@ -156,6 +156,7 @@ Each subsection: what was built, how it was verified, results, limitations. Owne
 | IQ sample → track state, 1.7 / 6.8 / 27.3 ms blocks | p50 1.2 / 5.2 / 20 ms | Laptop | core/README.md |
 | Sensitivity vs readsb on a real recording | 95.82% overall, 98.42% DF17 | Real IQ, 13.5 min | [November 30 comparison](REPRODUCING.md#november-30-real-iq-results) |
 | DF17 matched on the first minute of real IQ | C++ 5,126; MathWorks 3,897; readsb 5,218 | Real IQ, 60 s | [MATLAB comparison](bench/matlab/README.md#real-iq-comparison) |
+| MathWorks real-capture DF17 misses before bit decoding | 859 of 1,321 had no accepted preamble within 1.67 µs of the readsb frame | Real IQ, 60 s | [Real-capture diagnostics](bench/matlab/README.md#real-capture-diagnostics) |
 | USB transfer-size sweep on a real RTL-SDR | `TODO (live RTL-SDR)` | | |
 | Speed in cycles/sample on AVX2 | `TODO (benchmark host)` | | |
 
@@ -201,9 +202,9 @@ Each subsection: what was built, how it was verified, results, limitations. Owne
 |---|---|---|---|
 | Decode one DF17 frame | 22 ns | Laptop | core/README.md |
 | Positions vs readsb (1,000 aircraft, 60 s) | 0.9964 of readsb's; 0.9994 with `--fix`; 0 unexplained | Synthetic | bench/legacy/README.md |
-| Agreement with readsb on real traffic (target ≥ 99.9%) | `TODO (real recordings)` | | |
+| Agreement with readsb on real traffic (target ≥ 99.9%) | All 1.15 million compared field values agreed. C++ recovered 99.77% of readsb's positions after excluding repeated positions. | Real Beast traffic, 40 min | [Decoder comparison](bench/legacy/README.md#on-real-traffic) |
 
-**Limitations.** TC 29 subtype 0, DF19 and other Comm-B registers not decoded; Comm-B values not used by the track engine; GNSS-height unit question open (core/README.md *Limits*).
+**Limitations.** TC 29 subtype 0, DF19 and other Comm-B registers remain open. The track engine uses confirmed BDS 6,0 heading and indicated airspeed for aircraft without recent ADS-B air data. The real-traffic comparison supports the 25 ft encoding for GNSS height. See [decoder and track limits](core/README.md#limits-and-next-steps) and the [real-traffic comparison](bench/legacy/README.md#on-real-traffic).
 
 ### 6.5 Workstream D: track state engine
 
@@ -385,7 +386,7 @@ Source: core/README.md *How correctness is checked*, spec/README.md, spec/memory
 ## 9. Limitations and future work
 
 `TODO (write)`. Collect the per-workstream limitations above, then:
-- hardware still needed (REPRODUCING.md *What needs hardware*): benchmark host, zero-copy NIC, RTL-SDR recordings, a second receiver, a camera;
+- hardware still needed for benchmark-host timing, zero-copy NIC tests, live RTL-SDR and the USB transfer-size sweep, two-receiver measurements, and camera fusion. See [hardware requirements](REPRODUCING.md#what-needs-hardware).
 - not started: hardware timestamps and PTP (on hold), camera fusion (I), ITCH (J);
 - stretch goals (README_UPDATES.md §15): backtester, FPGA, multilateration (the arbiter's relative clock is groundwork).
 
@@ -411,7 +412,7 @@ From README_UPDATES.md §19. `TODO (write)`: status per milestone at submission.
 | Milestone | Exit criteria (plan) | Status |
 |---|---|---|
 | M0 Foundations | CMake, CI, SPSC ring, clock, histogram; hardware checks; feed spec | |
-| M1 Demodulator + decoder | ≥ 90% of readsb on IQ recordings; USB sweep; decoder ≥ 99.9% agreement; fuzzers in CI | |
+| M1 Demodulator + decoder | ≥ 90% of readsb on IQ recordings; USB sweep; decoder ≥ 99.9% agreement; fuzzers in CI | IQ target met on one capture and fuzzers run in CI. USB sweep and the real-traffic position agreement target are open. |
 | M2 Track state + A/B | Open-addressing table with expiry; two-line arbitration live | |
 | M3 Feed (kernel UDP) | Publisher, recovery servers, feed-cli, gateway; TLA+ checks | |
 | M4 Measurement + overload | Determinism hash in CI; 10k aircraft; naive baseline; overload 2× and 10×; conflated feed; first benchmark report | |

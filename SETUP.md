@@ -36,6 +36,8 @@ Implemented, tested, and running in CI (details in [core/README.md](core/README.
 
 You need **CMake ≥ 3.24**, a **C++20 compiler**, and **git**. Ninja is optional but faster. The test and benchmark frameworks (GoogleTest, Google Benchmark) download automatically on first configure, so you need internet access the first time.
 
+MATLAB with Communications Toolbox is optional and supports the [MathWorks receiver comparison](bench/matlab/README.md). The regular C++ build and tests run without it.
+
 ### macOS
 
 ```bash
@@ -47,8 +49,6 @@ brew install cmake ninja
 ```
 
 Apple clang 15+ works for everything except libFuzzer (use the `fuzz-standalone` preset instead; see §5).
-
-MATLAB with Communications Toolbox is only needed for the optional [MathWorks receiver comparison](bench/matlab/README.md). The regular C++ build and tests do not depend on MATLAB.
 
 ### Ubuntu 24.04 / Debian 12 / Raspberry Pi OS (Bookworm)
 
@@ -156,6 +156,12 @@ cmake --preset naive-baseline && cmake --build --preset naive-baseline -j
 ```
 
 `bench/live/run.sh` tests this end to end in Docker against a real readsb, including a readsb restart (CI runs it too).
+
+### With a saved IQ recording
+
+Use the release build, Python 3, and readsb v3.16.21 to compare both
+demodulators on a saved 2.4 MS/s IQ capture. Follow the
+[IQ comparison instructions](REPRODUCING.md#real-iq-demodulator-comparison).
 
 ### The feed: publisher and subscribers
 

@@ -649,7 +649,7 @@ On `main`, with CI passing:
 
 - the IQ scenario generator (§22.4): `adsb-iqsynth` writes SigMF recordings with per-message truth; pinned readsb decodes 98.8% of clean messages at 15–30 dB SNR, with timestamps within 0.3 µs of the truth (`core/scripts/check-iq.sh`, in CI).
 
-- the demodulator (§5.2): `adsb-demod` decodes the generator's files with 1–20% more messages than readsb on the same files (+10% on weak signals), thanks to a sequence detector behind the half-bit slicer, and no false DF17; starts within 0.06 µs of the truth (`core/scripts/check-demod.sh`, in CI). `adsb-live --iq` runs the whole pipeline on IQ samples: a paced reader and a block ring that drops and counts whole blocks under overload, then the demodulator, track state and feed; last sample → track state p50 1.2 / 5.2 / 20 ms for 1.7 / 6.8 / 27 ms blocks (`core/scripts/check-iq-live.sh`, in CI). Speed: 6.1 ns per sample at 2.4 MS/s on one laptop core (profiling, then four-wide NEON / SSE2 SIMD, output byte-identical), readsb 5.35 ns. A live `librtlsdr` source (§5.1: `adsb-live --iq rtlsdr`, `read_async` callback → the same block ring, drops counted, device errors and unplugging end the run with an error) is built and tested with a test device; not yet run on a dongle. Not yet: real RTL-SDR recordings, the 3 ns target.
+- the demodulator (§5.2): `adsb-demod` decodes the generator's files with 1–20% more messages than readsb on the same files (+10% on weak signals), thanks to a sequence detector behind the half-bit slicer, and no false DF17; starts within 0.06 µs of the truth (`core/scripts/check-demod.sh`, in CI). `adsb-live --iq` runs the whole pipeline on IQ samples: a paced reader and a block ring that drops and counts whole blocks under overload, then the demodulator, track state and feed; last sample → track state p50 1.2 / 5.2 / 20 ms for 1.7 / 6.8 / 27 ms blocks (`core/scripts/check-iq-live.sh`, in CI). Speed: 6.1 ns per sample at 2.4 MS/s on one laptop core (profiling, then four-wide NEON / SSE2 SIMD, output byte-identical), readsb 5.35 ns. A live `librtlsdr` source (§5.1: `adsb-live --iq rtlsdr`, `read_async` callback → the same block ring, drops counted, device errors and unplugging end the run with an error) is built and tested with a test device; not yet run on a dongle. Offline C++ demodulation recovered 95.82% of readsb's frames on one [real IQ capture](REPRODUCING.md#november-30-real-iq-results). The live USB sweep and the 3 ns target remain open.
 
 - A/B line arbitration (§6): the arbiter in `adsb-live` (two readsb lines or two IQ inputs) and `adsb-replay --arbitrate`; on two synthetic IQ receivers it matches exactly the frames both demodulators decoded and forwards their union (`core/scripts/check-ab.sh`, in CI).
 
@@ -665,7 +665,7 @@ The MathWorks examples provide a receiver and a hardware-oriented packet transmi
 | SoC Blockset example *HW/SW Co-Design Implementation of ADS-B Transmitter and Receiver* (AD9361/AD9364) | Generates one ADS-B waveform on an FPGA-based radio | One transmitter, no aircraft geometry, Doppler, or multipath; tied to that hardware |
 | General channel blocks (frequency offset, fading channels) | Building blocks that could be assembled by hand | No ADS-B scenario model |
 
-We ran the MathWorks receiver as an independent comparison on the same 2.4 MS/s IQ as our demodulator. It matched 2,571 of 3,417 DF17 messages in the baseline versus 2,746 for our demodulator. The [MATLAB harness](bench/matlab/README.md) records the other scenarios, the stock buffer overflow under dense traffic, and stage-by-stage diagnostics.
+We ran the MathWorks receiver on the same 2.4 MS/s IQ as our demodulator. It matched 2,571 of 3,417 DF17 messages in the synthetic baseline, while our demodulator matched 2,746. On the first minute of recorded IQ, the MathWorks receiver matched 74.68% of readsb's DF17 frames and our C++ demodulator matched 98.24%. The [MATLAB harness](bench/matlab/README.md) documents the synthetic scenarios, the stock buffer overflow under dense traffic, and the [real-capture diagnostics](bench/matlab/README.md#real-capture-diagnostics).
 
 ### 22.4 IQ scenario generator (Workstream A)
 
@@ -728,8 +728,8 @@ Multipath turned out to be the largest error source. The real study waits for re
 | Need | For |
 |---|---|
 | Benchmark Linux host (≥ 8 cores, root, ideally Intel RDT) with a **hardware-timestamping NIC with AF_XDP zero-copy** (Intel i210/i226, X710 or E810), two if possible | Headline latency numbers, PTP, zero-copy AF_XDP, noisy-neighbor experiments |
-| **ADS-B receiver:** RTL-SDR (v4) with a 1090 MHz antenna, or a better SDR; ideally a **GPS-disciplined reference** | Real IQ recordings, demodulator sensitivity, the frequency study |
-| **OpenSky Network research access** | Real traffic for decoder agreement and large replays |
+| **ADS-B receiver:** RTL-SDR (v4) with a 1090 MHz antenna, or a better SDR; ideally a **GPS-disciplined reference** | Live ingest, USB transfer-size sweep, additional IQ captures and the frequency study |
+| **OpenSky Network research access** | Additional real traffic for decoder agreement and large replays |
 | **Exchange data:** Nasdaq ITCH 5.0 files or pcaps | Workstream J |
 
 ---

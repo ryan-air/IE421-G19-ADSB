@@ -23,6 +23,8 @@
 #     the largest error (4x per message) but aircraft offsets hold
 #   * a one-sided tail of high transponders: the default (shorth) receiver
 #     estimate stays within 0.3 ppm, the mean is pulled >= 10 ppm off
+#   * with --rx-drift, the main group and its standard error are taken from
+#     the drift-corrected offsets (a drift that changes group membership)
 #   * clipping is detected before the DC offset is removed
 #   * the CSV is the same with stdin input and does not depend on the run
 set -euo pipefail
@@ -135,6 +137,45 @@ if study skew --rx-estimate mean --rx-drift 10 --require rx_ppm_err\>=10; then
   ok "the mean is pulled >= 10 ppm off by the same tail (why it is not the default)"
 else
   bad "the mean was not pulled off by the tail: the scene does not test the shorth"
+fi
+
+echo "== receiver drift changes which aircraft form the main group"
+# Nine aircraft seen one after another (120 s each, starting 40 s apart) by
+# a receiver drifting -80 Hz/s; true offsets: six within 300 Hz of 0, three
+# at +8, +10, +12 kHz. Before the drift is removed the drift spreads the
+# six over ~30 kHz and all nine look like one group; after it, six are in
+# a group a few hundred Hz wide and three are above. The reported group and
+# standard error must come from the corrected offsets, like the ppm.
+python3 - "$WORK/drift9.csv" <<'PYEOF4'
+import csv, random, sys
+rng = random.Random(7)
+true = {f"AA{i:04X}": (rng.uniform(-300, 300) if i < 6 else 8e3 + 2e3 * (i - 6)) for i in range(9)}
+cols = ["time_s", "sample_pos", "icao", "df", "len", "snr_db", "freq_hz", "sigma_hz", "coherence",
+        "phase_rms_rad", "samples", "clipped", "doppler_hz", "range_km", "range_rate_mps", "pos_age_s",
+        "alt_ft", "gs_kt", "category"]
+order = [0, 6, 1, 2, 7, 3, 4, 8, 5]  # tail aircraft between the others
+rows = []
+for k, icao in enumerate(sorted(true)):
+    start = 40.0 * order.index(k)
+    for j in range(120):
+        t = start + j + rng.random() * 0.5
+        rows.append({"time_s": f"{t:.6f}", "sample_pos": f"{t * 2.4e6:.1f}", "icao": icao, "df": 17, "len": 14,
+                     "snr_db": 20, "freq_hz": f"{true[icao] - 80.0 * t + rng.gauss(0, 50):.2f}",
+                     "sigma_hz": 50, "coherence": 1, "phase_rms_rad": 0.1, "samples": 200, "clipped": 0,
+                     "doppler_hz": 0, "range_km": 50, "range_rate_mps": 0, "pos_age_s": 0.1,
+                     "alt_ft": 30000, "gs_kt": 400, "category": "A3"})
+rows.sort(key=lambda r: float(r["time_s"]))
+with open(sys.argv[1], "w", newline="") as f:
+    w = csv.DictWriter(f, fieldnames=cols)
+    w.writeheader()
+    w.writerows(rows)
+PYEOF4
+if python3 "$STUDY" "$WORK/drift9.csv" --rx-drift 20 --require rx_group_aircraft\<=6 \
+     --require rx_aircraft_above_group\>=3 --require rx_group_width_hz\<=2000 > "$WORK/drift9.study" 2>&1; then
+  ok "with --rx-drift, the group and its standard error come from the drift-corrected offsets"
+else
+  bad "the group or standard error was taken before the drift was removed"
+  grep -E "FAIL|receiver" "$WORK/drift9.study" | sed 's/^/    /' || true
 fi
 
 echo "== 6 MS/s cs16, a reflector 12 dB down, DC offset"

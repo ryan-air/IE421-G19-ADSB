@@ -131,6 +131,35 @@ def shorth_estimate(xs, resamples=400):
     return c, se, lo, hi
 
 
+def estimate_rx(means, how, fc, metrics, shift_ppm=0.0):
+    """Receiver ppm from the aircraft mean offsets (computed with shift_ppm
+    already applied): their mean or the main group's centre is put at zero.
+    Returns (ppm, se, description) and sets the group metrics, so that every
+    reported number comes from the same offsets as the final ppm."""
+    for k in ("rx_group_aircraft", "rx_group_width_hz", "rx_aircraft_above_group", "rx_aircraft_below_group"):
+        metrics.pop(k, None)
+    if len(means) < 2:
+        return shift_ppm, float("nan"), f"not estimated: {len(means)} aircraft means"
+    if how == "mean":
+        m = sum(means) / len(means)
+        sd = math.sqrt(sum((x - m) ** 2 for x in means) / (len(means) - 1))
+        m_se = sd / math.sqrt(len(means))
+        text = f"estimated from {len(means)} aircraft means: their mean"
+    else:
+        m, m_se, lo, hi = shorth_estimate(means)
+        inside = sum(1 for x in means if lo <= x <= hi)
+        above = sum(1 for x in means if x > hi)
+        below = sum(1 for x in means if x < lo)
+        metrics["rx_group_aircraft"] = inside
+        metrics["rx_group_width_hz"] = hi - lo
+        metrics["rx_aircraft_above_group"] = above
+        metrics["rx_aircraft_below_group"] = below
+        text = (f"estimated from {len(means)} aircraft means: median of the main group, "
+                f"{inside} aircraft within {(hi - lo) / 1e3:.1f} kHz, {above} above, {below} below")
+    # offset(ppm) ~= offset(0) + fc ppm: choose ppm so the centre is 0.
+    return shift_ppm - m / fc * 1e6, m_se / fc * 1e6, text
+
+
 def linfit(ts, ys, ws):
     """Weighted least squares y = a + b t; returns a, b, se_a, se_b, residual sd."""
     sw = sum(ws)
@@ -275,29 +304,7 @@ def main():
         ppm, ppm_se, ppm_how = args.rx_ppm, 0.0, "given"
     elif args.rx_estimate in ("mean", "shorth"):
         means = [sum(offset(r, 0.0) for r in v) / len(v) for v in by_ac.values() if len(v) >= 3]
-        if len(means) >= 2:
-            if args.rx_estimate == "mean":
-                m = sum(means) / len(means)
-                sd = math.sqrt(sum((x - m) ** 2 for x in means) / (len(means) - 1))
-                m_se = sd / math.sqrt(len(means))
-                ppm_how = f"estimated from {len(means)} aircraft means: their mean"
-            else:
-                m, m_se, lo, hi = shorth_estimate(means)
-                inside = sum(1 for x in means if lo <= x <= hi)
-                above = sum(1 for x in means if x > hi)
-                below = sum(1 for x in means if x < lo)
-                metrics["rx_group_aircraft"] = inside
-                metrics["rx_group_width_hz"] = hi - lo
-                metrics["rx_aircraft_above_group"] = above
-                metrics["rx_aircraft_below_group"] = below
-                ppm_how = (f"estimated from {len(means)} aircraft means: median of the main group, "
-                           f"{inside} aircraft within {(hi - lo) / 1e3:.1f} kHz, {above} above, {below} below")
-            # offset(ppm) ~= offset(0) + fc ppm: choose ppm so the centre is 0.
-            ppm = -m / fc * 1e6
-            ppm_se = m_se / fc * 1e6
-        else:
-            ppm, ppm_se = 0.0, float("nan")
-            ppm_how = f"not estimated: {len(means)} aircraft means"
+        ppm, ppm_se, ppm_how = estimate_rx(means, args.rx_estimate, fc, metrics)
     else:
         ppm, ppm_se, ppm_how = 0.0, float("nan"), "not removed (offsets relative to the receiver LO)"
     metrics["rx_ppm"] = ppm
@@ -367,11 +374,15 @@ def main():
             rx_drift = {k: x - r0 for k, x in rx_drift.items()}
         if args.rx_ppm is None and args.rx_estimate in ("mean", "shorth"):
             # Re-estimate the ppm (at t = 0) with the drift removed.
+            # The standard error and the group counts are recomputed from the
+            # same drift-corrected means (they are conditional on the fitted
+            # drift).
             means = [sum(offset(r, ppm) - rxd(r["t"]) for r in v) / len(v) for v in by_ac.values() if len(v) >= 3]
             if len(means) >= 2:
-                centre = sum(means) / len(means) if args.rx_estimate == "mean" else shorth_centre(means)[0]
-                ppm -= centre / fc * 1e6
+                ppm, ppm_se, ppm_how = estimate_rx(means, args.rx_estimate, fc, metrics, ppm)
+                ppm_how += ", after removing the receiver drift"
                 metrics["rx_ppm"] = ppm
+                metrics["rx_ppm_se"] = ppm_se
         for r in used:
             r["off"] = offset(r, ppm) - rxd(r["t"])
         if rx_drift:

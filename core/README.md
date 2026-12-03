@@ -423,7 +423,7 @@ How far is each aircraft's transmitter from 1090 MHz, and how much does it drift
   - **Groups:** by emitter category and by type (`--types`: a CSV, or `ads/aircraft-types-by-hex.json` for the FAA class of US registrations).
   - **Ground truth:** `--truth` scores it all against the generator.
 
-[`scripts/check-carrier.sh`](scripts/check-carrier.sh) (CI job `iq`, 15 checks), generator scenarios:
+[`scripts/check-carrier.sh`](scripts/check-carrier.sh) (CI job `iq`, 16 checks), generator scenarios:
 
 | Scenario | Result |
 |---|---|
@@ -433,6 +433,7 @@ How far is each aircraft's transmitter from 1090 MHz, and how much does it drift
 | LO drifting 0.02 ppm/s (22 Hz/s) for 120 s | without `--rx-drift`, every drift is 22 Hz/s off; with `--rx-drift 10`: receiver drift 0.01996 ppm/s found, aircraft drifts within 0.04 Hz/s, offsets within 3 Hz of each other plus a common 10 Hz from extrapolating the receiver drift back to t = 0 |
 | Transmitters within 1 kHz, receiver +50 ppm drifting 0.005 ppm/s | the ppm at t = 0 estimated from the aircraft within 0.3 ppm (a sign or timing error in the ppm would show here) |
 | The same with every third aircraft moved up by 5–200 kHz (a one-sided tail) | main group: within 0.3 ppm, all 15 moved aircraft left out of the group; the mean is pulled ≥ 10 ppm off |
+| Nine aircraft seen one after another by a receiver drifting −80 Hz/s; six near 0, three at +8…+12 kHz | with `--rx-drift 20`: six in a group 436 Hz wide, three above, from the drift-corrected offsets (before the drift is removed all nine look like one 30 kHz group) |
 | 6 MS/s cs16, a reflector 12 dB down, DC offset | multipath is the largest error: 92 Hz per message, and not in the reported sigma; aircraft offsets still within 15 Hz (their geometry changes) |
 
 Findings that matter for the real study:

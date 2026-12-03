@@ -100,6 +100,16 @@ struct Track {
   bool has_pos = false;
 };
 
+// The track's callsign without its space padding; empty while unknown. Only
+// letters and digits are kept, so the CSV stays well formed whatever the
+// identification message held.
+std::string callsign_of(const adsb::protocol::TrackUpdate& u) {
+  std::string s;
+  for (const char c : u.callsign)
+    if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) s.push_back(c);
+  return s;
+}
+
 struct Sink {
   std::unordered_map<std::uint32_t, Track>* tracks;
   void on_update(const adsb::protocol::TrackUpdate& u) {
@@ -287,7 +297,7 @@ int main(int argc, char** argv) {
 
   std::fprintf(out,
                "time_s,sample_pos,icao,df,len,snr_db,freq_hz,sigma_hz,coherence,phase_rms_rad,samples,clipped,"
-               "doppler_hz,range_km,range_rate_mps,pos_age_s,alt_ft,gs_kt,category\n");
+               "doppler_hz,range_km,range_rate_mps,pos_age_s,alt_ft,gs_kt,category,callsign\n");
   std::uint64_t n_frames = 0, n_est = 0, n_doppler = 0, n_lowcoh = 0;
   double busy_s = 0.0;
 
@@ -332,15 +342,16 @@ int main(int argc, char** argv) {
           const double r = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
           const double rdot = (d[0] * v[0] + d[1] * v[1] + d[2] * v[2]) / std::max(r, 1.0);
           const double doppler = -(center_hz + e.freq_hz) * rdot / 299'792'458.0;
-          std::fprintf(out, "%.2f,%.3f,%.3f,%.2f,%d,%.1f,%02X\n", doppler, r / 1000.0, rdot, age, u.alt_ft,
-                       u.gs_dkt * 0.1, u.category);
+          std::fprintf(out, "%.2f,%.3f,%.3f,%.2f,%d,%.1f,%02X,%s\n", doppler, r / 1000.0, rdot, age, u.alt_ft,
+                       u.gs_dkt * 0.1, u.category, callsign_of(it->second.u).c_str());
           ++n_doppler;
           wrote = true;
         }
       }
       if (!wrote) {
         const int cat = it != tracks.end() ? it->second.u.category : 0;
-        std::fprintf(out, ",,,,,,%02X\n", cat);
+        const std::string cs = it != tracks.end() ? callsign_of(it->second.u) : std::string();
+        std::fprintf(out, ",,,,,,%02X,%s\n", cat, cs.c_str());
       }
     }
   };

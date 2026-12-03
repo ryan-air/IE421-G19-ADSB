@@ -3,7 +3,8 @@
 (plan §22.5).
 
     carrier-study.py MESSAGES.csv [--rx-ppm X | --rx-estimate shorth|mean|none]
-                     [--rx-drift BIN_S] [--types FILE] [--aircraft-out FILE]
+                     [--rx-drift BIN_S] [--types FILE] [--aircraft-db FILE]
+                     [--aircraft-out FILE]
                      [--truth SCENARIO.sigmf-meta] [--json] [--require RULE ...]
 
 For every message, adsb-carrier measured the baseband carrier frequency f
@@ -51,6 +52,17 @@ category (from the aircraft's identification messages) and, with
 database), or ads/aircraft-types-by-hex.json (US registrations -> FAA
 aircraft class: fixed-single, fixed-multi, rotorcraft, ...).
 
+--aircraft-db: an aircraft database in tar1090-db's layout (fetch it with
+scripts/fetch-aircraft-db.sh) adds each aircraft's registration, ICAO type
+code, description, year built and owner. Every aircraft also gets its most
+common callsign (adsb-carrier's callsign column) and the operator from it:
+the three-letter ICAO designator of an airline-style callsign (SWA1234 ->
+SWA). The owner field often names a leasing trustee, so the callsign is the
+better guide to who flies the aircraft. Each aircraft is marked above, in or
+below the main group of offsets (the same estimator as the receiver's, on
+the final offsets), and the groups by operator, type code and year built
+count how many of each sit in the tail.
+
 Messages are used when coherence >= --min-coherence (0.9), sigma <=
 --max-sigma (300 Hz) and the Doppler is known; per aircraft, residuals
 beyond 5 MADs of the drift fit are dropped (collisions, multipath).
@@ -67,8 +79,10 @@ import argparse
 import bisect
 import collections
 import csv
+import gzip
 import json
 import math
+import re
 import sys
 
 FC = 1090e6
@@ -160,6 +174,80 @@ def estimate_rx(means, how, fc, metrics, shift_ppm=0.0):
     return shift_ppm - m / fc * 1e6, m_se / fc * 1e6, text
 
 
+def load_aircraft_db(path):
+    """ICAO address -> registration, type code, description, year built and
+    owner, from the aircraft database in tar1090-db's CSV layout (one
+    aircraft per line, ';'-separated: icao;registration;type;flags;
+    description;year;owner;...), gzip-compressed or not. See
+    scripts/fetch-aircraft-db.sh."""
+    opener = gzip.open if path.endswith(".gz") else open
+    db = {}
+    with opener(path, "rt", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            p = line.rstrip("\r\n").split(";")
+            if len(p) < 7 or not re.fullmatch(r"[0-9A-Fa-f]{6}", p[0]):
+                continue
+            db[p[0].upper()] = {
+                "registration": p[1].strip(),
+                "type_code": p[2].strip().upper(),
+                "description": p[4].strip(),
+                "year_built": int(p[5]) if p[5].strip().isdigit() else None,
+                "owner": p[6].strip(),
+            }
+    return db
+
+
+# An airline flight's callsign is its ICAO operator designator (three letters)
+# and a flight number; a private aircraft usually transmits its registration.
+_AIRLINE_CALLSIGN = re.compile(r"([A-Z]{3})[0-9][0-9A-Z]{0,4}")
+
+
+def operator_of(callsign, registration=""):
+    """The ICAO three-letter operator designator from an airline-style
+    callsign (SWA1234 -> SWA), or '' when the callsign is missing or looks
+    like a registration."""
+    cs = callsign.strip().upper()
+    if not cs or cs == registration.replace("-", "").upper():
+        return ""
+    m = _AIRLINE_CALLSIGN.fullmatch(cs)
+    return m.group(1) if m else ""
+
+
+def year_bin(year, width=5):
+    if year is None:
+        return ""
+    lo = year // width * width
+    return f"{lo}-{lo + width - 1}"
+
+
+def group_stats(aircraft, key):
+    """Per value of aircraft[key]: count, signed offset median, offset sd,
+    |offset| p50, |drift| p50, residual p50, and how many aircraft are above,
+    in and below the main group."""
+    groups = collections.defaultdict(list)
+    for a in aircraft:
+        if a.get(key):
+            groups[a[key]].append(a)
+    out = []
+    for k in sorted(groups, key=lambda k: (-len(groups[k]), str(k))):
+        g = groups[k]
+        offs = [a["offset_t0_hz"] for a in g]
+        m = sum(offs) / len(offs)
+        out.append({
+            "group": k,
+            "n": len(g),
+            "offset_p50_hz": median(offs),
+            "offset_sd_hz": math.sqrt(sum((x - m) ** 2 for x in offs) / (len(offs) - 1)) if len(offs) > 1 else float("nan"),
+            "offset_abs_p50_hz": percentile([abs(x) for x in offs], 50),
+            "drift_abs_p50_hz_per_s": percentile([abs(a["drift_hz_per_s"]) for a in g], 50),
+            "residual_p50_hz": percentile([a["residual_sd_hz"] for a in g], 50),
+            "above_main_group": sum(1 for a in g if a.get("main_group") == "above"),
+            "in_main_group": sum(1 for a in g if a.get("main_group") == "in"),
+            "below_main_group": sum(1 for a in g if a.get("main_group") == "below"),
+        })
+    return out
+
+
 def linfit(ts, ys, ws):
     """Weighted least squares y = a + b t; returns a, b, se_a, se_b, residual sd."""
     sw = sum(ws)
@@ -211,6 +299,7 @@ def load_messages(path):
                 "coh": float(r["coherence"]),
                 "doppler": float(r["doppler_hz"]) if r["doppler_hz"] else None,
                 "cat": r["category"],
+                "cs": (r.get("callsign") or "").strip().upper(),
             }
             rows.append(row)
     return rows
@@ -262,6 +351,8 @@ def main():
     ap.add_argument("--max-sigma", type=float, default=300.0)
     ap.add_argument("--min-messages", type=int, default=20, help="per aircraft, for the per-aircraft table")
     ap.add_argument("--types", help="CSV icao,type[,...] or ads/aircraft-types-by-hex.json, for grouping by type")
+    ap.add_argument("--aircraft-db", help="aircraft database (tar1090-db CSV, see scripts/fetch-aircraft-db.sh): "
+                    "adds registration, type code, year built and owner, and groups by them")
     ap.add_argument("--aircraft-out", help="write the per-aircraft table as CSV")
     ap.add_argument("--truth", help="adsb-iqsynth SigMF metadata")
     ap.add_argument("--json", action="store_true")
@@ -407,6 +498,8 @@ def main():
                 if len(rec) >= 2 and not rec[0].startswith("#"):
                     types[rec[0].strip().upper()] = rec[1].strip()
 
+    db = load_aircraft_db(args.aircraft_db) if args.aircraft_db else None
+
     aircraft = []
     for icao, v in by_ac.items():
         if len(v) < args.min_messages:
@@ -444,6 +537,17 @@ def main():
             "type": types.get(icao, ""),
             "median_snr_db": median([r["snr"] for r in v]),
         }
+        calls = collections.Counter(r["cs"] for r in v if r["cs"])
+        ac["callsign"] = calls.most_common(1)[0][0] if calls else ""
+        if db is not None:
+            d = db.get(icao, {})
+            ac["registration"] = d.get("registration", "")
+            ac["type_code"] = d.get("type_code", "")
+            ac["description"] = d.get("description", "")
+            ac["year_built"] = d.get("year_built") or ""
+            ac["year_bin"] = year_bin(d.get("year_built"))
+            ac["owner"] = d.get("owner", "")
+        ac["operator"] = operator_of(ac["callsign"], ac.get("registration", ""))
         # Allan deviation of the offsets (the linear drift adds b tau / sqrt 2)
         # and of the residuals after the drift fit (the transmitter's noise).
         res = [y - a - b * t for t, y in zip(ts, ys)]
@@ -453,6 +557,29 @@ def main():
         aircraft.append(ac)
     aircraft.sort(key=lambda a: a["icao"])
     metrics["aircraft"] = len(aircraft)
+    # Which aircraft belong to the main group of offsets (the same estimator
+    # as the receiver's, applied to the final per-aircraft offsets), so that
+    # groups by type or operator show who sits in the tail.
+    if len(aircraft) >= 2:
+        _, g_lo, g_hi = shorth_centre([a["offset_t0_hz"] for a in aircraft])
+        for a in aircraft:
+            x = a["offset_t0_hz"]
+            a["main_group"] = "above" if x > g_hi else "below" if x < g_lo else "in"
+        metrics["main_group_lo_hz"] = g_lo
+        metrics["main_group_hi_hz"] = g_hi
+    metrics["aircraft_with_callsign"] = sum(1 for a in aircraft if a["callsign"])
+    metrics["aircraft_with_operator"] = sum(1 for a in aircraft if a["operator"])
+    if db is not None:
+        metrics["aircraft_db_entries"] = len(db)
+        metrics["aircraft_in_db"] = sum(1 for a in aircraft if a["icao"] in db)
+        metrics["aircraft_with_year"] = sum(1 for a in aircraft if a["year_built"] != "")
+        groups_incoherent = collections.Counter(db.get(i, {}).get("type_code") or "?" for i in incoherent)
+    else:
+        groups_incoherent = collections.Counter()
+    group_keys = [("category", "emitter category"), ("type", "type (--types)"), ("operator", "operator (callsign)")]
+    if db is not None:
+        group_keys += [("type_code", "type code"), ("year_bin", "year built")]
+    groups = {key: group_stats(aircraft, key) for key, _ in group_keys}
     if aircraft:
         offs = [a["offset_t0_hz"] for a in aircraft]
         mo = sum(offs) / len(offs)
@@ -544,7 +671,9 @@ def main():
                 w.writerow({k: (f"{v:.6g}" if isinstance(v, float) else v) for k, v in a.items()})
 
     if args.json:
-        print(json.dumps({"metrics": metrics, "aircraft": aircraft}, indent=1, default=str))
+        print(json.dumps({"metrics": metrics, "aircraft": aircraft, "groups": groups,
+                          "incoherent": incoherent, "incoherent_by_type_code": dict(groups_incoherent)},
+                         indent=1, default=str))
     else:
         print(f"messages: {len(rows)}, used {len(used)} (coherence >= {args.min_coherence}, sigma <= "
               f"{args.max_sigma:g} Hz, with Doppler); {metrics['low_coherence']} below the coherence limit")
@@ -560,6 +689,9 @@ def main():
         if incoherent:
             print(f"  mostly incoherent (phase jumps between pulses; not measured): {len(incoherent)}: "
                   + " ".join(incoherent))
+            if groups_incoherent:
+                print("    by type code: " + ", ".join(f"{k} {n}" for k, n in sorted(
+                    groups_incoherent.items(), key=lambda kv: (-kv[1], kv[0]))))
         if aircraft:
             print(f"  offset at t=0: sd {metrics['offset_sd_hz']/1e3:.1f} kHz, |offset| p50 {metrics['offset_abs_p50_hz']/1e3:.1f} kHz, "
                   f"p95 {metrics['offset_abs_p95_hz']/1e3:.1f} kHz, max {metrics['offset_abs_max_hz']/1e3:.1f} kHz, "
@@ -567,27 +699,26 @@ def main():
             if "drift_abs_p50_hz_per_s" in metrics:
                 print(f"  |drift| p50 {metrics['drift_abs_p50_hz_per_s']:.3f} Hz/s (aircraft seen >= 20 s)")
             print(f"  residual spread p50 {metrics['residual_sd_p50_hz']:.1f} Hz")
-            print("\n  icao    msgs  span_s  offset_kHz      drift_Hz/s       resid_Hz  adev10s*_Hz cat  type   (* drift removed)")
+            print("\n  icao    msgs  span_s  offset_kHz      drift_Hz/s       resid_Hz  adev10s*_Hz cat  type   callsign"
+                  "  (* drift removed)")
             for a in aircraft:
                 print(f"  {a['icao']}  {a['messages']:4d}  {a['span_s']:6.1f}  {a['offset_t0_hz']/1e3:+9.3f}  "
                       f"{a['drift_hz_per_s']:+7.3f} +-{a['drift_se_hz_per_s']:.3f}  {a['residual_sd_hz']:8.1f}  "
-                      f"{a['adev_detrended_10s_hz']:10.1f}  {a['category'] or '--':>3}  {a['type']}")
-            for key, label in (("category", "emitter category"), ("type", "type")):
-                groups = collections.defaultdict(list)
-                for a in aircraft:
-                    if a[key]:
-                        groups[a[key]].append(a)
-                if not groups:
+                      f"{a['adev_detrended_10s_hz']:10.1f}  {a['category'] or '--':>3}  "
+                      f"{(a.get('type_code') or a['type'] or '--'):6} {a['callsign']}")
+            if "main_group_hi_hz" in metrics:
+                print(f"\n  main group of offsets: {metrics['main_group_lo_hz']/1e3:+.1f} to "
+                      f"{metrics['main_group_hi_hz']/1e3:+.1f} kHz")
+            for key, label in group_keys:
+                if not groups[key]:
                     continue
-                print(f"\n  by {label} (n, offset sd kHz, |offset| p50 kHz, |drift| p50 Hz/s, residual p50 Hz):")
-                for k in sorted(groups):
-                    g = groups[k]
-                    offs = [a["offset_t0_hz"] for a in g]
-                    m = sum(offs) / len(offs)
-                    sd = math.sqrt(sum((x - m) ** 2 for x in offs) / (len(offs) - 1)) if len(offs) > 1 else float("nan")
-                    print(f"  {k:>17}  {len(g):3d}  {sd/1e3:8.1f}  {percentile([abs(x) for x in offs], 50)/1e3:8.1f}  "
-                          f"{percentile([abs(a['drift_hz_per_s']) for a in g], 50):8.3f}  "
-                          f"{percentile([a['residual_sd_hz'] for a in g], 50):8.1f}")
+                print(f"\n  by {label} (n, offset p50 kHz, offset sd kHz, |drift| p50 Hz/s, residual p50 Hz, "
+                      f"above/in/below main group):")
+                for g in groups[key]:
+                    print(f"  {str(g['group'])[:17]:>17}  {g['n']:3d}  {g['offset_p50_hz']/1e3:+8.1f}  "
+                          f"{g['offset_sd_hz']/1e3:8.1f}  {g['drift_abs_p50_hz_per_s']:8.3f}  "
+                          f"{g['residual_p50_hz']:8.1f}  {g['above_main_group']:3d}/{g['in_main_group']}/"
+                          f"{g['below_main_group']}")
         if args.truth:
             print("\ntruth:")
             for k, v in metrics.items():

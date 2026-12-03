@@ -418,12 +418,13 @@ How far is each aircraft's transmitter from 1090 MHz, and how much does it drift
 - **Per recording** ([`adsb-carrier`](tools/adsb_carrier.cpp)): demodulates, estimates every frame, runs the frames through the track engine, and computes each message's Doppler from the aircraft's decoded position (moved forward from its last accepted fix, changed or not, with its velocity) and velocity. Output is one CSV row per frame; the centre frequency comes from the SigMF metadata. About 12–23× real time at 2.4 MS/s on one core.
 - **The study** ([`carrier-study.py`](scripts/carrier-study.py)):
   - **Receiver error:** given (`--rx-ppm`, a GPS-disciplined or calibrated receiver), or estimated from the aircraft (printed with a bootstrap standard error). The default (`--rx-estimate shorth`) puts the centre of the main group of aircraft at zero offset: the shortest interval holding half of the aircraft's mean offsets locates it, then the median of every aircraft within 2.5 σ of it (σ from that interval's width). Real fleets have a one-sided tail of high transponders, which pulls a plain mean (`--rx-estimate mean`, the old default) off; see *Real capture* below.
+  - **Aircraft database** (`--aircraft-db`): registration, ICAO type code, year built and owner per aircraft from the public database `scripts/fetch-aircraft-db.sh` downloads (tar1090-db; not committed: no licence stated; `SOURCE.txt` records its SHA-256), plus each aircraft's callsign (adsb-carrier's `callsign` column) and the operator from it (SWA1234 → SWA). Every aircraft is marked above, in or below the main group of offsets, and the report groups them by operator, type code and year built.
   - **Receiver drift** (`--rx-drift BIN_S`, a receiver warming up): alternating least squares with each aircraft's own offset and drift, and one receiver value per time bin. It is measured from t = 0, so a given or estimated ppm is the LO error at the start. The population's mean drift is taken as zero. Without receiver drift the option only adds noise.
   - **Per aircraft:** offset, drift with its standard error, residual spread, and Allan deviation at 1–50 s, of the offsets and of the residuals after the drift fit.
   - **Groups:** by emitter category and by type (`--types`: a CSV, or `ads/aircraft-types-by-hex.json` for the FAA class of US registrations).
   - **Ground truth:** `--truth` scores it all against the generator.
 
-[`scripts/check-carrier.sh`](scripts/check-carrier.sh) (CI job `iq`, 16 checks), generator scenarios:
+[`scripts/check-carrier.sh`](scripts/check-carrier.sh) (CI job `iq`, 17 checks), generator scenarios:
 
 | Scenario | Result |
 |---|---|
@@ -434,6 +435,7 @@ How far is each aircraft's transmitter from 1090 MHz, and how much does it drift
 | Transmitters within 1 kHz, receiver +50 ppm drifting 0.005 ppm/s | the ppm at t = 0 estimated from the aircraft within 0.3 ppm (a sign or timing error in the ppm would show here) |
 | The same with every third aircraft moved up by 5–200 kHz (a one-sided tail) | main group: within 0.3 ppm, all 15 moved aircraft left out of the group; the mean is pulled ≥ 10 ppm off |
 | Nine aircraft seen one after another by a receiver drifting −80 Hz/s; six near 0, three at +8…+12 kHz | with `--rx-drift 20`: six in a group 436 Hz wide, three above, from the drift-corrected offsets (before the drift is removed all nine look like one 30 kHz group) |
+| The one-sided-tail scene with a test database giving the shifted aircraft one type code and the others another (`--aircraft-db`) | all 43 aircraft found with year and operator; the shifted type 15 of 15 above the main group, the other 28 of 28 in it |
 | 6 MS/s cs16, a reflector 12 dB down, DC offset | multipath is the largest error: 92 Hz per message, and not in the reported sigma; aircraft offsets still within 15 Hz (their geometry changes) |
 
 Findings that matter for the real study:
@@ -442,7 +444,20 @@ Findings that matter for the real study:
 - **The receiver's crystal limits absolute offsets:** an RTL-SDR at 1 ppm is 1.09 kHz off. Aircraft-to-aircraft differences and drifts don't need a reference. Absolute offsets better than ~10 ppm / √(N/60) need a GPS-disciplined receiver or a known reference signal.
 - `--lo-drift` on `adsb-iqsynth` (new) drifts only the LO. The sample clock's drift would shift every sample position, and the truth assumes they are fixed.
 
-**Real capture** (the professor's, 2026-11-30: 13.5 min, SC16Q11 at 2.4 MS/s, receiver locked to a reference; he measured it −0.078…−0.080 ppm against an ATSC pilot from Willis Tower at 530 MHz, "IIRC" locked, not guaranteed): with `--rx-ppm -0.079`, 75 of 105 aircraft (≥ 100 messages) form a group at a median of +3.6 kHz (σ 13.5 kHz, drift p50 0.45 Hz/s) and 30 a tail at +33…+224 kHz (28 of them airliners, drift p50 1.24 Hz/s), none below −30 kHz. Estimated from the aircraft instead: main group +0.02 ± 1.95 ppm, mean −25.9 ± 4.3 ppm. The main group landing on 1090.000 MHz with an independent reference is evidence that the reference holds. 30 aircraft were mostly incoherent. What the tail is (older transponder oscillators?) is open.
+**Real capture** (the professor's, 2026-11-30: 13.5 min, SC16Q11 at 2.4 MS/s, receiver locked to a reference; he measured it −0.078…−0.080 ppm against an ATSC pilot from Willis Tower at 530 MHz, "IIRC" locked, not guaranteed): with `--rx-ppm -0.079`, 75 of 105 aircraft (≥ 100 messages) form a group at a median of +3.6 kHz (σ 13.5 kHz, drift p50 0.45 Hz/s) and 30 a tail at +33…+224 kHz (28 of them airliners, drift p50 1.24 Hz/s), none below −30 kHz. Estimated from the aircraft instead: main group +0.02 ± 1.95 ppm, mean −25.9 ± 4.3 ppm. The main group landing on 1090.000 MHz with an independent reference is evidence that the reference holds. 30 aircraft were mostly incoherent.
+
+**Who is in the tail** (`--aircraft-db`, the 2026-11-30 copy of the tar1090-db database, receiver −0.084 ppm from the professor's eight-station ATSC measurement; adsb-carrier on main f08b9cf + the callsign column, 361,354 frames): all 105 aircraft are in the database, 96 have a year built, 96 an operator from their callsign. The main group of offsets spans −27.9…+50.7 kHz. The tail is the **operator**, not the age:
+
+| Operator (callsign) | Aircraft | Above the main group | Offset median |
+|---|---:|---:|---:|
+| Southwest (SWA) | 22 | 19 | +108.5 kHz |
+| Frontier (FFT) | 3 | 2 | +137.5 kHz |
+| Allegiant (AAY) | 3 | 1 | +34.4 kHz |
+| United (UAL) | 22 | 2 | +11.7 kHz |
+| American (AAL) | 16 | 0 | +12.5 kHz |
+| SkyWest (SKW) | 8 | 0 | +7.8 kHz |
+
+The same airframe splits by operator (737 MAX 8: Southwest's in the tail, American's and Icelandair's in the main group), and no age bin stands out (newer aircraft sit slightly higher, if anything), so the earlier guess of old oscillators does not hold. A transponder model fitted fleet-wide is the likely explanation (hypothesis: the database has no transponder model). The 24 mostly incoherent aircraft also cluster by type: A321neo 7, E175 5, A321 3. One 13.5-minute capture near Midway (a Southwest base), so the fleet mix is not random.
 
 On a real recording (an RTL-SDR at 2.4 MS/s; keep the gain below clipping):
 

@@ -344,7 +344,11 @@ Every output field is byte-identical to the version before each round: the four 
 
 readsb decodes the same 40 s recording at 5.35 ns per sample on this laptop (process time in Docker's Linux VM), so it is now about 1.13 times faster than us (1.8 before the SIMD round), and we decode more frames. Where the time goes now: preamble checks 26%, sequence detector 27%, timing 18%, bit reading and checks 10%, noise floor 10%, gate 6%, magnitudes 4%. Magnitudes alone: exact `sqrt` 0.42 ns per sample (vectorized), the classic 64K-entry, 128 KB lookup table 0.78 ns (it does not fit in L1, §5.2), alpha-max-beta-min 0.47 ns (`bench_demod.cpp`).
 
-The plan's target of 10 cycles per sample (about 3 ns) is not met: what remains is serial by construction (the detector's path costs add sample by sample, in order) or would change the output (a cheaper second-stage test). Shortcuts measured and rejected because they lost frames: reading only the clearest phase in a frame's tail (−8 of 25,035) and skipping the detector there (one lost overlapping reply).
+The sequence detector now stores pulse overlaps in Viterbi transition order. It computes and accumulates all four transition costs in SIMD, keeping each lane's sample order and removing the indexed error lookups and scratch buffer. Each bit still depends on the previous bit's winning paths.
+
+On an AMD EPYC 9V74 VM (GCC 14.2, Release with `-march=x86-64-v3`, one pinned thread, median of seven alternating runs), the busy 2.4 MS/s scene went from 10.53 to 10.04 ns/sample, the weak scene from 8.84 to 8.24, and the 2.0 MS/s multipath scene from 33.25 to 31.27. The 6 MS/s scene was essentially flat (8.50 to 8.47). The default SSE2 build showed a 6.9–9.1% reduction in time per sample on the first three scenes and was essentially flat at 6 MS/s (median of five alternating runs). Beast output and decoder counts matched on all four recordings in both builds.
+
+The plan's target of 10 cycles per sample remains open. Reading only the clearest phase in a frame's tail lost 8 of 25,035 frames. Skipping the detector in the tail lost one overlapping reply.
 
 ```bash
 ./build/release/tools/adsb-demod /tmp/scene.sigmf-meta --beast /tmp/scene.beast      # SigMF: format and rate from the metadata

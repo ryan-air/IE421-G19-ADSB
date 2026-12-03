@@ -333,17 +333,9 @@ struct Demodulator::Impl {
   std::size_t sov_n = 0;        // samples per phase
   std::vector<SampleOv> sov;    // [phase * sov_n + j]
   std::vector<std::uint16_t> bit_begin;  // [phase * 113 + i]
-  // For every sample (and phase), the role of its two chips within the bit
-  // it belongs to: 1 = the previous bit's second half, 2 = this bit's first
-  // half, 3 = its second half, 0 = neither (preamble, or past the frame).
-  std::vector<std::uint8_t> sov_role;    // [(phase * sov_n + j) * 2 + {lo, hi}]
-  // From the roles: for every sample, the pulse pattern of its two chips
-  // (0 none, 1 the second, 2 the first, 3 both) under each of the four
-  // (previous bit, this bit) hypotheses, lane prev * 2 + b; and the overlap
-  // the pattern gives (0, hi, lo, lo + hi), computed as before.
-  std::vector<std::uint8_t> sov_pat;     // [(phase * sov_n + j) * 4 + lane]
-  std::vector<float> sov_x;              // [(phase * sov_n + j) * 4 + pattern]
-  std::vector<float> errs;               // detector scratch: [j * 4 + pattern]
+  // Pulse overlap for each sample under each (previous bit, this bit)
+  // hypothesis, in lane order 00, 01, 10, 11.
+  std::vector<float> sov_x;              // [(phase * sov_n + j) * 4 + lane]
 
   // Maximum-likelihood bits for a frame of `bits` bits starting at phase p
   // of position t. Each sample's expected magnitude is sqrt((A x)^2 + mu^2),
@@ -351,7 +343,7 @@ struct Demodulator::Impl {
   // least-squares fit over the preamble samples. A 2-state Viterbi (state =
   // previous bit) finds the bits with the least squared error, so a sample
   // shared by two half-bits counts for what it is instead of being split
-  // between both. Returns false if the preamble fit fails.
+  // between both.
   // Runs the detector over `bits` bits (56 or 112) and writes the most
   // likely frame of that length to `bytes`; with bits = 112 it also writes
   // the most likely 56-bit frame to `bytes56` (the path through the first
@@ -378,24 +370,10 @@ struct Demodulator::Impl {
     const auto amp = static_cast<float>((sxy - sx * sy / n) / var);
     const auto mu = static_cast<float>(std::max(0.0, (sy - static_cast<double>(amp) * sx) / n));
     if (!(amp > 0.0f)) return false;
-    const float a2 = amp * amp, mu2 = mu * mu;
+    const f4 a2 = splat4(amp * amp), mu2 = splat4(mu * mu);
     float cost[2] = {0.0f, 1e30f};  // before bit 0: "previous bit" 1 = last chip (15) empty
     float cost56[2] = {0.0f, 0.0f};
-    // The squared error of every sample of the frame for each of its four
-    // possible pulse patterns: (y - sqrt(a2 x^2 + mu2))^2, x = its overlap
-    // with the chips that carry a pulse. Four lanes at once, each the same
-    // operations in the same order as one scalar evaluation.
     const float* xs = sov_x.data() + static_cast<std::size_t>(p) * sov_n * 4;
-    const std::uint8_t* pat = sov_pat.data() + static_cast<std::size_t>(p) * sov_n * 4;
-    float* er = errs.data();
-    {
-      const f4 a2v = splat4(a2), mu2v = splat4(mu2);
-      for (std::size_t j = bb[0]; j < bb[bits]; ++j) {
-        const f4 x = load4(xs + 4 * j);
-        const f4 d = splat4(mt[sov_k0 + static_cast<std::ptrdiff_t>(j)]) - sqrt4(a2v * x * x + mu2v);
-        store4(er + 4 * j, d * d);
-      }
-    }
     // Survivor paths: the bits of the best path into each state, bit i at
     // (63 - i % 64) of word i / 64, so the frame's bytes are the words in
     // big-endian order. Taking the survivor of the chosen predecessor is
@@ -403,26 +381,21 @@ struct Demodulator::Impl {
     std::uint64_t path[2][2] = {{0, 0}, {0, 0}};
     std::uint64_t path56[2][2] = {{0, 0}, {0, 0}};
     for (int i = 0; i < bits; ++i) {
-      // Path cost of each (previous bit, this bit), accumulated sample by
-      // sample onto the previous path's cost, in float: exactly the sums
-      // (and so the decisions) of a loop over the states.
-      float c00 = cost[0], c01 = cost[0], c10 = cost[1], c11 = cost[1];
+      // Add each sample's squared error to all four transitions. Each lane
+      // starts with the predecessor's cost and adds errors in sample order.
+      f4 transition{cost[0], cost[0], cost[1], cost[1]};
       for (std::size_t j = bb[i]; j < bb[i + 1]; ++j) {
-        const float* e = er + 4 * j;
-        const std::uint8_t* q = pat + 4 * j;
-        c00 += e[q[0]];
-        c01 += e[q[1]];
-        c10 += e[q[2]];
-        c11 += e[q[3]];
+        const f4 x = load4(xs + 4 * j);
+        const f4 d = splat4(mt[sov_k0 + static_cast<std::ptrdiff_t>(j)]) - sqrt4(a2 * x * x + mu2);
+        transition += d * d;
       }
-      const float c0[2] = {c00, c01}, c1[2] = {c10, c11};
       float next[2];
       std::uint64_t npath[2][2];
       const int w = i / 64;
       const std::uint64_t bit = std::uint64_t{1} << (63 - i % 64);
       for (int b = 0; b < 2; ++b) {
-        const float via0 = cost[0] < 1e30f ? c0[b] : 1e30f;
-        const float via1 = cost[1] < 1e30f ? c1[b] : 1e30f;
+        const float via0 = cost[0] < 1e30f ? transition[b] : 1e30f;
+        const float via1 = cost[1] < 1e30f ? transition[2 + b] : 1e30f;
         // Ties go to previous bit 0, as the earlier per-state loop did.
         const bool one = via1 < via0;
         next[b] = one ? via1 : via0;
@@ -615,50 +588,27 @@ Demodulator::Demodulator(const DemodConfig& cfg) : cfg_(cfg), impl_(std::make_un
       }
       while (bit < 113) bb[bit++] = static_cast<std::uint16_t>(im.sov_n);
     }
-    im.sov_role.assign(static_cast<std::size_t>(im.phases) * im.sov_n * 2, 0);
+    im.sov_x.assign(static_cast<std::size_t>(im.phases) * im.sov_n * 4, 0.0f);
     for (int p = 0; p < im.phases; ++p) {
       const Impl::SampleOv* so = im.sov.data() + static_cast<std::size_t>(p) * im.sov_n;
       const std::uint16_t* bb = im.bit_begin.data() + static_cast<std::size_t>(p) * 113;
-      std::uint8_t* role = im.sov_role.data() + static_cast<std::size_t>(p) * im.sov_n * 2;
+      float* xs = im.sov_x.data() + static_cast<std::size_t>(p) * im.sov_n * 4;
       for (int i = 0; i < 112; ++i) {
         const int first = kPreambleChips + 2 * i;
-        auto r = [&](int chip) -> std::uint8_t {
-          if (chip == first - 1 && i > 0) return 1;
-          if (chip == first) return 2;
-          if (chip == first + 1) return 3;
-          return 0;
-        };
         for (std::size_t j = bb[i]; j < bb[i + 1]; ++j) {
-          role[2 * j] = r(so[j].c_lo);
-          role[2 * j + 1] = r(so[j].c_lo + 1);
-        }
-      }
-    }
-    // Pulse patterns per hypothesis and their overlaps (see Impl). Role 1
-    // (the previous bit's second half) never occurs in bit 0.
-    im.sov_pat.assign(static_cast<std::size_t>(im.phases) * im.sov_n * 4, 0);
-    im.sov_x.assign(static_cast<std::size_t>(im.phases) * im.sov_n * 4, 0.0f);
-    im.errs.assign(im.sov_n * 4, 0.0f);
-    for (std::size_t pj = 0; pj < static_cast<std::size_t>(im.phases) * im.sov_n; ++pj) {
-      const std::uint8_t r_lo = im.sov_role[2 * pj], r_hi = im.sov_role[2 * pj + 1];
-      for (int prev = 0; prev < 2; ++prev) {
-        for (int b = 0; b < 2; ++b) {
-          auto on = [&](std::uint8_t r) -> int {
-            switch (r) {
-              case 1: return 1 - prev;
-              case 2: return b;
-              case 3: return 1 - b;
-              default: return 0;
+          const int chip = so[j].c_lo;
+          for (int prev = 0; prev < 2; ++prev) {
+            for (int b = 0; b < 2; ++b) {
+              // A one pulses in the first half, a zero in the second.
+              // The chip before bit 0 is part of the preamble and is quiet.
+              const int pulse = first + 1 - b;
+              const auto on = [&](int c) { return c == pulse || (i > 0 && prev == 0 && c == first - 1); };
+              xs[4 * j + static_cast<std::size_t>(prev * 2 + b)] =
+                  so[j].ov_lo * static_cast<float>(on(chip)) + so[j].ov_hi * static_cast<float>(on(chip + 1));
             }
-          };
-          im.sov_pat[4 * pj + static_cast<std::size_t>(prev * 2 + b)] = static_cast<std::uint8_t>(on(r_lo) * 2 + on(r_hi));
+          }
         }
       }
-      const float lo = im.sov[pj].ov_lo, hi = im.sov[pj].ov_hi;
-      im.sov_x[4 * pj + 0] = lo * 0.0f + hi * 0.0f;
-      im.sov_x[4 * pj + 1] = lo * 0.0f + hi * 1.0f;
-      im.sov_x[4 * pj + 2] = lo * 1.0f + hi * 0.0f;
-      im.sov_x[4 * pj + 3] = lo * 1.0f + hi * 1.0f;
     }
   }
   im.ttl = static_cast<std::uint64_t>(cfg_.address_ttl_s * cfg_.sample_rate_hz);

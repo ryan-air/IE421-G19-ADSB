@@ -113,6 +113,23 @@ outputs from `adsb-demod` and two from MathWorks. These are synthetic waveform
 results on one seed. The horizon settings change which frames are rendered,
 so their recall denominators differ.
 
+## Real IQ comparison
+
+On the first 60 seconds of the [November 30 recording](../../REPRODUCING.md#november-30-real-iq-results),
+the stock MathWorks example in MATLAB R2025b matched 3,897 of readsb's
+5,218 DF17 frames (74.68%). C++ matched 5,126 (98.24%). Of the readsb
+frames, 3,885 matched both receivers, 1,241 matched only C++, 12 matched
+only MATLAB, and 80 matched neither. These are readsb-relative counts on
+one window.
+
+For this run, the first 144,000,000 complex samples were converted from
+little-endian SC16Q11 to SigMF `cf32_le` for MATLAB. Divide each signed
+I and Q word by 2048, write the values as interleaved little-endian
+float32, and set `core:sample_rate` to `2400000`. Use `decodeSigmf` and
+the default `mathworksReceiver` shown above. Pass the resulting Beast
+file to `compare-iq.py --matlab-beast` with the original SC16Q11 capture
+and `--start 0 --duration 60`.
+
 ## Where MATLAB loses DF17 messages
 
 `mathworksDiagnosticReceiver` calls the same interpolation, synchronization

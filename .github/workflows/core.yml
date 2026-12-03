@@ -586,6 +586,14 @@ jobs:
       # sample, and at least 98% of readsb's messages on the same files.
       - name: Demodulator
         run: scripts/check-demod.sh build/iq /tmp/readsb/readsb
+      - name: IQ comparison harness
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_compare_iq.py' -v
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          build/iq/tools/adsb-iqsynth -o "$work/traffic" --format cu8 --duration 7 --aircraft 100 --seed 42
+          python3 scripts/compare-iq.py "$work/traffic.sigmf-data" --format cu8 \
+            --demod build/iq/tools/adsb-demod --readsb /tmp/readsb/readsb --out "$work/comparison"
       # adsb-live --iq: the same frames as adsb-demod (file and stdin), a
       # real-time run whose feed subscriber ends with the publisher's book,
       # latency against block size, blocks dropped and counted at 100x, and

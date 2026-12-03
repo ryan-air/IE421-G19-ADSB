@@ -54,15 +54,15 @@ def reference_signal_summary(counts):
     return row
 
 
-def compare(reference, candidate, tolerance, matched_reference=None):
-    if not reference:
+def compare(reference, candidate, tolerance, matched_reference=None, *, allow_empty_reference=False):
+    if not reference and not allow_empty_reference:
         raise ValueError("the reference emitted no frames in this comparison")
     # Repeated payloads cannot identify a single transmission for alignment.
     deltas = [candidate[payload][0][0] - ref[0][0] for payload, ref in reference.items()
               if len(ref) == 1 and len(candidate.get(payload, ())) == 1]
     offset = statistics.median(deltas) if deltas else 0
     support = sum(abs(delta - offset) <= tolerance for delta in deltas)
-    if candidate and (support < 3 or 2 * support <= len(deltas)):
+    if reference and candidate and (support < 3 or 2 * support <= len(deltas)):
         raise ValueError(f"cannot align clocks: {support}/{len(deltas)} unique payloads support the median offset")
 
     total = collections.Counter()
@@ -106,7 +106,7 @@ def compare(reference, candidate, tolerance, matched_reference=None):
 
     return {
         **counts_with_rate(total),
-        "alignment": {"offset_samples": offset / TICKS_PER_SAMPLE if candidate else None,
+        "alignment": {"offset_samples": offset / TICKS_PER_SAMPLE if reference and candidate else None,
                       "unique_payloads": len(deltas), "supporting_payloads": support,
                       "tolerance_samples": tolerance / TICKS_PER_SAMPLE,
                       "max_abs_error_samples": max(map(abs, errors)) / TICKS_PER_SAMPLE if errors else None},
@@ -269,20 +269,25 @@ def run(args):
     if args.matlab_beast:
         df17 = {payload: rows for payload, rows in reference.items() if int(payload[:2], 16) >> 3 == 17}
         matlab_matches = set()
-        matlab = compare(df17, load_mode_s(args.matlab_beast, df=17), tolerance, matlab_matches)
+        matlab = compare(df17, load_mode_s(args.matlab_beast, df=17), tolerance, matlab_matches,
+                         allow_empty_reference=True)
         report["matlab_vs_readsb_df17"] = matlab
         both = len(cpp_matches & matlab_matches)
-        cpp_count = ours["by_df"]["17"]["matched"]
+        cpp_count = ours["by_df"].get("17", {}).get("matched", 0)
         report["df17_overlap"] = {"both": both, "cpp_only": cpp_count - both,
                                   "matlab_only": matlab["matched"] - both,
                                   "neither": matlab["reference_total"] - cpp_count - matlab["matched"] + both}
     (out / "comparison.json").write_text(json.dumps(report, indent=2) + "\n")
     (out / "comparison.md").write_text(summary_table(report))
     for label, row in (("C++ vs readsb", ours), ("MATLAB vs readsb DF17", report.get("matlab_vs_readsb_df17"))):
-        if row:
+        if row is None:
+            continue
+        if row["reference_total"]:
             print(f"{label}: {row['matched']:,}/{row['reference_total']:,} readsb frames "
                   f"recovered ({row['reference_frames_recovered']:.2%}), "
                   f"{row['candidate_only']:,} candidate-only")
+        else:
+            print(f"{label}: no readsb DF17 frames in this window, {row['candidate_only']:,} candidate-only")
     print(f"Report: {out / 'comparison.json'}")
     return 0 if ours["reference_frames_recovered"] >= args.min_recall else 1
 

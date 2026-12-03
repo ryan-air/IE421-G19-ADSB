@@ -504,7 +504,8 @@ directories for additional windows. For a third
 implementation, pass `--matlab-beast FILE` with the Beast output from the
 [MATLAB adapter](bench/matlab/README.md) on the exact same unpadded IQ window.
 The DF17 report includes how many readsb frames both receivers matched and
-how many only one did.
+how many only one did. If readsb emits no DF17 frames, the MATLAB row
+reports any MATLAB-only DF17 frames and leaves the recovery rate blank.
 
 #### November 30 real IQ results
 
@@ -531,6 +532,16 @@ The signal byte is readsb's reported level, distinct from SNR. Tightening
 the match tolerance to one sample retained 321,650 of the 321,722 matches.
 With C++ weak-bit flips disabled, the same reference contained 320,254
 matches overall (95.38%) and 75,750 DF17 matches (96.97%).
+
+Of the 7,645 readsb DF11 frames with no exact C++ match, 7,182 were in
+readsb's lowest signal band. Pairing the unmatched outputs one-to-one by
+aircraft address and time within the same four-sample tolerance found
+3,546 pairs with different payloads. All differences were confined to the
+seven parity bits that carry the interrogator code, and 3,261 pairs differed
+by a single bit. The comparison cannot establish which code was transmitted.
+readsb also emitted 106 DF11 frames with codes 80–127, outside the C++
+demodulator's accepted range. These observations leave the exact-payload
+score at 88.00% for DF11.
 
 This recording clears the 90% readsb-relative target. The result is a
 measurement on one capture and the C++-only count is unverified by an

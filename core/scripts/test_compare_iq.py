@@ -1,9 +1,14 @@
+import argparse
+import contextlib
 import importlib.util
+import io
+import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 spec = importlib.util.spec_from_file_location("compare_iq", Path(__file__).with_name("compare-iq.py"))
@@ -47,6 +52,39 @@ class ComparisonTest(unittest.TestCase):
         self.assertEqual(compare_iq.compare({"8D": [(100, 0)]}, {}, 20)["reference_frames_recovered"], 0)
         with self.assertRaisesRegex(ValueError, "reference emitted no frames"):
             compare_iq.compare({}, {}, 20)
+
+    def test_optional_matlab_report_handles_missing_df17_frames(self):
+        short = {f"58{i:012X}": [(100 * i, 16)] for i in range(1, 4)}
+        long = {f"8D{i:026X}": [(100 * i + 50, 16)] for i in range(1, 4)}
+        for has_reference_df17, matlab in ((False, {}), (False, long), (True, long)):
+            with self.subTest(has_reference_df17=has_reference_df17, matlab_frames=len(matlab)), \
+                    tempfile.TemporaryDirectory() as directory:
+                work = Path(directory)
+                source = work / "capture.iq"
+                source.write_bytes(b"\x7f\x7f")
+                args = argparse.Namespace(
+                    input=source, format="cu8", demod="stub-demod", readsb="stub-readsb",
+                    start=0, duration=None, out=work / "report", min_recall=0.4,
+                    tolerance_samples=4, matlab_beast=work / "matlab.beast")
+                reference = {**short, **long} if has_reference_df17 else short
+                with mock.patch.object(compare_iq.subprocess, "check_output", return_value="3.16.21"), \
+                        mock.patch.object(compare_iq.subprocess, "run"), \
+                        mock.patch.object(compare_iq, "capture_readsb", return_value=(reference, {})), \
+                        mock.patch.object(compare_iq, "load_mode_s", side_effect=[short, matlab]), \
+                        contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(compare_iq.run(args), 0)
+
+                report = json.loads((args.out / "comparison.json").read_text())
+                df17 = report["matlab_vs_readsb_df17"]
+                self.assertEqual(df17["matched"], 3 if has_reference_df17 else 0)
+                self.assertEqual(df17["candidate_only"], 0 if has_reference_df17 else len(matlab))
+                self.assertEqual(df17["reference_frames_recovered"], 1.0 if has_reference_df17 else None)
+                self.assertEqual(report["df17_overlap"],
+                                 {"both": 0, "cpp_only": 0, "matlab_only": df17["matched"], "neither": 0})
+                if not has_reference_df17:
+                    self.assertIn("no readsb DF17 frames", output.getvalue())
+                    self.assertIn(f"| MATLAB DF17 | 0 | 0 | 0 | {len(matlab)} | — |",
+                                  (args.out / "comparison.md").read_text())
 
     def test_beast_signal_escape_and_df_filter(self):
         long = bytes.fromhex("8D1A" + "00" * 12)

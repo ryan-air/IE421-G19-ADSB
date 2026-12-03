@@ -1,0 +1,10 @@
+IE 421 ADS-B low-latency pipeline
+Copyright 2026 IE 421 Group 19 contributors
+https://github.com/ryan-air/IE421-G19-ADSB
+
+This product includes software developed by IE 421 Group 19 at the
+University of Illinois Urbana-Champaign.
+
+The directories ads/, ads-b-receiver/ and data-generator/ contain the Fall 2025
+project's code and are not covered by this license; contact their authors
+before reusing them.

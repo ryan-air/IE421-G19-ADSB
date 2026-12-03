@@ -93,7 +93,7 @@ To track real aircraft, run readsb with an RTL-SDR receiver and point `adsb-live
 
 ## License and reuse
 
-The code is under the [MIT License](LICENSE), except `ads/`, `ads-b-receiver/` and `data-generator/`, which come from the Fall 2025 project. To reuse it, please fork this repository on GitHub (or note the repository URL and commit you took) and keep the copyright notice, so the work stays credited.
+The code is under the [Apache License 2.0](LICENSE), except `ads/`, `ads-b-receiver/` and `data-generator/`, which come from the Fall 2025 project. To reuse it, please fork this repository on GitHub (or note the repository URL and commit you took) and keep the [NOTICE](NOTICE) file, so the work stays credited.
 
 ## Team
 

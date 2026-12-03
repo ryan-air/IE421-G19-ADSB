@@ -584,12 +584,12 @@ cd core
 scripts/check-carrier.sh build/release
 ```
 
-16 checks on generator scenarios with known offsets, drifts, Doppler and receiver error, including a one-sided tail of high transponders and a receiver drift that changes which aircraft form the main group. **CI:** step *Carrier frequency* in job `iq`.
+17 checks on generator scenarios with known offsets, drifts, Doppler and receiver error, including a one-sided tail of high transponders, a receiver drift that changes which aircraft form the main group, and the aircraft-database grouping; plus unit tests (`core/scripts/test_carrier_study.py`). **CI:** step *Carrier frequency* in job `iq`.
 
 | Result (60 aircraft, 60 s, 2.4 MS/s, receiver +12 ppm known) | Source | Where measured |
 |---|---|---|
 | Per message: error p50 23 Hz, p95 117 Hz; Doppler error p50 0.4 Hz; per aircraft: offset error p50 6 Hz, drift error p50 0.08 Hz/s | core/README.md *Transponder frequency study* | Synthetic, machine-independent |
-| The study itself (offsets and drifts by aircraft type) | TODO | **Real recordings** (below) |
+| The study itself (offsets and drifts by aircraft type and operator) | core/README.md *Real capture*, *Who is in the tail* | The professor's capture (2026-11-30), not in the repository |
 
 On a real recording (core/README.md; keep the gain below clipping). 10 minutes at 2.4 MS/s is about 2.9 GB:
 
@@ -597,6 +597,18 @@ On a real recording (core/README.md; keep the gain below clipping). 10 minutes a
 rtl_sdr -f 1090000000 -s 2400000 -g 30 -n 1440000000 capture.cu8
 core/build/release/tools/adsb-carrier capture.cu8 --format cu8 --rate 2.4e6 --receiver LAT,LON,ALT_M --out messages.csv
 python3 core/scripts/carrier-study.py messages.csv --rx-drift 10 --types ads/aircraft-types-by-hex.json --aircraft-out aircraft.csv
+```
+
+By type, year built and operator (the database is downloaded, not committed; `data/aircraft-db/SOURCE.txt` records the copy). The default URL follows tar1090-db's moving `csv` branch; the results in core/README.md used its commit `f8ae9ac` (2026-11-30, SHA-256 `71874aceee874e3bcd263a44ae794263fcd3685997c764f5b551240f1f46679f`), which the pinned URL below fetches. They used the professor's capture with his ATSC receiver correction:
+
+```bash
+AIRCRAFT_DB_URL=https://raw.githubusercontent.com/wiedehopf/tar1090-db/f8ae9ac90d6e1a83c550bf695e4bea231f706a87/aircraft.csv.gz \
+  core/scripts/fetch-aircraft-db.sh
+grep sha256 data/aircraft-db/SOURCE.txt   # 71874ace…679f
+core/build/release/tools/adsb-carrier rx2_20261130_192146.sc16 --format sc16q11 --rate 2.4e6 --center 1090e6 \
+  --receiver 41.8825,-87.6441,180 --out messages.csv
+python3 core/scripts/carrier-study.py messages.csv --rx-ppm -0.084 --min-messages 100 \
+  --aircraft-db data/aircraft-db/aircraft.csv.gz --aircraft-out aircraft.csv
 ```
 
 ---

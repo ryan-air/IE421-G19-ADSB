@@ -605,4 +605,6 @@ jobs:
       # against the generator's transmitter offsets, drifts, Doppler and
       # receiver error, incl. a drifting LO and multipath.
       - name: Carrier frequency
-        run: scripts/check-carrier.sh build/iq
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_carrier_study.py' -v
+          scripts/check-carrier.sh build/iq

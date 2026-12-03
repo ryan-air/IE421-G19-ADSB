@@ -87,3 +87,6 @@ pids/
 ReleasableAircraft/
 
 __pycache__/
+
+# Public aircraft database (core/scripts/fetch-aircraft-db.sh): no licence stated, not committed
+data/aircraft-db/

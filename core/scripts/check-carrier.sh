@@ -25,6 +25,8 @@
 #     estimate stays within 0.3 ppm, the mean is pulled >= 10 ppm off
 #   * with --rx-drift, the main group and its standard error are taken from
 #     the drift-corrected offsets (a drift that changes group membership)
+#   * --aircraft-db: every aircraft found, grouped by type code, year and
+#     operator (from the callsign), the tail's type entirely above the group
 #   * clipping is detected before the DC offset is removed
 #   * the CSV is the same with stdin input and does not depend on the run
 set -euo pipefail
@@ -137,6 +139,39 @@ if study skew --rx-estimate mean --rx-drift 10 --require rx_ppm_err\>=10; then
   ok "the mean is pulled >= 10 ppm off by the same tail (why it is not the default)"
 else
   bad "the mean was not pulled off by the tail: the scene does not test the shorth"
+fi
+
+echo "== aircraft database: groups by type code, year and operator"
+# A database in tar1090-db's layout giving every shifted aircraft of the
+# skewed scene one type code and the others another: every aircraft is found,
+# the shifted type is entirely above the main group and the other entirely
+# in it, and the callsigns the generator transmits give operators.
+python3 - "$WORK/skew.csv" "$WORK/skew-db.csv" <<'PYEOF5'
+import csv, sys
+rows = list(csv.DictReader(open(sys.argv[1])))
+icaos = sorted({r["icao"] for r in rows})
+with open(sys.argv[2], "w") as f:
+    for k, a in enumerate(icaos):
+        f.write(f"{a};N{k}T;{'TAIL' if k % 3 == 0 else 'MAIN'};00;TEST TYPE;{2000 + k % 20};OWNER;\n")
+PYEOF5
+python3 "$STUDY" "$WORK/skew.csv" --rx-drift 10 --aircraft-db "$WORK/skew-db.csv" --json > "$WORK/skew-db.json"
+if python3 - "$WORK/skew-db.json" <<'PYEOF6'
+import json, sys
+d = json.load(open(sys.argv[1]))
+m, g = d["metrics"], {x["group"]: x for x in d["groups"]["type_code"]}
+print(f"    {m['aircraft']} aircraft, {m['aircraft_in_db']} in the database, {m['aircraft_with_operator']} with an "
+      f"operator; TAIL {g['TAIL']['above_main_group']}/{g['TAIL']['n']} above, MAIN "
+      f"{g['MAIN']['in_main_group']}/{g['MAIN']['n']} in")
+ok = (m["aircraft_in_db"] == m["aircraft"] and m["aircraft_with_year"] == m["aircraft"]
+      and g["TAIL"]["above_main_group"] == g["TAIL"]["n"] >= 14 and g["MAIN"]["in_main_group"] == g["MAIN"]["n"]
+      and m["aircraft_with_operator"] >= m["aircraft"] // 2 and len(d["groups"]["year_bin"]) == 4
+      and m["aircraft_operator_unchecked"] == 0)
+sys.exit(0 if ok else 1)
+PYEOF6
+then
+  ok "every aircraft found in the database; the shifted type is all above the main group"
+else
+  bad "aircraft database lookup or grouping"
 fi
 
 echo "== receiver drift changes which aircraft form the main group"

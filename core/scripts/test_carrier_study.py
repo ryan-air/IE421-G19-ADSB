@@ -60,6 +60,11 @@ class OperatorTest(unittest.TestCase):
         # Some registrations start with three letters and a digit.
         self.assertEqual(study.operator_of("HBA1", "HB-A1"), "")
         self.assertEqual(study.operator_of("HBA1", ""), "HBA")
+        # ... and is then marked as a guess.
+        self.assertFalse(study.operator_checked("HBA", ""))
+        self.assertFalse(study.operator_checked("HBA", "  "))
+        self.assertTrue(study.operator_checked("SWA", "N8724J"))
+        self.assertFalse(study.operator_checked("", "HB-A1"))
 
 
 class GroupTest(unittest.TestCase):
@@ -74,11 +79,14 @@ class GroupTest(unittest.TestCase):
                     "main_group": group}
         aircraft = [ac("SWA", 1e5, "above"), ac("SWA", 1.2e5, "above"), ac("SWA", 0.0, "in"),
                     ac("UAL", 0.0, "in"), ac("", 5e4, "above")]
+        aircraft[0]["operator_checked"] = True
+        aircraft[1]["operator_checked"] = True
         g = study.group_stats(aircraft, "operator")
         self.assertEqual([x["group"] for x in g], ["SWA", "UAL"])  # largest first, '' left out
         self.assertEqual((g[0]["n"], g[0]["above_main_group"], g[0]["in_main_group"]), (3, 2, 1))
         self.assertEqual(g[0]["offset_p50_hz"], 1e5)
         self.assertEqual(g[1]["below_main_group"], 0)
+        self.assertEqual((g[0]["operator_unchecked"], g[1]["operator_unchecked"]), (1, 1))
 
 
 if __name__ == "__main__":

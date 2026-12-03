@@ -58,7 +58,11 @@ code, description, year built and owner. Every aircraft also gets its most
 common callsign (adsb-carrier's callsign column) and the operator from it:
 the three-letter ICAO designator of an airline-style callsign (SWA1234 ->
 SWA). The owner field often names a leasing trustee, so the callsign is the
-better guide to who flies the aircraft. Each aircraft is marked above, in or
+better guide to who flies the aircraft. A callsign equal to the
+aircraft's registration gives no operator; when the database has no
+registration to compare, the operator is reported as unchecked
+(operator_checked false, counted per group), since a registration-shaped
+callsign such as HBA1 cannot be told from an airline flight. Each aircraft is marked above, in or
 below the main group of offsets (the same estimator as the receiver's, on
 the final offsets), and the groups by operator, type code and year built
 count how many of each sit in the tail.
@@ -213,6 +217,14 @@ def operator_of(callsign, registration=""):
     return m.group(1) if m else ""
 
 
+def operator_checked(operator, registration):
+    """True when the operator was taken from a callsign that differs from a
+    known registration. Without a registration (no database, aircraft not in
+    it, or no registration listed) a registration-shaped callsign such as HBA1
+    (HB-A1) cannot be told from an airline flight, so the operator is a guess."""
+    return bool(operator) and bool(registration.strip())
+
+
 def year_bin(year, width=5):
     if year is None:
         return ""
@@ -244,6 +256,7 @@ def group_stats(aircraft, key):
             "above_main_group": sum(1 for a in g if a.get("main_group") == "above"),
             "in_main_group": sum(1 for a in g if a.get("main_group") == "in"),
             "below_main_group": sum(1 for a in g if a.get("main_group") == "below"),
+            "operator_unchecked": sum(1 for a in g if a.get("operator") and not a.get("operator_checked")),
         })
     return out
 
@@ -548,6 +561,7 @@ def main():
             ac["year_bin"] = year_bin(d.get("year_built"))
             ac["owner"] = d.get("owner", "")
         ac["operator"] = operator_of(ac["callsign"], ac.get("registration", ""))
+        ac["operator_checked"] = operator_checked(ac["operator"], ac.get("registration", ""))
         # Allan deviation of the offsets (the linear drift adds b tau / sqrt 2)
         # and of the residuals after the drift fit (the transmitter's noise).
         res = [y - a - b * t for t, y in zip(ts, ys)]
@@ -569,6 +583,7 @@ def main():
         metrics["main_group_hi_hz"] = g_hi
     metrics["aircraft_with_callsign"] = sum(1 for a in aircraft if a["callsign"])
     metrics["aircraft_with_operator"] = sum(1 for a in aircraft if a["operator"])
+    metrics["aircraft_operator_unchecked"] = sum(1 for a in aircraft if a["operator"] and not a["operator_checked"])
     if db is not None:
         metrics["aircraft_db_entries"] = len(db)
         metrics["aircraft_in_db"] = sum(1 for a in aircraft if a["icao"] in db)
@@ -718,7 +733,12 @@ def main():
                     print(f"  {str(g['group'])[:17]:>17}  {g['n']:3d}  {g['offset_p50_hz']/1e3:+8.1f}  "
                           f"{g['offset_sd_hz']/1e3:8.1f}  {g['drift_abs_p50_hz_per_s']:8.3f}  "
                           f"{g['residual_p50_hz']:8.1f}  {g['above_main_group']:3d}/{g['in_main_group']}/"
-                          f"{g['below_main_group']}")
+                          f"{g['below_main_group']}"
+                          + (f"  ({g['operator_unchecked']} unchecked)" if key == "operator" and g["operator_unchecked"] else ""))
+                if key == "operator" and metrics["aircraft_operator_unchecked"]:
+                    print(f"  unchecked: {metrics['aircraft_operator_unchecked']} operator(s) from a callsign with no "
+                          "registration to compare (no --aircraft-db, or not in it): a registration-shaped callsign "
+                          "such as HBA1 would read as an airline")
         if args.truth:
             print("\ntruth:")
             for k, v in metrics.items():

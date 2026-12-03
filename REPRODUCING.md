@@ -511,10 +511,12 @@ core/build/release/tools/adsb-carrier capture.cu8 --format cu8 --rate 2.4e6 --re
 python3 core/scripts/carrier-study.py messages.csv --rx-drift 10 --types ads/aircraft-types-by-hex.json --aircraft-out aircraft.csv
 ```
 
-By type, year built and operator (the database is downloaded, not committed; `data/aircraft-db/SOURCE.txt` records the copy). The results in core/README.md used the professor's capture with his ATSC receiver correction:
+By type, year built and operator (the database is downloaded, not committed; `data/aircraft-db/SOURCE.txt` records the copy). The default URL follows tar1090-db's moving `csv` branch; the results in core/README.md used its commit `f8ae9ac` (2026-11-30, SHA-256 `71874aceee874e3bcd263a44ae794263fcd3685997c764f5b551240f1f46679f`), which the pinned URL below fetches. They used the professor's capture with his ATSC receiver correction:
 
 ```bash
-core/scripts/fetch-aircraft-db.sh
+AIRCRAFT_DB_URL=https://raw.githubusercontent.com/wiedehopf/tar1090-db/f8ae9ac90d6e1a83c550bf695e4bea231f706a87/aircraft.csv.gz \
+  core/scripts/fetch-aircraft-db.sh
+grep sha256 data/aircraft-db/SOURCE.txt   # 71874ace…679f
 core/build/release/tools/adsb-carrier rx2_20261130_192146.sc16 --format sc16q11 --rate 2.4e6 --center 1090e6 \
   --receiver 41.8825,-87.6441,180 --out messages.csv
 python3 core/scripts/carrier-study.py messages.csv --rx-ppm -0.084 --min-messages 100 \

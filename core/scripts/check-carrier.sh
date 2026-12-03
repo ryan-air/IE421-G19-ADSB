@@ -164,7 +164,8 @@ print(f"    {m['aircraft']} aircraft, {m['aircraft_in_db']} in the database, {m[
       f"{g['MAIN']['in_main_group']}/{g['MAIN']['n']} in")
 ok = (m["aircraft_in_db"] == m["aircraft"] and m["aircraft_with_year"] == m["aircraft"]
       and g["TAIL"]["above_main_group"] == g["TAIL"]["n"] >= 14 and g["MAIN"]["in_main_group"] == g["MAIN"]["n"]
-      and m["aircraft_with_operator"] >= m["aircraft"] // 2 and len(d["groups"]["year_bin"]) == 4)
+      and m["aircraft_with_operator"] >= m["aircraft"] // 2 and len(d["groups"]["year_bin"]) == 4
+      and m["aircraft_operator_unchecked"] == 0)
 sys.exit(0 if ok else 1)
 PYEOF6
 then

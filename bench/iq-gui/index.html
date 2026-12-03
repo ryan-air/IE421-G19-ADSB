@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ADS-B IQ Workbench</title>
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="top"><div class="top-inner">
+    <div class="brand"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span>ADS-B <strong>IQ Workbench</strong></span></div>
+    <span class="frequency">1090 MHz</span>
+  </div></header>
+  <main>
+    <section class="heading">
+      <div><h1>Scenario builder</h1><p>Generate repeatable ADS-B recordings and compare receivers against known transmissions.</p></div>
+      <div class="preset">
+        <label for="preset">Scenario preset</label><select id="preset"></select>
+        <label class="open-settings">Open saved settings<input id="settings-file" type="file" accept=".json,application/json"></label>
+      </div>
+    </section>
+    <div class="layout">
+      <form id="builder" aria-label="Scenario settings" class="card settings">
+        <nav class="tabs" aria-label="Scenario controls">
+          <button type="button" class="tab selected" data-tab="Traffic">Traffic</button>
+          <button type="button" class="tab" data-tab="Channel">Channel</button>
+          <button type="button" class="tab" data-tab="Transponder">Transponder</button>
+          <button type="button" class="tab" data-tab="Receiver">Receiver</button>
+        </nav>
+        <div id="panels"></div>
+        <div class="run-footer"><span id="form-status" role="status">Loading scenario controls…</span><button class="primary" id="run" disabled><span aria-hidden="true">▶</span> Run scenario</button></div>
+      </form>
+      <aside class="results" aria-label="Scenario results">
+        <section class="card plot">
+          <div class="section-title"><h2 id="plot-title">Mode S waveform</h2><span id="plot-badge">Pulse timing</span></div>
+          <canvas id="plot" width="660" height="300" aria-label="Illustrated Mode S preamble and payload"></canvas>
+          <p id="plot-detail" class="caption">Four preamble pulses mark the start of every Mode S reply.</p>
+        </section>
+        <section class="card report">
+          <div class="section-title"><h2>Decode results</h2><span class="status-dot" id="state-label">Ready to run</span></div>
+          <p class="caption" id="empty">Run a scenario to see decoded DF17 messages and download the IQ and truth files.</p>
+          <div id="outcomes"></div>
+          <div id="files" class="downloads"></div>
+          <div id="matlab" hidden>
+            <label class="import">Score a MATLAB Beast file<input id="matlab-file" type="file" accept=".beast"></label>
+            <p class="caption">Export timestamped frames from MATLAB using the repository adapter and this run’s SigMF recording.</p>
+          </div>
+          <div id="notes" aria-live="polite"></div>
+        </section>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

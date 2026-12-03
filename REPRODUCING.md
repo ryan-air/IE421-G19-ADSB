@@ -437,6 +437,9 @@ scripts/check-carrier.sh build/release                     # transponder frequen
 
 ### Synthetic IQ generator
 
+Use the [local IQ Workbench](bench/iq-gui/README.md) to configure these
+scenarios, generate recordings, and compare DF17 results in a browser.
+
 ```bash
 ./build/release/tools/adsb-iqsynth -o /tmp/scene --aircraft 150 --duration 30          # /tmp/scene.sigmf-data + .sigmf-meta
 ./build/release/tools/adsb-iqsynth -o /tmp/scene12 --rate 12e6 --format cf32 --ppm 1.5 --reflector 40.06,-88.25,250,6

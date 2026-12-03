@@ -75,6 +75,7 @@ and radio-horizon loss.
 | Busy / overlap | `--aircraft 600` | Recall for clean and overlapped replies |
 | Weak | `--noise-figure 22` | Recall across SNR bands |
 | Multipath | `--ground-reflection 0.7 --reflector 40.06,-88.25,250,6` | Echo copies and timing |
+| Aircraft antenna | Compare `--tx-antenna bottom` and `--tx-antenna top` with the same seed, range and `--tx-shadow` | Decode behavior as the aircraft antenna changes direct and reflected signal strength |
 | Radio horizon | `--max-range 200 --k-factor 1`, then `--k-factor 1.333` with the same range | Decode behavior under different refraction assumptions |
 | Doppler control | Compare defaults with `--no-doppler` | Decode agreement with and without geometry-derived Doppler |
 | Frequency estimator | Vary `--tx-offset-sd`, `--tx-drift-sd`, `--tx-jitter-sd`, and receiver `--lo-drift` | Estimation error against known offsets and drift using `adsb-carrier` |

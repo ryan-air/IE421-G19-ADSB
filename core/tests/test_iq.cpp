@@ -225,6 +225,61 @@ TEST(IqLink, DipoleGainFallsOffOverhead) {
   EXPECT_LT(o.antenna_gain_db, -15.0);
 }
 
+TEST(IqLink, AircraftMountShadowsTheOppositeHemisphere) {
+  IqConfig cfg = clean_config();
+  const Site site{40.0, -88.0, 0.0, 10.0};
+  Emitter aircraft;
+  aircraft.lat = 40.1;
+  aircraft.lon = -88.0;
+  aircraft.alt_m = 3'000.0;
+  const auto omni = compute_link(site, aircraft, cfg);
+
+  cfg.tx_shadow_db = 20.0;
+  cfg.tx_antenna = TxAntenna::kBottom;
+  const auto bottom = compute_link(site, aircraft, cfg);
+  cfg.tx_antenna = TxAntenna::kTop;
+  const auto top = compute_link(site, aircraft, cfg);
+  EXPECT_NEAR(bottom.power_dbm - top.power_dbm, 20.0, 1e-9);
+  EXPECT_NEAR(bottom.paths[0].amplitude / top.paths[0].amplitude, 10.0, 1e-9);
+  EXPECT_NEAR(bottom.power_dbm - omni.power_dbm, bottom.tx_antenna_gain_db, 1e-9);
+  EXPECT_LT(bottom.tx_antenna_gain_db, 0.0);
+  EXPECT_GT(bottom.tx_antenna_gain_db, -1.0);
+  EXPECT_EQ(top.range_m, omni.range_m);
+  EXPECT_EQ(top.baseband_hz, omni.baseband_hz);
+
+  cfg.tx_antenna = TxAntenna::kBottom;
+  aircraft.lat = site.lat;
+  EXPECT_LT(compute_link(site, aircraft, cfg).tx_antenna_gain_db, -40.0);
+}
+
+TEST(IqLink, AircraftMountUsesEachPathsDepartureAngle) {
+  IqConfig cfg = clean_config();
+  cfg.ground_reflection = 0.5;
+  cfg.tx_shadow_db = 20.0;
+  const Site site{40.0, -88.0, 0.0, 1'000.0};
+  Emitter aircraft;
+  aircraft.lat = 40.05;
+  aircraft.lon = -88.0;
+  aircraft.alt_m = 100.0;
+  cfg.reflectors.push_back({40.05, -87.96, 700.0, 8.0});
+
+  cfg.tx_antenna = TxAntenna::kTop;
+  const auto top = compute_link(site, aircraft, cfg);
+  cfg.tx_antenna = TxAntenna::kBottom;
+  const auto bottom = compute_link(site, aircraft, cfg);
+  ASSERT_EQ(top.n_paths, 3);
+  ASSERT_EQ(bottom.n_paths, 3);
+  // The receiver and the fixed reflector are both above the aircraft.
+  // The departure towards the ground specular point is below it.
+  EXPECT_NEAR(top.paths[0].amplitude / bottom.paths[0].amplitude, 10.0, 1e-9);
+  EXPECT_NEAR(top.paths[1].amplitude / bottom.paths[1].amplitude, 0.1, 1e-9);
+  EXPECT_NEAR(top.paths[2].amplitude / bottom.paths[2].amplitude, 10.0, 1e-9);
+  for (int i = 0; i < top.n_paths; ++i) {
+    EXPECT_EQ(top.paths[i].delay_s, bottom.paths[i].delay_s);
+    EXPECT_EQ(top.paths[i].freq_hz, bottom.paths[i].freq_hz);
+  }
+}
+
 TEST(IqLink, DopplerSignAndSize) {
   IqConfig cfg = clean_config();
   Site site{40.0, -88.0, 0.0, 10.0};
@@ -431,6 +486,7 @@ TEST(IqLink, ConfigValidation) {
   EXPECT_TRUE(bad([](IqConfig& c) { c.sample_rate_hz = std::nan(""); }));
   EXPECT_TRUE(bad([](IqConfig& c) { c.sample_clock_drift_ppm_per_s = 26; }));
   EXPECT_TRUE(bad([](IqConfig& c) { c.tx_power_max_dbm = c.tx_power_min_dbm - 1; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.tx_shadow_db = -1; }));
   EXPECT_TRUE(bad([](IqConfig& c) { c.reflectors.push_back({40, -88, 100, -3}); }));
   EXPECT_TRUE(bad([](IqConfig& c) { c.reflectors.assign(7, Reflector{}); }));
   EXPECT_TRUE(bad([](IqConfig& c) { c.oversample = 0; }));

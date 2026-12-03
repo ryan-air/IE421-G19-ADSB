@@ -276,6 +276,7 @@ struct Demodulator::Impl {
     std::uint32_t count = 0;
   };
   int phases = 5;
+  std::vector<double> phase_offsets;  // primary phases followed by retry phases
   std::vector<Chip> chips;      // [phase * kMaxChips + chip]
   std::vector<float> weights;
   float chip_len = 1.2f;        // samples per chip
@@ -301,6 +302,7 @@ struct Demodulator::Impl {
   struct Recent {
     double pos = 0.0;
     std::uint8_t len = 0;
+    bool timing_retry = false;
     std::uint8_t bytes[14] = {};
   };
   static constexpr std::size_t kRecent = 16;
@@ -511,15 +513,26 @@ Demodulator::Demodulator(const DemodConfig& cfg) : cfg_(cfg), impl_(std::make_un
   Impl& im = *impl_;
   im.phases = std::clamp(cfg_.phases, 1, 16);
   im.chip_len = static_cast<float>(spu_ / 2);
-  im.chips.resize(static_cast<std::size_t>(im.phases * kMaxChips));
   for (int p = 0; p < im.phases; ++p) {
-    const double frac = static_cast<double>(p) / im.phases;
+    im.phase_offsets.push_back(static_cast<double>(p) / im.phases);
+  }
+  // Try the nine-phase grid used in the capture comparison, omitting
+  // offsets already covered by the primary grid.
+  constexpr int retry_phases = 9;
+  if (cfg_.timing_retry) {
+    for (int p = 1; p < retry_phases; ++p) {
+      if ((p * im.phases) % retry_phases != 0) im.phase_offsets.push_back(static_cast<double>(p) / retry_phases);
+    }
+  }
+  im.chips.resize(im.phase_offsets.size() * kMaxChips);
+  for (std::size_t p = 0; p < im.phase_offsets.size(); ++p) {
+    const double frac = im.phase_offsets[p];
     for (int c = 0; c < kMaxChips; ++c) {
       const double a = frac + c * spu_ / 2 + 0.5;  // shifted: sample k covers [k, k + 1)
       const double b = a + spu_ / 2;
       const auto ka = static_cast<std::int32_t>(std::floor(a));
       const auto kb = static_cast<std::int32_t>(std::floor(b));
-      Impl::Chip& ch = im.chips[static_cast<std::size_t>(p * kMaxChips + c)];
+      Impl::Chip& ch = im.chips[p * kMaxChips + static_cast<std::size_t>(c)];
       ch.first = ka;
       ch.off = static_cast<std::uint32_t>(im.weights.size());
       for (std::int32_t k = ka; k <= kb; ++k) {
@@ -584,12 +597,13 @@ Demodulator::Demodulator(const DemodConfig& cfg) : cfg_(cfg), impl_(std::make_un
     im.sov_k0 = 0;
     const auto k_end = static_cast<std::ptrdiff_t>(std::floor(1.0 + kMaxChips * h + 0.5));
     im.sov_n = static_cast<std::size_t>(k_end - im.sov_k0 + 1);
-    im.sov.assign(static_cast<std::size_t>(im.phases) * im.sov_n, {});
-    im.bit_begin.assign(static_cast<std::size_t>(im.phases) * 113, 0);
-    for (int p = 0; p < im.phases; ++p) {
-      const double frac = static_cast<double>(p) / im.phases;
-      Impl::SampleOv* so = im.sov.data() + static_cast<std::size_t>(p) * im.sov_n;
-      std::uint16_t* bb = im.bit_begin.data() + static_cast<std::size_t>(p) * 113;
+    const std::size_t phases = im.phase_offsets.size();
+    im.sov.assign(phases * im.sov_n, {});
+    im.bit_begin.assign(phases * 113, 0);
+    for (std::size_t p = 0; p < phases; ++p) {
+      const double frac = im.phase_offsets[p];
+      Impl::SampleOv* so = im.sov.data() + p * im.sov_n;
+      std::uint16_t* bb = im.bit_begin.data() + p * 113;
       int bit = 0;
       for (std::size_t j = 0; j < im.sov_n; ++j) {
         const double lo = static_cast<double>(im.sov_k0 + static_cast<std::ptrdiff_t>(j)) - 0.5 - frac;  // chip units * h
@@ -615,11 +629,11 @@ Demodulator::Demodulator(const DemodConfig& cfg) : cfg_(cfg), impl_(std::make_un
       }
       while (bit < 113) bb[bit++] = static_cast<std::uint16_t>(im.sov_n);
     }
-    im.sov_role.assign(static_cast<std::size_t>(im.phases) * im.sov_n * 2, 0);
-    for (int p = 0; p < im.phases; ++p) {
-      const Impl::SampleOv* so = im.sov.data() + static_cast<std::size_t>(p) * im.sov_n;
-      const std::uint16_t* bb = im.bit_begin.data() + static_cast<std::size_t>(p) * 113;
-      std::uint8_t* role = im.sov_role.data() + static_cast<std::size_t>(p) * im.sov_n * 2;
+    im.sov_role.assign(phases * im.sov_n * 2, 0);
+    for (std::size_t p = 0; p < phases; ++p) {
+      const Impl::SampleOv* so = im.sov.data() + p * im.sov_n;
+      const std::uint16_t* bb = im.bit_begin.data() + p * 113;
+      std::uint8_t* role = im.sov_role.data() + p * im.sov_n * 2;
       for (int i = 0; i < 112; ++i) {
         const int first = kPreambleChips + 2 * i;
         auto r = [&](int chip) -> std::uint8_t {
@@ -636,10 +650,10 @@ Demodulator::Demodulator(const DemodConfig& cfg) : cfg_(cfg), impl_(std::make_un
     }
     // Pulse patterns per hypothesis and their overlaps (see Impl). Role 1
     // (the previous bit's second half) never occurs in bit 0.
-    im.sov_pat.assign(static_cast<std::size_t>(im.phases) * im.sov_n * 4, 0);
-    im.sov_x.assign(static_cast<std::size_t>(im.phases) * im.sov_n * 4, 0.0f);
+    im.sov_pat.assign(phases * im.sov_n * 4, 0);
+    im.sov_x.assign(phases * im.sov_n * 4, 0.0f);
     im.errs.assign(im.sov_n * 4, 0.0f);
-    for (std::size_t pj = 0; pj < static_cast<std::size_t>(im.phases) * im.sov_n; ++pj) {
+    for (std::size_t pj = 0; pj < phases * im.sov_n; ++pj) {
       const std::uint8_t r_lo = im.sov_role[2 * pj], r_hi = im.sov_role[2 * pj + 1];
       for (int prev = 0; prev < 2; ++prev) {
         for (int b = 0; b < 2; ++b) {
@@ -969,6 +983,7 @@ void Demodulator::scan(bool final) {
       float margin = 0.0f;
       int phase = 0;
       float signal = 0.0f;
+      float preamble_quality = 0.0f;
       std::uint8_t bytes[14] = {};
       int bits = 0;
       std::uint32_t icao = 0;
@@ -992,7 +1007,12 @@ void Demodulator::scan(bool final) {
     int n_weak = 0;
     int seq_phase = -1;
     float seq_quality = 0.0f;
-    for (int p = 0; p < im.phases; ++p) {
+    int retry_seq_phase = -1;
+    float retry_seq_quality = 0.0f;
+    auto fits = [&](int nbits) {
+      return !final || static_cast<double>(t) + 2.0 + (kPreambleChips + 2 * nbits) * spu_ / 2 <= static_cast<double>(valid);
+    };
+    auto scan_phase = [&]<bool Retry>(int p) {
       // Chip energies of this phase, filled as far as they are needed.
       alignas(16) float cv[kMaxChips];
       float pulse[4];
@@ -1008,7 +1028,7 @@ void Demodulator::scan(bool final) {
         psum += pulse[i];
       }
       const float signal = psum / (4.0f * chip_len);
-      if (signal < min_signal) continue;
+      if (signal < min_signal) return;
       float quiet_chips[12];
       if (im.fixed4) {
         for (int g = 0; g < 12; g += 4) {
@@ -1021,7 +1041,7 @@ void Demodulator::scan(bool final) {
       float qsum = 0.0f;
       for (float q : quiet_chips) qsum += q;
       const float quiet = qsum / 12.0f;
-      if (pmin < quiet * pulse_quiet) continue;
+      if (pmin < quiet * pulse_quiet) return;
       any_preamble = true;
 
       // Step 3: bits. (The margin, the sum of |first - second half| in bit
@@ -1034,11 +1054,6 @@ void Demodulator::scan(bool final) {
           bytes[i / 8] = static_cast<std::uint8_t>(bytes[i / 8] | (a > b ? 0x80u >> (i % 8) : 0u));
         }
       };
-      // At the end of the stream the message must end inside the data.
-      auto fits = [&](int nbits) {
-        return !final || static_cast<double>(t) + 2.0 + (kPreambleChips + 2 * nbits) * spu_ / 2 <= static_cast<double>(valid);
-      };
-
       // Step 4: check. Scores: 4 clean; 3 DF11 with an interrogator code (a
       // nonzero syndrome below 80: also what one wrong bit in the last 7
       // parity bits looks like, so a phase that reads it clean wins); 2 one
@@ -1089,16 +1104,31 @@ void Demodulator::scan(bool final) {
       im.chips_into(m, t, p, kPreambleChips, kPreambleChips + 12, cv);
       read_bits(0, 5);
       unsigned df = bytes[0] >> 3;
+      if constexpr (Retry) {
+        if (df != 17 && df != 18) return;
+      }
       int bits = df >= 16 ? 112 : 56;
       int score = 0;
       const bool read_all = supported_df(df) && fits(bits);
       if (read_all) {
         im.chips_into(m, t, p, kPreambleChips + 12, kPreambleChips + 2 * bits, cv);
         read_bits(5, bits);
-        score = check(bytes, bits);
+        if constexpr (Retry) {
+          if (modes::crc24_syndrome(bytes, 14) != 0) {
+            if (signal - quiet > retry_seq_quality) {
+              retry_seq_quality = signal - quiet;
+              retry_seq_phase = p;
+            }
+            return;
+          }
+          icao = std::uint32_t{bytes[1]} << 16 | std::uint32_t{bytes[2]} << 8 | bytes[3];
+          score = 4;
+        } else {
+          score = check(bytes, bits);
+        }
         if (fix_unknown) saw_fix_unknown = true;
       }
-      if (score == 0 && read_all && cfg_.weak_bits > 0 &&
+      if (!Retry && score == 0 && read_all && cfg_.weak_bits > 0 &&
           (df == 11 || df == 17 || df == 18 || cfg_.weak_bits_address_parity)) {
         // The two least certain bits after the format field. In DF11 the
         // last 7 parity bits also carry the interrogator code: left out.
@@ -1126,13 +1156,13 @@ void Demodulator::scan(bool final) {
         }
       }
       // Remember the most promising phase that failed, for step 3b.
-      if (score == 0 && signal - quiet > seq_quality) {
+      if (!Retry && score == 0 && signal - quiet > seq_quality) {
         seq_quality = signal - quiet;
         seq_phase = p;
       }
       if (score == 0) {
         if (unknown) saw_unknown_address = true;
-        continue;
+        return;
       }
       float margin = 0.0f;
       for (int i = 0; i < bits; ++i) margin += std::fabs(cv[kPreambleChips + 2 * i] - cv[kPreambleChips + 2 * i + 1]);
@@ -1142,12 +1172,14 @@ void Demodulator::scan(bool final) {
         best.margin = margin;
         best.phase = p;
         best.signal = signal;
+        best.preamble_quality = signal - quiet;
         std::memcpy(best.bytes, bytes, sizeof bytes);
         best.bits = bits;
         best.icao = icao;
         best.corrected = corrected;
       }
-    }
+    };
+    for (int p = 0; p < im.phases; ++p) scan_phase.operator()<false>(p);
     if (!any_preamble) continue;
     ++stats_.preambles;
     // Step 3b: no phase gave a valid frame. Run the sequence detector once,
@@ -1157,11 +1189,8 @@ void Demodulator::scan(bool final) {
     // it sees many more candidates than frames, and those would let
     // near-misses through).
     if (best.score == 0 && seq_phase >= 0 && cfg_.sequence_detector) {
-      auto fits_bits = [&](int nbits) {
-        return !final || static_cast<double>(t) + 2.0 + (kPreambleChips + 2 * nbits) * spu_ / 2 <= static_cast<double>(valid);
-      };
       std::uint8_t seq112[14], seq56[14];
-      const int run = fits_bits(112) ? 112 : (fits_bits(56) ? 56 : 0);
+      const int run = fits(112) ? 112 : (fits(56) ? 56 : 0);
       if (run > 0 && im.detect_sequence(m + t, seq_phase, run, run == 112 ? seq112 : seq56, run == 112 ? seq56 : nullptr)) {
         for (int nbits : {112, 56}) {
           if (nbits > run) continue;
@@ -1191,6 +1220,20 @@ void Demodulator::scan(bool final) {
         }
       }
     }
+    // Let a better preamble on the primary grid within the next
+    // microsecond take precedence over a recovery attempt here.
+    auto later_fits_better = [&](float quality) {
+      const auto ahead = static_cast<std::ptrdiff_t>(std::ceil(spu_));
+      for (std::ptrdiff_t dt = 1; dt <= ahead; ++dt) {
+        for (int p = 0; p < im.phases; ++p) {
+          float psum = 0.0f, qsum = 0.0f;
+          for (int c : kPulseChips) psum += im.chip(m, t + dt, p, c);
+          for (int c : kQuietChips) qsum += im.chip(m, t + dt, p, c);
+          if (psum / (4.0f * chip_len) - qsum / 12.0f > quality) return true;
+        }
+      }
+      return false;
+    };
     // Weak-bit flips: the failed phases, clearest preamble first; the
     // weakest bit alone, then the second weakest, then both. Accepted only
     // for a known address (see DemodConfig::weak_bits).
@@ -1205,17 +1248,7 @@ void Demodulator::scan(bool final) {
       // tried only where the preamble fits best: if a start within the
       // next microsecond fits better, that start reads the frame (and
       // flips there if it must).
-      bool later_fits_better = false;
-      const auto ahead = static_cast<std::ptrdiff_t>(std::ceil(spu_));
-      for (std::ptrdiff_t dt = 1; dt <= ahead && !later_fits_better; ++dt) {
-        for (int p = 0; p < im.phases && !later_fits_better; ++p) {
-          float psum = 0.0f, qsum = 0.0f;
-          for (int c : kPulseChips) psum += im.chip(m, t + dt, p, c);
-          for (int c : kQuietChips) qsum += im.chip(m, t + dt, p, c);
-          later_fits_better = psum / (4.0f * chip_len) - qsum / 12.0f > weak[0].quality;
-        }
-      }
-      if (later_fits_better) n_weak = 0;
+      if (later_fits_better(weak[0].quality)) n_weak = 0;
       const std::uint64_t now = base_ + static_cast<std::uint64_t>(t);
       for (int k = 0; k < n_weak && best.score == 0; ++k) {
         Weak& w = weak[k];
@@ -1257,6 +1290,25 @@ void Demodulator::scan(bool final) {
         }
       }
     }
+    if (best.score == 0 && cfg_.timing_retry && static_cast<std::size_t>(im.phases) < im.phase_offsets.size()) {
+      ++stats_.timing_retries;
+      for (int p = im.phases; p < static_cast<int>(im.phase_offsets.size()); ++p) scan_phase.operator()<true>(p);
+      if (best.score == 0 && cfg_.sequence_detector && retry_seq_phase >= 0 && retry_seq_quality > seq_quality) {
+        std::uint8_t bytes[14];
+        if (im.detect_sequence(m + t, retry_seq_phase, 112, bytes, nullptr)) {
+          const unsigned df = bytes[0] >> 3;
+          if ((df == 17 || df == 18) && modes::crc24_syndrome(bytes, 14) == 0) {
+            best.score = 4;
+            best.phase = retry_seq_phase;
+            best.preamble_quality = retry_seq_quality;
+            best.bits = 112;
+            best.icao = std::uint32_t{bytes[1]} << 16 | std::uint32_t{bytes[2]} << 8 | bytes[3];
+            std::memcpy(best.bytes, bytes, sizeof bytes);
+          }
+        }
+      }
+      if (best.score != 0 && later_fits_better(best.preamble_quality)) best.score = 0;
+    }
     if (best.score == 0) {
       ++stats_.bad_crc;
       if (saw_unknown_address) ++stats_.unknown_address;
@@ -1275,7 +1327,8 @@ void Demodulator::scan(bool final) {
     // parabola through the peak. All positions are relative to t, so the
     // result does not depend on where t sits in the buffer.
     const float* mt = m + t;
-    const double rel0 = static_cast<double>(best.phase) / im.phases;
+    const bool recovered_timing = best.phase >= im.phases;
+    const double rel0 = im.phase_offsets[static_cast<std::size_t>(best.phase)];
     const int nchips = kPreambleChips + 2 * best.bits;
     std::int8_t sign[kMaxChips] = {};
     for (int c : kPulseChips) sign[c] = 1;
@@ -1535,13 +1588,16 @@ void Demodulator::scan(bool final) {
 
     // A copy of a recent frame (an echo longer than the frame) is dropped.
     bool duplicate = false;
-    if (cfg_.duplicate_window_us > 0) {
+    if (cfg_.duplicate_window_us > 0 || cfg_.timing_retry) {
       const double window = cfg_.duplicate_window_us * spu_;
+      const double same_preamble = cfg_.timing_retry ? 2 * spu_ : 0.0;
       const auto len = static_cast<std::uint8_t>(best.bits / 8);
       for (std::size_t i = 0; i < std::min(im.recent_n, Impl::kRecent); ++i) {
         const Impl::Recent& r = im.recent[(im.recent_n - 1 - i) % Impl::kRecent];
-        if (pos_out - r.pos > window) break;
-        if (r.len == len && std::memcmp(r.bytes, best.bytes, len) == 0) {
+        const double age = pos_out - r.pos;
+        if (age > std::max(window, same_preamble)) break;
+        const bool same_timing = (recovered_timing || r.timing_retry) && std::fabs(age) <= same_preamble;
+        if ((same_timing || (window > 0 && age <= window)) && r.len == len && std::memcmp(r.bytes, best.bytes, len) == 0) {
           duplicate = true;
           break;
         }
@@ -1550,6 +1606,7 @@ void Demodulator::scan(bool final) {
         Impl::Recent& r = im.recent[im.recent_n++ % Impl::kRecent];
         r.pos = pos_out;
         r.len = len;
+        r.timing_retry = recovered_timing;
         std::memcpy(r.bytes, best.bytes, 14);
       }
     }
@@ -1573,6 +1630,7 @@ void Demodulator::scan(bool final) {
       f.flipped_bits[0] = static_cast<std::int8_t>(best.flipped[0]);
       f.flipped_bits[1] = static_cast<std::int8_t>(best.flipped[1]);
       if (best.flipped[0] >= 0) ++stats_.weak_flipped;
+      if (recovered_timing) ++stats_.timing_recovered;
       ++stats_.frames;
       ++stats_.by_df[f.df];
       if (best.corrected >= 0) ++stats_.corrected;
@@ -1581,6 +1639,9 @@ void Demodulator::scan(bool final) {
     }
     // A verified DF11/17/18 address makes Address/Parity replies from it
     // acceptable; a repaired or flipped frame (score 2) never does.
+    // Let the primary scan inspect following preambles, with its address
+    // cache unaffected by the retry.
+    if (recovered_timing) continue;
     if (best.score >= 3) im.addresses.add(best.icao, base_ + static_cast<std::uint64_t>(t));
     // Resume shortly before the message's end: the next reply's preamble
     // may overlap its last microseconds (a busy channel). Less than the

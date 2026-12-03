@@ -606,6 +606,36 @@ python3 scripts/iq-score.py /tmp/scene.sigmf-meta /tmp/scene.beast
 | Messages vs readsb: busy 6,332 / 6,257; weak signals 1,136 / 1,029 (+10%); impairments 2,462 / 2,391; multipath 1,364 / 1,134; starts within 0.14 samples (readsb 0.54) | core/README.md *Demodulator* | Machine-independent (readsb varies ~0.5% run to run) |
 | Speed, one thread, 2.4 MS/s, 40 s busy: 6.07 ns/sample (69× real time); readsb 5.35 ns on the same laptop | same | Laptop (A/B alternated, medians). **Benchmark host**; the plan's target is ≤ 10 cycles/sample on AVX2. Not in `bench/lab/run.sh` yet |
 
+#### Timing retry
+
+Use the [150-aircraft recording](#busy-traffic-with-all-channel-effects).
+From the repository root, decode it twice and score against SigMF truth.
+
+```bash
+base=core/build/scheduled-study/traffic
+core/build/release/tools/adsb-demod "$base.sigmf-meta" --beast "$base.default.beast"
+core/build/release/tools/adsb-demod "$base.sigmf-meta" --beast "$base.retry.beast" --timing-retry
+python3 core/scripts/iq-score.py "$base.sigmf-meta" "$base.default.beast" --df 17
+python3 core/scripts/iq-score.py "$base.sigmf-meta" "$base.retry.beast" --df 17
+```
+
+In the synthetic recording the retry matched **4,058/5,138** DF17 messages
+versus **4,048/5,138** with default settings. Both runs had zero unmatched
+DF17 and the retry retained all baseline DF17 matches.
+On the M2 laptop, the median of five interleaved release runs was 10.96
+ns/sample with the retry disabled and 12.04 ns/sample with it enabled.
+The preceding build measured 10.88 ns/sample and produced identical
+default Beast output. These are offline processing costs.
+
+On the November 30 capture, repeat on four SC16Q11 windows starting at 0,
+240, 480, and 720 seconds. Use the same timestamped readsb files generated
+by the [real IQ comparison below](#real-iq-demodulator-comparison).
+Match DF17 by payload and time within four samples after clock alignment.
+The retry matched **22,339/22,595** readsb messages versus
+**22,224/22,595** by default and retained all baseline matches. Total DF17
+output grew by 480 on these windows. readsb agreement is a cross-check on
+the capture. Only the synthetic recording has transmission truth.
+
 ### Real IQ demodulator comparison
 
 Run from the repository root with a raw 2.4 MS/s capture and the pinned

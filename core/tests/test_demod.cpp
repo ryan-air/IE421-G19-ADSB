@@ -896,16 +896,8 @@ struct Scenario {
   std::vector<std::uint8_t> cu8;
 };
 
-Scenario scenario(int aircraft, double seconds, std::uint64_t seed, double noise_figure_db = 5.0) {
-  adsb::sim::SynthConfig syn;
-  syn.seed = seed;
-  syn.aircraft = aircraft;
-  syn.duration_s = seconds;
-  syn.keep_transmissions = true;
+Scenario scenario(const adsb::sim::SynthConfig& syn, const adsb::sim::IqConfig& cfg) {
   const auto traffic = adsb::sim::generate(syn);
-  adsb::sim::IqConfig cfg;
-  cfg.seed = seed;
-  cfg.noise_figure_db = noise_figure_db;
   Scenario s;
   s.plan = adsb::sim::plan_iq(syn, traffic, cfg);
   s.cu8.resize(s.plan.total_samples * 2);
@@ -915,6 +907,18 @@ Scenario scenario(int aircraft, double seconds, std::uint64_t seed, double noise
     adsb::sim::quantize_iq(chunk.data(), n, adsb::sim::IqFormat::kCu8, s.cu8.data() + c * adsb::sim::kIqChunkSamples * 2);
   }
   return s;
+}
+
+Scenario scenario(int aircraft, double seconds, std::uint64_t seed, double noise_figure_db = 5.0) {
+  adsb::sim::SynthConfig syn;
+  syn.seed = seed;
+  syn.aircraft = aircraft;
+  syn.duration_s = seconds;
+  syn.keep_transmissions = true;
+  adsb::sim::IqConfig cfg;
+  cfg.seed = seed;
+  cfg.noise_figure_db = noise_figure_db;
+  return scenario(syn, cfg);
 }
 
 struct Score {
@@ -954,6 +958,51 @@ Score score(const adsb::sim::IqPlan& plan, const std::vector<DemodFrame>& frames
     }
   }
   return s;
+}
+
+TEST(DemodScenario, TimingRetryRecoversCleanFramesWithoutLosingPrimaryMatches) {
+  adsb::sim::SynthConfig syn;
+  syn.seed = 421;
+  syn.aircraft = 150;
+  syn.duration_s = 1;
+  syn.max_range_nm = 180;
+  syn.keep_transmissions = true;
+  adsb::sim::IqConfig iq;
+  iq.seed = syn.seed;
+  iq.ground_reflection = 0.4;
+  iq.ground_bounce_doppler = true;
+  iq.reflectors = {{40.06, -88.25, 250, 15}};
+  iq.tx_offset_sd_hz = 120'000;
+  iq.tx_drift_sd_hz_per_s = 30;
+  iq.full_scale_dbm = -62;
+  iq.noise_figure_db = 6;
+  const Scenario sc = scenario(syn, iq);
+
+  DemodConfig cfg;
+  const auto primary = demod_all(sc.cu8, SampleFormat::kCu8, cfg);
+  cfg.timing_retry = true;
+  DemodStats stats;
+  const auto recovered = demod_all(sc.cu8, SampleFormat::kCu8, cfg, 0, &stats);
+  const Score before = score(sc.plan, primary, 15, 30);
+  const Score after = score(sc.plan, recovered, 15, 30);
+  EXPECT_GT(after.matched, before.matched);
+  EXPECT_EQ(after.false_df17, 0u);
+  EXPECT_LE(after.max_timing, 0.5);
+  EXPECT_GT(stats.timing_recovered, 0u);
+  EXPECT_GT(stats.timing_retries, stats.timing_recovered);
+  for (const auto& frame : primary) {
+    EXPECT_TRUE(std::any_of(recovered.begin(), recovered.end(), [&](const DemodFrame& other) {
+      return other.len == frame.len && std::fabs(other.sample_pos - frame.sample_pos) < 0.5 &&
+             std::memcmp(other.bytes, frame.bytes, frame.len) == 0;
+    })) << hex(frame) << " at " << frame.sample_pos;
+  }
+
+  const auto split = demod_all(sc.cu8, SampleFormat::kCu8, cfg, 2371);
+  ASSERT_EQ(split.size(), recovered.size());
+  for (std::size_t i = 0; i < split.size(); ++i) {
+    EXPECT_EQ(hex(split[i]), hex(recovered[i]));
+    EXPECT_EQ(split[i].sample_pos, recovered[i].sample_pos);
+  }
 }
 
 TEST(DemodScenario, DecodesTheGeneratorsTrafficLikeReadsb) {

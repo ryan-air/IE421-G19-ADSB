@@ -106,6 +106,7 @@ void on_signal(int) { g_stop.store(true); }
                "  --iq-weak-bits N      when a frame fails, flip its N (0-2) least certain bits; DF11/17/18 of\n"
                "                        known aircraft (default 1, 0 = off)\n"
                "  --iq-weak-bits-ap     also allow weak-bit flips on Address/Parity replies\n"
+               "  --iq-timing-retry     try finer timing on failed preambles (CRC-clean DF17/18 only)\n"
                "  --iq-first-arrival US echoes: a frame whose direct path failed up to US earlier takes its\n"
                "                        time (default 40; 0 = off)\n"
                "  --iq-duplicate-window US  drop copies of a frame within US (long echoes; default 200, 0 = off)\n"
@@ -307,6 +308,7 @@ int main(int argc, char** argv) {
       iq_cfg.demod.weak_bits = v[0] - '0';
     }
     else if (a == "--iq-weak-bits-ap") iq_cfg.demod.weak_bits_address_parity = true;
+    else if (a == "--iq-timing-retry") iq_cfg.demod.timing_retry = true;
     else if (a == "--iq-first-arrival") iq_cfg.demod.first_arrival_us = std::strtod(val().c_str(), nullptr);
     else if (a == "--iq-duplicate-window") iq_cfg.demod.duplicate_window_us = std::strtod(val().c_str(), nullptr);
     else if (a == "--iq-modeac") iq_cfg.demod.mode_ac = true;
@@ -902,6 +904,11 @@ int main(int argc, char** argv) {
       std::printf("%s%llu bytes, %llu frames, %llu truncated, %llu bad type, %llu bytes skipped\n", lab("stream").c_str(),
                   u(st.bytes), u(st.frames), u(st.parser.truncated), u(st.parser.bad_type),
                   u(st.parser.skipped_bytes));
+    }
+    if (iq && ic.demod.timing_retry) {
+      const auto q = iq->stats();
+      std::printf("%s%llu frames recovered from %llu retried preambles\n", lab("timing retry").c_str(),
+                  u(q.demod.timing_recovered), u(q.demod.timing_retries));
     }
   };
   report_line(0);

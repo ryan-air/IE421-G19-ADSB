@@ -119,6 +119,10 @@ struct DemodConfig {
   // A cached Address/Parity syndrome alone can assign a damaged reply
   // to a different aircraft, so weak-bit flips for those formats are opt-in.
   bool weak_bits_address_parity = false;
+  // After normal decoding fails at a plausible preamble, try up to eight
+  // new fractional starts and at most one additional sequence fit.
+  // Accept only CRC-clean DF17/18 frames.
+  bool timing_retry = false;
   double address_ttl_s = 60.0;      // Address/Parity frames need an address seen this recently
   // Echoes (multipath). A reply can be garbled by its own echo, which
   // arrives a few microseconds later, overlaps it and decodes on its own:
@@ -194,6 +198,8 @@ struct DemodStats {
   std::uint64_t weak_flipped = 0;   // ... of which weak bits were flipped (weak_bits)
   std::uint64_t fix_unknown = 0;    // fixable frames dropped: address not known
   std::uint64_t sequence_decoded = 0;  // ... read by the sequence detector (step 3b)
+  std::uint64_t timing_retries = 0;   // positions inspected with the extra timing phases
+  std::uint64_t timing_recovered = 0; // emitted by the timing retry
   std::uint64_t bad_crc = 0;        // preambles whose every phase failed the check
   std::uint64_t unknown_address = 0;  // ... of which an Address/Parity frame had an unseen address
   std::uint64_t retimed = 0;        // frames moved to an earlier copy (first arrival, step 6)

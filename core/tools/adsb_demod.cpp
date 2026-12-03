@@ -42,6 +42,7 @@ void usage() {
                "  --weak-bits N         when a frame fails, flip its N (0-2) least certain bits;\n"
                "                        DF11/17/18 of known aircraft (default 1, 0 = off)\n"
                "  --weak-bits-ap        also allow weak-bit flips on Address/Parity replies\n"
+               "  --timing-retry        try finer timing on failed preambles (CRC-clean DF17/18 only)\n"
                "  --no-sequence         no sequence detector when the half-bit reading fails\n"
                "  --phases N            fractional starts tried per sample (default 5)\n"
                "  --magnitude M         exact | lut | ambm (default exact; lut is cu8 only)\n"
@@ -141,6 +142,7 @@ int main(int argc, char** argv) {
       cfg.weak_bits = static_cast<int>(v);
     }
     else if (a == "--weak-bits-ap") cfg.weak_bits_address_parity = true;
+    else if (a == "--timing-retry") cfg.timing_retry = true;
     else if (a == "--no-sequence") cfg.sequence_detector = false;
     else if (a == "--phases") {
       const double v = num();
@@ -304,6 +306,10 @@ int main(int argc, char** argv) {
                    static_cast<unsigned long long>(s.corrected), static_cast<unsigned long long>(s.fix_unknown));
     }
     if (cfg.weak_bits > 0) std::fprintf(stderr, " (%llu by weak-bit flips)", static_cast<unsigned long long>(s.weak_flipped));
+    if (cfg.timing_retry) {
+      std::fprintf(stderr, " (%llu by timing retry, %llu preambles retried)",
+                   static_cast<unsigned long long>(s.timing_recovered), static_cast<unsigned long long>(s.timing_retries));
+    }
     std::fprintf(stderr, "\n  echoes: %llu frames moved to their direct path, %llu duplicates dropped",
                  static_cast<unsigned long long>(s.retimed), static_cast<unsigned long long>(s.duplicates));
     std::fprintf(stderr, "\n  by format:");

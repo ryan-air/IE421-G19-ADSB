@@ -2,7 +2,7 @@
 """Transponder frequency-stability study from adsb-carrier's per-message CSV
 (plan §22.5).
 
-    carrier-study.py MESSAGES.csv [--rx-ppm X | --rx-estimate mean|none]
+    carrier-study.py MESSAGES.csv [--rx-ppm X | --rx-estimate shorth|mean|none]
                      [--rx-drift BIN_S] [--types FILE] [--aircraft-out FILE]
                      [--truth SCENARIO.sigmf-meta] [--json] [--require RULE ...]
 
@@ -17,11 +17,21 @@ one crystal that is `ppm` off,
 so the transmitter's offset from the nominal carrier needs the receiver's
 ppm. It is either
   * known (--rx-ppm, a GPS-disciplined or calibrated receiver), or
-  * estimated (--rx-estimate mean, the default): the value that makes the
-    mean over aircraft of their mean offsets zero. Transponder offsets
-    scatter by ~100 kHz, so with N aircraft this is only good to about
-    sd / sqrt(N) / fc (printed): fine for drift and for differences between
-    aircraft, not for absolute offsets.
+  * estimated (--rx-estimate shorth, the default): the value that puts the
+    centre of the main group of aircraft at zero offset. The aircraft's mean
+    offsets are sorted, the shortest interval holding half of them is found
+    (the "shorth"); the median of every aircraft within 2.5 sigma of it
+    (sigma from the half's width) is taken as zero. On real traffic the
+    offsets are not symmetric: in the professor's capture (2026-11-30, receiver
+    checked against an ATSC pilot to 0.08 ppm) 75 of 105 aircraft sat within
+    +-30 kHz of 1090 MHz and 30 formed a tail at +33...+224 kHz, all above.
+    The mean was pulled 26 ppm off by that tail; the shorth lands in the main
+    group. Its standard error is a bootstrap over aircraft (printed, along
+    with how many aircraft lie in the half and above/below it). Good for
+    drift and for differences between aircraft; absolute offsets assume the
+    main group is centred on the nominal carrier.
+  * --rx-estimate mean: the value that makes the mean over aircraft of their
+    mean offsets zero (the old default; sd / sqrt(N) / fc standard error).
   * --rx-estimate none: offsets relative to the receiver's LO.
 Drift of the receiver itself (temperature) is common to every aircraft at
 the same time: --rx-drift BIN_S fits it, one value per time bin (linear in
@@ -85,6 +95,69 @@ def rms(xs):
 
 def median(xs):
     return percentile(xs, 50)
+
+
+def shorth_centre(xs):
+    """Centre of the densest group of xs, ignoring a one-sided tail: the
+    shortest interval holding half of them (at least 2) locates it, then the
+    median of every value within 2.5 sigma of it. Returns (centre, lo, hi)
+    of the values used."""
+    v = sorted(xs)
+    n = len(v)
+    h = max(2, n // 2 + 1)
+    if n < h:
+        return median(v), v[0], v[-1]
+    i = min(range(n - h + 1), key=lambda k: (v[k + h - 1] - v[k], k))
+    c, lo, hi = median(v[i:i + h]), v[i], v[i + h - 1]
+    # The half alone is noisy (a Gaussian's shorth uses half the data): widen
+    # to every value within 2.5 sigma of its centre, sigma from the half's
+    # width (a Gaussian's central half spans 1.349 sigma), and take their
+    # median. A tail further out than that stays out.
+    k = 2.5 * (hi - lo) / 1.349
+    near = [x for x in v if abs(x - c) <= k]
+    if len(near) >= h:
+        c, lo, hi = median(near), near[0], near[-1]
+    return c, lo, hi
+
+
+def shorth_estimate(xs, resamples=400):
+    """(centre, bootstrap standard error, lo, hi); deterministic."""
+    import random
+    c, lo, hi = shorth_centre(xs)
+    rng = random.Random(12345)
+    bs = [shorth_centre([xs[rng.randrange(len(xs))] for _ in xs])[0] for _ in range(resamples)]
+    m = sum(bs) / len(bs)
+    se = math.sqrt(sum((b - m) ** 2 for b in bs) / (len(bs) - 1))
+    return c, se, lo, hi
+
+
+def estimate_rx(means, how, fc, metrics, shift_ppm=0.0):
+    """Receiver ppm from the aircraft mean offsets (computed with shift_ppm
+    already applied): their mean or the main group's centre is put at zero.
+    Returns (ppm, se, description) and sets the group metrics, so that every
+    reported number comes from the same offsets as the final ppm."""
+    for k in ("rx_group_aircraft", "rx_group_width_hz", "rx_aircraft_above_group", "rx_aircraft_below_group"):
+        metrics.pop(k, None)
+    if len(means) < 2:
+        return shift_ppm, float("nan"), f"not estimated: {len(means)} aircraft means"
+    if how == "mean":
+        m = sum(means) / len(means)
+        sd = math.sqrt(sum((x - m) ** 2 for x in means) / (len(means) - 1))
+        m_se = sd / math.sqrt(len(means))
+        text = f"estimated from {len(means)} aircraft means: their mean"
+    else:
+        m, m_se, lo, hi = shorth_estimate(means)
+        inside = sum(1 for x in means if lo <= x <= hi)
+        above = sum(1 for x in means if x > hi)
+        below = sum(1 for x in means if x < lo)
+        metrics["rx_group_aircraft"] = inside
+        metrics["rx_group_width_hz"] = hi - lo
+        metrics["rx_aircraft_above_group"] = above
+        metrics["rx_aircraft_below_group"] = below
+        text = (f"estimated from {len(means)} aircraft means: median of the main group, "
+                f"{inside} aircraft within {(hi - lo) / 1e3:.1f} kHz, {above} above, {below} below")
+    # offset(ppm) ~= offset(0) + fc ppm: choose ppm so the centre is 0.
+    return shift_ppm - m / fc * 1e6, m_se / fc * 1e6, text
 
 
 def linfit(ts, ys, ws):
@@ -181,7 +254,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("messages")
     ap.add_argument("--rx-ppm", type=float, help="known receiver LO/sample-clock error")
-    ap.add_argument("--rx-estimate", choices=["mean", "none"], default="mean")
+    ap.add_argument("--rx-estimate", choices=["shorth", "mean", "none"], default="shorth",
+                    help="how to estimate the receiver ppm without --rx-ppm (default shorth: main group of aircraft)")
     ap.add_argument("--rx-drift", type=float, default=0.0, help="estimate receiver drift in bins of this many s")
     ap.add_argument("--center", type=float, help="tuned frequency (default: the truth's core:frequency, else 1090e6)")
     ap.add_argument("--min-coherence", type=float, default=0.9)
@@ -228,17 +302,9 @@ def main():
 
     if args.rx_ppm is not None:
         ppm, ppm_se, ppm_how = args.rx_ppm, 0.0, "given"
-    elif args.rx_estimate == "mean":
+    elif args.rx_estimate in ("mean", "shorth"):
         means = [sum(offset(r, 0.0) for r in v) / len(v) for v in by_ac.values() if len(v) >= 3]
-        if len(means) >= 2:
-            m = sum(means) / len(means)
-            sd = math.sqrt(sum((x - m) ** 2 for x in means) / (len(means) - 1))
-            # offset(ppm) ~= offset(0) + fc ppm: choose ppm so the mean is 0.
-            ppm = -m / fc * 1e6
-            ppm_se = sd / math.sqrt(len(means)) / fc * 1e6
-        else:
-            ppm, ppm_se = 0.0, float("nan")
-        ppm_how = f"estimated from {len(means)} aircraft means"
+        ppm, ppm_se, ppm_how = estimate_rx(means, args.rx_estimate, fc, metrics)
     else:
         ppm, ppm_se, ppm_how = 0.0, float("nan"), "not removed (offsets relative to the receiver LO)"
     metrics["rx_ppm"] = ppm
@@ -306,12 +372,17 @@ def main():
         if rx_drift:
             r0 = rxd(0.0)
             rx_drift = {k: x - r0 for k, x in rx_drift.items()}
-        if args.rx_ppm is None and args.rx_estimate == "mean":
+        if args.rx_ppm is None and args.rx_estimate in ("mean", "shorth"):
             # Re-estimate the ppm (at t = 0) with the drift removed.
+            # The standard error and the group counts are recomputed from the
+            # same drift-corrected means (they are conditional on the fitted
+            # drift).
             means = [sum(offset(r, ppm) - rxd(r["t"]) for r in v) / len(v) for v in by_ac.values() if len(v) >= 3]
-            if means:
-                ppm -= sum(means) / len(means) / fc * 1e6
+            if len(means) >= 2:
+                ppm, ppm_se, ppm_how = estimate_rx(means, args.rx_estimate, fc, metrics, ppm)
+                ppm_how += ", after removing the receiver drift"
                 metrics["rx_ppm"] = ppm
+                metrics["rx_ppm_se"] = ppm_se
         for r in used:
             r["off"] = offset(r, ppm) - rxd(r["t"])
         if rx_drift:

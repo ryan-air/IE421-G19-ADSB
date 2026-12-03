@@ -91,6 +91,10 @@ To track real aircraft, run readsb with an RTL-SDR receiver and point `adsb-live
 - [MATLAB comparison](bench/matlab/README.md): optional DF17 cross-check and receiver diagnostics on synthetic IQ.
 - [REPORT.md](REPORT.md): the final report's skeleton, with the results so far and placeholders for the pending ones.
 
+## License and reuse
+
+The code is under the [MIT License](LICENSE), except `ads/`, `ads-b-receiver/` and `data-generator/`, which come from the Fall 2025 project. To reuse it, please fork this repository on GitHub (or note the repository URL and commit you took) and keep the copyright notice, so the work stays credited.
+
 ## Team
 
 | Role | Who |

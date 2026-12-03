@@ -318,6 +318,25 @@ function resultTable(scores) {
   return table;
 }
 
+function signalBreakdown(result) {
+  const details = element("details", undefined, "editor");
+  details.append(element("summary", "C++ matches by signal strength"));
+  const table = element("table");
+  const header = table.createTHead().insertRow();
+  for (const label of ["SNR (dB)", "Clean", "Collided"]) header.append(element("th", label));
+  const body = table.createTBody();
+  for (const {snr_lo: low, snr_hi: high, clean, collided} of result.bands) {
+    if (!clean[1] && !collided[1]) continue;
+    const row = body.insertRow();
+    row.insertCell().textContent = low === -99 ? "< " + high : high === 99 ? "≥ " + low : low + "–" + high;
+    for (const [matched, total] of [clean, collided]) {
+      row.insertCell().textContent = total ? numberFormat.format(matched) + " / " + numberFormat.format(total) : "—";
+    }
+  }
+  details.append(table);
+  return details;
+}
+
 function showRun(state) {
   get("state-label").textContent = {ready: "Complete", running: "Running", error: "Failed"}[state.status];
   get("form-status").textContent = state.stage;
@@ -332,6 +351,7 @@ function showRun(state) {
     geometry(state.positions, state.receiver);
   }
   if (Object.keys(state.scores).length) get("outcomes").append(resultTable(state.scores));
+  if (state.scores["C++"]) get("outcomes").append(signalBreakdown(state.scores["C++"]));
   if (state.carrier) {
     const metrics = Object.entries(state.carrier).filter(([name]) => /(^n_|p50|ppm)/.test(name)).slice(0, 6);
     if (metrics.length) {

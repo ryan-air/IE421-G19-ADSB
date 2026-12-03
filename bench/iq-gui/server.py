@@ -204,6 +204,9 @@ def score(directory, receiver, beast):
     data = json.loads((directory / name).read_text())
     if data["matching"] != "time" and data["decoded"]:
         raise ValueError("Supply timestamped Beast frames for this comparison.")
+    if data["matching"] == "time" and data["decoded"] and data["timing"] is None:
+        raise ValueError("Clock alignment needs a decoded DF17 payload that occurs once in the scenario. "
+                         "Add an isolated reply with its own payload and try again.")
     return {"matched": data["df"].get("DF17", [0])[0], "truth": data["messages"],
             "unmatched": data["false"], "bands": data["bands"]}
 

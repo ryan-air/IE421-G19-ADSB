@@ -22,7 +22,7 @@ About 40% of the plan is done, and everything listed here is on `main` with CI p
 | Overload | Loss only at the input boundary and counted; publisher batching under load; tested at 0.5×, 2×, 10× saturation | [core/README.md](core/README.md#overload-semantics-workstream-f-readme_updatesmd-10) |
 | Benchmark | Fall 2025 vs. new pipeline on the same traffic: frame → map in the browser 1.1–1.6 s → about 70–90 ms (median, laptop) | [bench/results/legacy-baseline/README.md](bench/results/legacy-baseline/README.md) |
 
-Not started: hardware timestamps (on hold), ITCH, and camera fusion. A/B arbitration is done on simulated and synthetic IQ lines (a second RTL-SDR is needed for real numbers). The synthetic IQ generator and the demodulator are done (on synthetic IQ; live RTL-SDR ingest is built, tested with a test device; real recordings are next). (The shared-memory ring, the conflated feed, memory-model testing, the io_uring transport and AF_XDP on both sides are done.)
+Hardware timestamps are on hold. ITCH and camera fusion are still open. A/B arbitration is verified on simulated and synthetic IQ lines. Real A/B measurements need a second receiver. The demodulator cleared the 90% readsb-relative target on one real recording. A physical RTL-SDR run and USB transfer-size sweep are still open. The shared-memory ring, conflated feed, memory-model testing, io_uring transport and AF_XDP on both sides are implemented.
 
 ---
 

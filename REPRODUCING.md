@@ -657,7 +657,7 @@ Consistent with [TEAM.md](TEAM.md) and README_UPDATES.md §22.6.
 | **Linux benchmark host** (≥ 8 cores, root, isolated cores; ideally Intel RDT) | Every latency number marked **Benchmark host** above; tail analysis (explain every p99.9 outlier class); the PGO and ablation table; a 10,000-aircraft load; the noisy-neighbor isolation matrix (CAT/MBA, needs RDT) |
 | **NIC with AF_XDP zero-copy** (two ports cabled together) | AF_XDP zero-copy numbers (`bench/lab/run.sh --steps xdp`); the plan's ≥ 2× lower p99 TX target |
 | Hardware-timestamping NIC and a second host | Hardware timestamps and PTP (on hold; the professor said software/TSC timestamps are enough) |
-| **RTL-SDR** at ≥ 2.4 MS/s (the Fall 2025 Pi setup), ideally with a GPS-disciplined reference | USB transfer-size sweep; a live `librtlsdr` source; the transponder frequency study; decoder ≥ 99.9% agreement with readsb on real traffic (or OpenSky data) |
+| **RTL-SDR** at ≥ 2.4 MS/s (the Fall 2025 Pi setup), ideally with a GPS-disciplined reference | Live `librtlsdr` run, USB transfer-size sweep, and transponder frequency measurements by aircraft type |
 | A second RTL-SDR | Real two-receiver A/B numbers |
 | Camera and a site (CMI approach path) | Minimal camera fusion (plan §13) |
 | Public Nasdaq ITCH 5.0 files (no hardware) | Workstream J |

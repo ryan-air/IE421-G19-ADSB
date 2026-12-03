@@ -21,7 +21,7 @@ Recorded or synthetic traffic (`.adsbrec`) can stand in for the receiver: `adsb-
 
 ## Results so far
 
-These were measured on a laptop. They are medians, because laptop tails are unreliable. The final numbers come from the benchmark host (`bench/lab/run.sh`).
+These were measured on a laptop. The benchmark host (`bench/lab/run.sh`) is needed for final latency measurements.
 
 | | Fall 2025 system | This project |
 |---|---|---|
@@ -35,6 +35,7 @@ These were measured on a laptop. They are medians, because laptop tails are unre
 | AF_XDP receive instead of the kernel socket | — | send → receive p50 1.71 → 1.13 µs |
 | Synthetic 1090 MHz IQ (Doppler, multipath, collisions, receiver impairments) decoded by readsb | — | 98.8% of clean messages at 15–30 dB SNR; timestamps within 0.3 µs of the truth |
 | Our demodulator on the same IQ files, against readsb | — | 1–20% more messages than readsb (+10% on weak signals), no false DF17; starts within 0.06 µs of the truth; about 70× real time on one core at 2.4 MS/s with SIMD (readsb is about 1.1× faster) |
+| Our demodulator on the professor's 13.5-minute IQ recording | — | 95.82% of readsb's frames matched, including 98.42% of DF17 frames. [Real IQ results](REPRODUCING.md#november-30-real-iq-results) |
 | IQ sample → track state, through our demodulator (`adsb-live --iq`, 6.8 ms blocks) | — | p50 5.2 ms, p99 9.2 ms (mostly waiting for the rest of the block; 1.2 ms with 1.7 ms blocks) |
 | Two receivers merged (A/B arbitration, like an exchange's A and B feeds; synthetic IQ, two receivers with independent noise) | — | 16% more frames than the better receiver alone, every copy matched; about 25 ns per frame |
 | Transponder carrier frequency per message, from IQ (frequency-stability study; synthetic IQ with known offsets, Doppler and receiver error) | — | per message p50 23 Hz; each aircraft's offset within 6 Hz (p50) and drift within 0.08 Hz/s; Doppler from the decoded track within 0.4 Hz |
@@ -88,7 +89,7 @@ To track real aircraft, run readsb with an RTL-SDR receiver and point `adsb-live
 - [SETUP.md](SETUP.md): build, test and tooling.
 - [protocol/feed_spec.md](protocol/feed_spec.md): the feed protocol.
 - [REPRODUCING.md](REPRODUCING.md): every reported result, with the commands that reproduce it and which numbers still need the benchmark host.
-- [MATLAB comparison](bench/matlab/README.md): optional DF17 cross-check and receiver diagnostics on synthetic IQ.
+- [MATLAB comparison](bench/matlab/README.md): optional DF17 cross-check and receiver diagnostics on synthetic and recorded IQ.
 - [REPORT.md](REPORT.md): the final report's skeleton, with the results so far and placeholders for the pending ones.
 
 ## License and reuse

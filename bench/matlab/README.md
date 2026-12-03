@@ -70,6 +70,7 @@ and radio-horizon loss.
 | Scenario | Generator flags relative to the pilot | Compare |
 |---|---|---|
 | Busy / overlap | `--aircraft 600` | Recall for clean and overlapped replies |
+| Scheduled overlap | `--scenario bench/iq-scenarios/collision-and-horizon.csv` | Capture by the stronger reply at a known timing and power difference |
 | Weak | `--noise-figure 22` | Recall across SNR bands |
 | Multipath | `--ground-reflection 0.7 --reflector 40.06,-88.25,250,6` | Echo copies and timing |
 | Aircraft antenna | Compare `--tx-antenna bottom` and `--tx-antenna top` with the same seed, range and `--tx-shadow` | Decode behavior as the aircraft antenna changes direct and reflected signal strength |
@@ -83,6 +84,9 @@ removal. Estimating stability by aircraft type requires real IQ and aircraft
 type metadata. See the [carrier study procedure](../../REPRODUCING.md#transponder-carrier-frequency-study-method).
 The [ground reflection experiment](../../REPRODUCING.md#ground-reflection-doppler)
 provides a paired input for the elevated receiver case.
+The [scheduled collision and horizon experiment](../../REPRODUCING.md#scheduled-collisions-and-refraction)
+and [150-aircraft run](../../REPRODUCING.md#busy-traffic-with-all-channel-effects)
+use the same IQ and truth for C++, readsb, and MATLAB.
 
 ## Measured comparison
 

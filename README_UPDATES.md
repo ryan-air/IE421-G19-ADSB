@@ -673,6 +673,11 @@ We ran the MathWorks receiver on the same 2.4 MS/s IQ as our demodulator. It mat
 
 **Scenario.** Reuse `adsb-synth`'s traffic and ground truth. Each aircraft has a position, altitude, velocity, transmit power class, and its own transmitter frequency model. The receiver has a location, an antenna pattern, and a model of its own impairments.
 
+For directed SDR tests, `adsb-iqsynth --scenario` accepts a CSV schedule
+with explicit DF17 transmit times, aircraft states, powers, and carrier
+offsets and drifts. The [controlled collision and refraction results](REPRODUCING.md#scheduled-collisions-and-refraction)
+use the same recordings for C++, readsb, and MATLAB.
+
 **Signal chain per transmission:**
 
 | Effect | Model |

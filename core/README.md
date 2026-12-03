@@ -199,6 +199,45 @@ The output is the same bytes on every platform and for any thread count: the sig
 
 Below 15 dB, readsb's rate falls off (about 20–50% at 10–15 dB): SNR here is peak power over the noise in the whole 2.4 MHz band. It does not include the small loss of the sample averaging at large offsets (−2.7 dB at 1 MHz offset at 2.4 MS/s; negligible at the default 100 kHz spread). Our own demodulator is scored the same way (next section).
 
+#### Scheduled aircraft and collisions
+
+Use `--scenario FILE.csv` to specify which DF17 frames the aircraft send
+and when. The seeded traffic mode is useful for traffic load. A schedule
+lets two flights arrive in a chosen order, with specified power and
+carrier separation, so receiver comparisons can reproduce a particular
+collision. ICAO's multi-aircraft simulation likewise considers overlaps
+of different durations at the receiver. [ICAO 1090 ES interference study](https://www.icao.int/Meetings/AMC/MA/Eleventh%20Air%20Navigation%20Conference%20%28ANConf11%29/anconf11_ip012_app_en.pdf#page=14)
+
+Use this header and one unquoted, comma-separated row per transmission.
+Blank lines and lines beginning with `#` are allowed.
+
+```csv
+tx_us,lat_deg,lon_deg,alt_ft,speed_kt,track_deg,vertical_rate_fpm,power_dbm,offset_hz,drift_hz_per_s,hex
+```
+
+- `tx_us` is transmit time from scenario start, rounded to the nearest
+  nanosecond. Rows are in time order and must start before `--duration`.
+  The generator calculates one-way propagation delay. Use the difference
+  between `adsb:sample_pos` values to measure the actual arrival gap.
+- Coordinates, altitude above mean sea level, speed over ground, true
+  track clockwise from north, and climb rate describe the aircraft at
+  each transmission. The simulator uses them for channel geometry
+  and Doppler. It uses the supplied payload verbatim.
+- `power_dbm`, `offset_hz` at time zero, and linear `drift_hz_per_s`
+  must be constant for a given ICAO address. `--tx-jitter-sd 0` removes
+  random per-message carrier jitter for a controlled comparison.
+- `hex` is a 28-character DF17 frame with valid CRC. The frame supplies
+  the ICAO address. Replies from the same address must be at least
+  120 µs apart. Different addresses can transmit simultaneously.
+
+The schedule supplies traffic count, timing, position, and transmitter
+settings. Use the usual IQ format, channel, and receiver flags with it,
+including `--receiver-altitude M` for the ground elevation of a custom
+receiver site. SigMF identifies the schedule source and retains the
+per-aircraft transmitter and per-message channel truth. The [scheduled
+collision and horizon experiment](../REPRODUCING.md#scheduled-collisions-and-refraction)
+includes an example and comparisons against readsb and MATLAB.
+
 Inputs are validated (`validate_iq_config`): every value must be finite and physical, since out-of-range ones (a full scale of −5000 dBm, say) would give infinities. A recording lasts the traffic plus `--tail`, extended so that every message, with its propagation delay and echoes, ends inside it. readsb's `--raw` output has no timestamps, and DF11 replies repeat the same hex, so a hex-only match charges a missed early copy to the last one; the scorer therefore matches by hex and time on readsb's Beast output. At rates below about 2.4 MS/s, offsets near ±1 MHz alias (the annotation's frequency edges assume the signal is in band).
 
 ```bash

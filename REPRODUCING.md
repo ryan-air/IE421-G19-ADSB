@@ -531,6 +531,65 @@ within 0.02 Hz. [MathWorks two-ray channel](https://www.mathworks.com/help/radar
 | C++ effective Earth | +40.699 Hz | −83.993 Hz |
 | MATLAB flat surface | +40.713 Hz | −83.999 Hz |
 
+#### Scheduled collisions and refraction
+
+The [four-aircraft schedule](bench/iq-scenarios/collision-and-horizon.csv)
+puts two aircraft in overlapping replies at approximately 20 µs and 70 µs
+receive-time offsets, with an 8.6–8.8 dB direct-power difference. It also
+places a low aircraft about 101 km from the receiver. Run from the
+repository root. Change only `--k-factor` across the pair.
+
+```bash
+mkdir -p core/build/scheduled-study
+for k in 1.3333333333333333 3; do
+  core/build/release/tools/adsb-iqsynth -o "core/build/scheduled-study/k$k" \
+    --scenario bench/iq-scenarios/collision-and-horizon.csv --duration 2 --tail 1 \
+    --format cs16 --full-scale -43 --tx-jitter-sd 0 --ground-bounce-doppler \
+    --ground-reflection 0.35 --reflector 40.06,-88.25,250,18 --k-factor "$k"
+done
+```
+
+Use the [readsb and C++ file comparison](core/scripts/compare-iq.py)
+with `--format cs16`, and the [MATLAB receiver adapter](bench/matlab/README.md).
+Score each timestamped Beast file against its SigMF truth with
+`core/scripts/iq-score.py --df 17` (pass the metadata and Beast paths).
+The stronger reply was recovered in both collisions by all three receivers.
+At `k=3`, the low aircraft moved inside the modeled radio horizon and its
+direct-path power rose from −97.22 to −75.15 dBm. This is a sensitivity
+test of the effective-Earth approximation with an exaggerated refraction
+setting. [ITU-R P.834](https://www.itu.int/rec/R-REC-P.834-9-201712-I/en)
+
+| Effective-Earth factor | C++ matched | readsb v3.16.21 matched | MATLAB R2025b matched |
+|---|---:|---:|---:|
+| 4/3 | 6/9 | 6/9 | 6/9 |
+| 3 | 7/9 | 7/9 | 7/9 |
+
+#### Busy traffic with all channel effects
+
+Use seeded traffic to test aggregate behavior across many paths and
+collision geometries. This recording puts 150 aircraft within a spawn
+radius of 180 nautical miles and keeps thermal noise, Doppler, the
+effective-Earth horizon, and per-aircraft carrier variation enabled.
+
+```bash
+mkdir -p core/build/scheduled-study
+core/build/release/tools/adsb-iqsynth -o core/build/scheduled-study/traffic \
+  --format cu8 --aircraft 150 --duration 10 --seed 421 --tail 1 --max-range 180 \
+  --ground-reflection 0.4 --ground-bounce-doppler --reflector 40.06,-88.25,250,15 \
+  --tx-offset-sd 120000 --tx-drift-sd 30 --full-scale -62 --noise-figure 6
+```
+
+The generator rendered 7,176 messages, including 1,059 tagged as
+collided. Of the 5,138 rendered DF17 messages, 797 collided.
+Use the same comparison and scoring procedures as above with `--format cu8`
+for the C++ and readsb comparison.
+
+| Receiver | DF17 matched | Collided DF17 matched | Unmatched DF17 detections |
+|---|---:|---:|---:|
+| C++ | 4,048/5,138 | 218/797 | 0 |
+| readsb v3.16.21 | 3,881/5,138 | 200/797 | 0 |
+| MATLAB R2025b | 3,390/5,138 | 144/797 | 2 late echoes |
+
 ### Demodulator
 
 For a separate receiver implementation, see the [MATLAB comparison harness](bench/matlab/README.md).

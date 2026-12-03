@@ -515,7 +515,8 @@ LinkResult compute_link(const Site& site, const Emitter& e, const IqConfig& cfg)
   return r;
 }
 
-IqPlan plan_iq(const SynthConfig& synth, const SynthOutput& traffic, const IqConfig& cfg) {
+IqPlan plan_iq(const SynthConfig& synth, const SynthOutput& traffic, const IqConfig& cfg,
+               std::span<const IqTransmitter> fixed_transmitters) {
   IqPlan plan;
   const double fs_act = cfg.sample_rate_hz * (1.0 + cfg.rx_ppm * 1e-6);
   plan.noise_dbm = -174.0 + pm::power_to_db(cfg.sample_rate_hz) + cfg.noise_figure_db;
@@ -528,17 +529,23 @@ IqPlan plan_iq(const SynthConfig& synth, const SynthOutput& traffic, const IqCon
   Site site{synth.receiver_lat, synth.receiver_lon, static_cast<double>(synth.receiver_alt_m),
             cfg.antenna_height_m};
 
+  if (fixed_transmitters.empty()) {
+    for (const AircraftInfo& a : traffic.aircraft) {
+      Rng r(mix(cfg.seed, 0x7700000000ULL + a.icao));
+      IqTransmitter t;
+      t.icao = a.icao;
+      t.category = a.category;
+      t.power_dbm = r.uniform(cfg.tx_power_min_dbm, std::max(cfg.tx_power_min_dbm, cfg.tx_power_max_dbm));
+      t.offset_hz = std::clamp(gaussian(r) * cfg.tx_offset_sd_hz, -1e6, 1e6);
+      t.drift_hz_per_s = gaussian(r) * cfg.tx_drift_sd_hz_per_s;
+      plan.transmitters.push_back(t);
+    }
+  } else {
+    plan.transmitters.assign(fixed_transmitters.begin(), fixed_transmitters.end());
+  }
   std::unordered_map<std::uint32_t, std::size_t> by_icao;
-  for (const AircraftInfo& a : traffic.aircraft) {
-    Rng r(mix(cfg.seed, 0x7700000000ULL + a.icao));
-    IqTransmitter t;
-    t.icao = a.icao;
-    t.category = a.category;
-    t.power_dbm = r.uniform(cfg.tx_power_min_dbm, std::max(cfg.tx_power_min_dbm, cfg.tx_power_max_dbm));
-    t.offset_hz = std::clamp(gaussian(r) * cfg.tx_offset_sd_hz, -1e6, 1e6);
-    t.drift_hz_per_s = gaussian(r) * cfg.tx_drift_sd_hz_per_s;
-    by_icao.emplace(a.icao, plan.transmitters.size());
-    plan.transmitters.push_back(t);
+  for (std::size_t i = 0; i < plan.transmitters.size(); ++i) {
+    by_icao.emplace(plan.transmitters[i].icao, i);
   }
 
   const double edge = std::max(cfg.rise_us, cfg.fall_us) * 1e-6;
@@ -766,7 +773,7 @@ std::uint64_t quantize_iq(const float* iq, std::size_t n, IqFormat format, std::
   return clipped;
 }
 
-std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPlan& plan) {
+std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPlan& plan, bool scheduled) {
   Fmt j;
   j.s.reserve(512 + plan.messages.size() * 700);
   j.add("{\n  \"global\": {\n");
@@ -780,6 +787,7 @@ std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPl
         "Generated; never transmit it over the air.\",\n",
         synth.aircraft, synth.duration_s);
   j.add("    \"core:extensions\": [{\"name\": \"adsb\", \"version\": \"0.1.0\", \"optional\": true}],\n");
+  if (scheduled) j.add("    \"adsb:traffic_source\": \"schedule\",\n");
   j.add("    \"adsb:receiver\": {\"lat\": %.7f, \"lon\": %.7f, \"ground_alt_m\": %d, \"antenna_height_m\": %.2f, "
         "\"antenna\": \"%s\", \"cable_loss_db\": %.2f, \"noise_figure_db\": %.2f, \"full_scale_dbm\": %.2f, "
         "\"ppm\": %.4f, \"lo_drift_ppm_per_s\": %.6f, \"dc_i\": %.5f, \"dc_q\": %.5f, \"iq_gain_imbalance\": %.5f, "
@@ -806,12 +814,17 @@ std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPl
     j.add("    \"adsb:tx_antenna\": {\"mount\": \"%s\", \"shadow_db\": %.3f},\n",
           cfg.tx_antenna == TxAntenna::kTop ? "top" : "bottom", cfg.tx_shadow_db);
   }
-  j.add("    \"adsb:generator\": {\"seed\": %llu, \"traffic_seed\": %llu, \"oversample\": %d, \"rise_us\": %.3f, "
-        "\"fall_us\": %.3f, \"tx_offset_sd_hz\": %.3f, \"tx_drift_sd_hz_per_s\": %.4f, \"tx_jitter_sd_hz\": %.3f, "
+  j.add("    \"adsb:generator\": {\"seed\": %llu, ", static_cast<unsigned long long>(cfg.seed));
+  if (!scheduled) {
+    j.add("\"traffic_seed\": %llu, ", static_cast<unsigned long long>(synth.seed));
+  }
+  j.add("\"oversample\": %d, \"rise_us\": %.3f, \"fall_us\": %.3f, ", cfg.oversample, cfg.rise_us, cfg.fall_us);
+  if (!scheduled) {
+    j.add("\"tx_offset_sd_hz\": %.3f, \"tx_drift_sd_hz_per_s\": %.4f, ", cfg.tx_offset_sd_hz, cfg.tx_drift_sd_hz_per_s);
+  }
+  j.add("\"tx_jitter_sd_hz\": %.3f, "
         "\"min_snr_db\": %.2f, \"tail_s\": %.3f, \"start_rx_ns\": %llu},\n",
-        static_cast<unsigned long long>(cfg.seed), static_cast<unsigned long long>(synth.seed), cfg.oversample,
-        cfg.rise_us, cfg.fall_us, cfg.tx_offset_sd_hz, cfg.tx_drift_sd_hz_per_s, cfg.tx_jitter_sd_hz,
-        cfg.min_snr_db, cfg.tail_s, static_cast<unsigned long long>(synth.start_rx_ns));
+        cfg.tx_jitter_sd_hz, cfg.min_snr_db, cfg.tail_s, static_cast<unsigned long long>(synth.start_rx_ns));
   j.add("    \"adsb:stats\": {\"transmissions\": %llu, \"rendered\": %llu, \"too_weak\": %llu, "
         "\"beyond_horizon\": %llu, \"collided\": %llu, \"samples\": %llu},\n",
         static_cast<unsigned long long>(plan.stats.transmissions),

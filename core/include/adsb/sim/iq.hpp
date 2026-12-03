@@ -45,6 +45,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -255,11 +256,13 @@ struct IqPlan {
   IqPlanStats stats;
 };
 
-// Plans the recording: `traffic` must come from generate() with
-// keep_transmissions set, and cfg must pass validate_iq_config(). The
+// Plans the recording from traffic with per-message state and per-aircraft
+// metadata. Transmitters are drawn by ICAO unless the caller supplies
+// one transmitter for every ICAO address in the traffic. cfg must pass validate_iq_config(). The
 // recording lasts the traffic's duration plus the tail, extended so that
 // every message (propagation delay and echoes included) ends inside it.
-[[nodiscard]] IqPlan plan_iq(const SynthConfig& synth, const SynthOutput& traffic, const IqConfig& cfg);
+[[nodiscard]] IqPlan plan_iq(const SynthConfig& synth, const SynthOutput& traffic, const IqConfig& cfg,
+                             std::span<const IqTransmitter> fixed_transmitters = {});
 
 // Rendering works on fixed chunks so the noise (seeded per chunk) and thus
 // the output do not depend on how the caller splits the work.
@@ -280,6 +283,7 @@ std::uint64_t quantize_iq(const float* iq, std::size_t n, IqFormat format, std::
 // SigMF metadata (sigmf.org, v1.0.0) for the plan: global (datatype, rate,
 // receiver, the configuration, every transmitter), one capture at
 // center_hz, one annotation per rendered message with its truth.
-[[nodiscard]] std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPlan& plan);
+[[nodiscard]] std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPlan& plan,
+                                    bool scheduled = false);
 
 }  // namespace adsb::sim

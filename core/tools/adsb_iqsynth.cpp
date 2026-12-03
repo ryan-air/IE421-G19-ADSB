@@ -1,6 +1,6 @@
 // adsb-iqsynth: synthetic 1090 MHz IQ recordings with per-message truth
-// (README_UPDATES.md §22.4). Traffic comes from adsb-synth's generator; the
-// IQ model is in core/include/adsb/sim/iq.hpp.
+// (README_UPDATES.md §22.4). Traffic comes from adsb-synth's generator or a
+// CSV schedule. The IQ model is in core/include/adsb/sim/iq.hpp.
 //
 //   adsb-iqsynth -o scenario [--format cu8] [--rate 2.4e6] [--aircraft 50]
 //                [--duration 10] ...
@@ -14,16 +14,20 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
+#include "adsb/modes/crc24.hpp"
 #include "adsb/sim/iq.hpp"
 #include "adsb/sim/synth.hpp"
 
@@ -34,11 +38,13 @@ namespace {
                "usage: adsb-iqsynth -o BASE [options]      (writes BASE.sigmf-data + BASE.sigmf-meta)\n"
                "       adsb-iqsynth --data FILE|- [--meta FILE] [options]\n"
                "traffic:\n"
+               "  --scenario FILE      CSV schedule of DF17 transmissions instead of generated traffic\n"
                "  --aircraft N          aircraft (default 50)\n"
                "  --duration S          seconds (default 10)\n"
                "  --seed N              traffic seed (default 1)\n"
                "  --iq-seed N           noise / phase / transmitter seed (default: --seed)\n"
                "  --receiver LAT,LON    receiver (default Willard Airport, CMI)\n"
+               "  --receiver-altitude M ground elevation above sea level (default 230)\n"
                "  --max-range NM        aircraft spawn radius (default 150)\n"
                "  --ground F            share of aircraft on the ground (default 0.06)\n"
                "  --surveillance HZ     DF4/DF5 replies per aircraft per second (default 0.3)\n"
@@ -122,6 +128,120 @@ std::vector<double> nums(const std::string& v, const char* flag, std::size_t cou
   return out;
 }
 
+constexpr std::string_view kScenarioHeader =
+    "tx_us,lat_deg,lon_deg,alt_ft,speed_kt,track_deg,vertical_rate_fpm,power_dbm,offset_hz,drift_hz_per_s,hex";
+
+std::string_view trim(std::string_view field) {
+  const auto first = field.find_first_not_of(" \t\r");
+  if (first == std::string_view::npos) return {};
+  return field.substr(first, field.find_last_not_of(" \t\r") - first + 1);
+}
+
+bool read_scenario(const std::string& path, const adsb::sim::SynthConfig& syn, adsb::sim::SynthOutput& traffic,
+                   std::vector<adsb::sim::IqTransmitter>& transmitters, std::string& why) {
+  std::ifstream input(path);
+  if (!input) {
+    why = "cannot read scenario " + path;
+    return false;
+  }
+  std::size_t line_no = 0;
+  auto fail = [&](std::string_view reason) {
+    why = path + ":" + std::to_string(line_no) + ": " + std::string(reason);
+    return false;
+  };
+  std::string line;
+  bool header_seen = false;
+  struct TransmitterState {
+    std::size_t index;
+    std::uint64_t last_tx_ns;
+  };
+  std::unordered_map<std::uint32_t, TransmitterState> by_icao;
+  const auto duration_ns = static_cast<std::uint64_t>(std::llround(syn.duration_s * 1e9));
+  while (std::getline(input, line)) {
+    ++line_no;
+    auto rest = trim(line);
+    if (rest.empty() || rest.starts_with('#')) continue;
+    if (!header_seen) {
+      if (rest != kScenarioHeader) return fail("expected scenario header " + std::string(kScenarioHeader));
+      header_seen = true;
+      continue;
+    }
+
+    adsb::sim::Transmission frame;
+    adsb::sim::IqTransmitter tx;
+    double tx_us = 0;
+    struct Field {
+      const char* name;
+      double& value;
+      double min;
+      double max;
+    };
+    const Field fields[] = {
+        {"tx_us", tx_us, 0, syn.duration_s * 1e6}, {"lat_deg", frame.lat, -90, 90},
+        {"lon_deg", frame.lon, -180, 180}, {"alt_ft", frame.alt_ft, -1600, 65'000},
+        {"speed_kt", frame.ground_speed_kt, 0, 1200}, {"track_deg", frame.track_deg, 0, 360},
+        {"vertical_rate_fpm", frame.vertical_rate_fpm, -20'000, 20'000}, {"power_dbm", tx.power_dbm, -50, 90},
+        {"offset_hz", tx.offset_hz, -1e6, 1e6}, {"drift_hz_per_s", tx.drift_hz_per_s, -1e4, 1e4},
+    };
+    for (const Field& f : fields) {
+      const auto comma = rest.find(',');
+      if (comma == std::string_view::npos) return fail("expected 11 comma-separated fields");
+      const std::string token(trim(rest.substr(0, comma)));
+      char* end = nullptr;
+      f.value = std::strtod(token.c_str(), &end);
+      if (token.empty() || end != token.c_str() + token.size() || !std::isfinite(f.value) ||
+          f.value < f.min || f.value > f.max) {
+        return fail(std::string("invalid ") + f.name);
+      }
+      rest.remove_prefix(comma + 1);
+    }
+    const auto offset_ns = static_cast<std::uint64_t>(std::llround(tx_us * 1000));
+    if (offset_ns >= duration_ns) return fail("transmission time must be before --duration");
+    frame.tx_ns = syn.start_rx_ns + offset_ns;
+    if (!traffic.transmissions.empty() && frame.tx_ns < traffic.transmissions.back().tx_ns) {
+      return fail("transmission times must be in ascending order");
+    }
+
+    const auto hex = trim(rest);
+    frame.len = static_cast<std::uint8_t>(sizeof frame.bytes);
+    if (hex.size() != 2 * frame.len) return fail("expected a 28-character DF17 hex frame");
+    for (unsigned i = 0; i < frame.len; ++i) {
+      unsigned byte = 0;
+      const char* start = hex.data() + 2 * i;
+      const auto parsed = std::from_chars(start, start + 2, byte, 16);
+      if (parsed.ec != std::errc{} || parsed.ptr != start + 2) return fail("invalid frame hex");
+      frame.bytes[i] = static_cast<std::uint8_t>(byte);
+    }
+    if ((frame.bytes[0] >> 3) != 17 || adsb::modes::crc24_syndrome(frame.bytes, frame.len) != 0) {
+      return fail("expected a DF17 frame with valid CRC");
+    }
+    frame.icao = tx.icao = (std::uint32_t{frame.bytes[1]} << 16) | (std::uint32_t{frame.bytes[2]} << 8) | frame.bytes[3];
+    if (tx.icao == 0) return fail("ICAO address must be nonzero");
+    const auto [it, inserted] = by_icao.try_emplace(tx.icao, transmitters.size(), frame.tx_ns);
+    if (inserted) {
+      transmitters.push_back(tx);
+      adsb::sim::AircraftInfo aircraft;
+      aircraft.icao = tx.icao;
+      traffic.aircraft.push_back(aircraft);
+    } else {
+      auto& state = it->second;
+      const auto& prior = transmitters[state.index];
+      if (prior.power_dbm != tx.power_dbm || prior.offset_hz != tx.offset_hz ||
+          prior.drift_hz_per_s != tx.drift_hz_per_s) {
+        return fail("power, initial offset and drift must be constant for each ICAO address");
+      }
+      if (frame.tx_ns - state.last_tx_ns < 120'000) {
+        return fail("replies from one ICAO address must be at least 120 microseconds apart");
+      }
+      state.last_tx_ns = frame.tx_ns;
+    }
+    traffic.transmissions.push_back(frame);
+  }
+  if (!input.eof() || input.bad()) return fail("cannot finish reading scenario");
+  if (traffic.transmissions.empty()) return fail("scenario has no transmissions");
+  return true;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -129,7 +249,7 @@ int main(int argc, char** argv) {
   syn.duration_s = 10.0;
   syn.keep_transmissions = true;
   adsb::sim::IqConfig cfg;
-  std::string base, data_path, meta_path;
+  std::string base, data_path, meta_path, scenario_path, generated_option;
   bool no_meta = false, iq_seed_set = false;
   unsigned threads = std::clamp(std::thread::hardware_concurrency(), 1u, 64u);
 
@@ -139,12 +259,22 @@ int main(int argc, char** argv) {
       if (i + 1 >= argc) usage(1);
       return argv[++i];
     };
+    if (a == "--aircraft" || a == "--max-range" || a == "--ground" || a == "--surveillance" || a == "--no-df11" ||
+        a == "--tx-offset-sd" || a == "--tx-drift-sd" || a == "--tx-power") {
+      generated_option = a;
+    }
     if (a == "-h" || a == "--help") usage(0);
     else if (a == "-o" || a == "--out") base = val();
     else if (a == "--data") data_path = val();
     else if (a == "--meta") meta_path = val();
     else if (a == "--no-meta") no_meta = true;
-    else if (a == "--aircraft") syn.aircraft = static_cast<int>(integer(val(), a.c_str(), 1, 100000));
+    else if (a == "--scenario") {
+      scenario_path = val();
+      if (scenario_path.empty()) {
+        std::fprintf(stderr, "adsb-iqsynth: --scenario needs a CSV file path\n");
+        return 1;
+      }
+    } else if (a == "--aircraft") syn.aircraft = static_cast<int>(integer(val(), a.c_str(), 1, 100000));
     else if (a == "--duration") syn.duration_s = num(val(), a.c_str());
     else if (a == "--seed") syn.seed = static_cast<std::uint64_t>(integer(val(), a.c_str(), 0, 1LL << 53));
     else if (a == "--iq-seed") {
@@ -154,6 +284,8 @@ int main(int argc, char** argv) {
       const auto v = nums(val(), "--receiver", 2);
       syn.receiver_lat = v[0];
       syn.receiver_lon = v[1];
+    } else if (a == "--receiver-altitude") {
+      syn.receiver_alt_m = static_cast<std::int32_t>(integer(val(), a.c_str(), -500, 9000));
     } else if (a == "--max-range") syn.max_range_nm = num(val(), a.c_str());
     else if (a == "--ground") syn.ground_fraction = num(val(), a.c_str());
     else if (a == "--surveillance") syn.surveillance_rate_hz = num(val(), a.c_str());
@@ -253,12 +385,28 @@ int main(int argc, char** argv) {
     return 1;
   }
   const auto t0 = std::chrono::steady_clock::now();
-  const adsb::sim::SynthOutput traffic = adsb::sim::generate(syn);
-  const adsb::sim::IqPlan plan = adsb::sim::plan_iq(syn, traffic, cfg);
+  adsb::sim::SynthOutput traffic;
+  std::vector<adsb::sim::IqTransmitter> fixed_transmitters;
+  const bool scheduled = !scenario_path.empty();
+  if (scheduled) {
+    if (!generated_option.empty()) {
+      std::fprintf(stderr, "adsb-iqsynth: %s applies only to generated traffic, without --scenario\n",
+                   generated_option.c_str());
+      return 1;
+    }
+    if (!read_scenario(scenario_path, syn, traffic, fixed_transmitters, why)) {
+      std::fprintf(stderr, "adsb-iqsynth: %s\n", why.c_str());
+      return 1;
+    }
+    syn.aircraft = static_cast<int>(traffic.aircraft.size());
+  } else {
+    traffic = adsb::sim::generate(syn);
+  }
+  const adsb::sim::IqPlan plan = adsb::sim::plan_iq(syn, traffic, cfg, fixed_transmitters);
 
   if (!meta_path.empty()) {
     std::FILE* m = std::fopen(meta_path.c_str(), "w");
-    const std::string meta = adsb::sim::sigmf_meta(syn, cfg, plan);
+    const std::string meta = adsb::sim::sigmf_meta(syn, cfg, plan, scheduled);
     if (!m || std::fwrite(meta.data(), 1, meta.size(), m) != meta.size() || std::fclose(m) != 0) {
       std::fprintf(stderr, "adsb-iqsynth: cannot write %s\n", meta_path.c_str());
       return 1;

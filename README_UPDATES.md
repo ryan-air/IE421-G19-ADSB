@@ -732,6 +732,31 @@ Multipath turned out to be the largest error source. The real study waits for re
 | **OpenSky Network research access** | Additional real traffic for decoder agreement and large replays |
 | **Exchange data:** Nasdaq ITCH 5.0 files or pcaps | Workstream J |
 
+
+### 22.7 Ideas from the discussion of 2026-12-02
+
+After seeing our first results on his IQ capture, Prof. Lariviere suggested several directions. They are listed here with a priority; the owners are proposals until each role agrees.
+
+**Context we learned:**
+- **Receiver reference.** He measured the pilot tones of eight Chicago ATSC stations (Willis Tower and Hancock Center) on the Pluto+ RX2 input: median receiver error **−0.084 ppm**, repeatable to about 0.005 ppm between runs. The stations themselves disagree by up to 1.2 ppm, so the median across stations is the estimate. This is about 400 times more precise than estimating the receiver from the aircraft (±2 ppm, §22.5).
+- **Doppler** is already removed per message from each aircraft's decoded track (§22.5). At most about ±0.8 kHz at 500 mph, it cannot explain the +30 to +220 kHz offsets seen on part of the fleet.
+- **Hardware.** His dual-channel Pluto+ reads much worse on RX1 than on RX2, and boards sold under the same name differ in wiring (see the board list of the [tezuka_fw](https://github.com/F5OEO/tezuka_fw) firmware). We analyse captures only: we never suggest register or firmware changes for his radios.
+- **Receive only.** Nothing in this project transmits (see also §22.4, *Safety and legality*).
+
+| Item | Priority | Suggested owner | Size | Needs |
+|---|---|---|---|---|
+| **Aircraft database lookup:** ICAO address → registration, type, year built; group the frequency study by type, age and operator. **In review (Ryan, PR #42):** `fetch-aircraft-db.sh` (tar1090-db, worldwide), `carrier-study.py --aircraft-db`, operator from the decoded callsign. First result: the high-offset tail is mostly one operator (Southwest 19 of 22 aircraft), not older airframes (newer ones read slightly higher) | Must | Role 1/2 | S–M | none (public database, fetched, not committed) |
+| **Receiver calibration from ATSC:** use the measured −0.084 ppm as the receiver correction in the frequency study and document the method. **Partly done:** `carrier-study.py --rx-ppm -0.084` in `REPRODUCING.md` (PR #42); the method write-up is open | Must | Role 1 | S | none |
+| **RX1 vs RX2 comparison** on a simultaneous two-channel capture: frames decoded on both channels matched one to one (as in A/B arbitration), the signal difference per frame, noise floor and response per channel; then the phase difference between channels per message against the bearing from the aircraft's reported position (a step toward coherent beamforming; needs the antenna spacing) | Should (time-critical: the board may be returned) | Role 1 | S–M | his two-channel capture |
+| **RF classification ("sigint"):** classify aircraft by type, class or age from their signal alone (carrier offset, drift, jitter, pulse shape, timing); flag an address whose RF signature changes | Should | Role 1 | M | the database item; the longer second capture |
+| **Track-aided detection:** for each tracked aircraft, predict the bits of its next messages (address, callsign, the high bits of its position) and its carrier frequency (type plus Doppler), and look for them below the normal detection threshold, as GNSS receivers do with known codes. Scored against readsb's frames we miss and an altitude/position oracle for false accepts | Should | Role 1 | M–L | none |
+| **Camera overlay:** calibrate each camera's orientation from landmarks matched to satellite imagery (multiple-view geometry, OpenCV), project ADS-B tracks into the video and label each aircraft with its ADS-B and RF parameters (§13.2) | Should | Role 4 (Philip interested) | M–L | camera footage or a stream |
+| **Trajectory prediction:** predict departures and arrivals at O'Hare and Midway (SIDs and STARs) from history, e.g. with an LSTM, against the Kalman cone as the baseline; the 5-day recorded capture is the training and test set | Could | Role 2/4 | M–L | none |
+| **Aircraft GNSS accuracy:** scatter of the reported positions of parked aircraft against their claimed accuracy (NACp), as a preview of the runway study planned for a later semester | Could | Role 2 | S | none |
+| **Contrail localisation:** estimate the height and motion of contrails from the cameras to place aircraft that do not broadcast ADS-B | Could (research) | Role 4 | L | cameras, winds aloft |
+| **Accelerated detection:** aircraft detection on the Alveo U55C with Vitis AI 2.5 (pre-built DPU, YOLO trained on COCO, which has an *airplane* class; U55C support ended in Vitis AI 3.0) | Could | Role 4 | M | access to the cards |
+| **Passive radar and beamforming** with the dual-channel reference (FM, ATSC, ADS-B echoes) | Later | — | L | the disciplined two-channel setup |
+
 ---
 
 *IE 421 High-Frequency Trading. Group 19 project extension, building on the Fall 2025 ADS-B Aircraft Tracking System. Advised by Professor David Lariviere.*

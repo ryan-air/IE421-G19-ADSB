@@ -577,6 +577,96 @@ scripts/check-ab.sh build/release
 | Two IQ receivers (NF 20 dB): 744 copies matched exactly, union 1,138 frames, 16% more than the better line (979); line B's +20 ppm recovered as +20.000 ppm | core/README.md *A/B line arbitration* | Machine-independent |
 | About 25 ns per frame | same | Laptop. **Benchmark host** |
 
+### IQ capture clock accuracy
+
+Mode S timing in the generator follows the four half-microsecond preamble
+pulses and one-microsecond bit intervals in ICAO Annex 10. Adjacent active
+half-bits merge, and the nominal pulse edges are the half-amplitude points
+of the trapezoids. The simulator averages over each ADC sample aperture
+using midpoint quadrature. [ICAO Annex 10, Volume IV, §3.1.2.2.5](https://applications.icao.int/tools/ATMiKIT/story_content/external_files/story_content/external_files/Annex10_Volume%204_cons.pdf#page=33)
+
+`--ppm` sets the initial LO and ADC clock offset. Use
+`--sample-clock-drift PPM/S` to change the ADC sample rate linearly over
+physical time and `--lo-drift PPM/S` to exercise LO drift independently.
+For starting offset `p` and drift `d`, the sample index at physical time
+`t` is `Fs × t × (1 + (p + d × t / 2) × 10⁻⁶)`. For a nonzero sampling
+drift, the renderer inverts this mapping at each sample aperture and the
+SigMF annotations store both the arrival time and sample coordinate.
+`core:sample_rate` gives the nominal rate the decoder sees. [MathWorks sample-rate offset model](https://www.mathworks.com/help/comm/ref/comm.samplerateoffset-system-object.html)
+
+From the repository root after a release build:
+
+```sh
+mkdir -p core/build/clock-fidelity
+base=core/build/clock-fidelity/positive
+core/build/release/tools/adsb-iqsynth -o "$base" \
+  --seed 429 --aircraft 150 --duration 6 --rate 2400000 --format cu8 --tail 1 \
+  --ppm 20 --sample-clock-drift 25 --noise-figure 14 \
+  --ground-reflection 0.7 --reflector 40.06,-88.25,250,6
+core/build/release/tools/adsb-demod "$base.sigmf-meta" --beast "$base.cpp.beast"
+python3 core/scripts/iq-score.py "$base.sigmf-meta" "$base.cpp.beast" \
+  --df 17 --clock-metrics --json
+```
+
+Repeat with `--sample-clock-drift -25` and `0` for the negative and steady
+controls. The ±25 ppm/s settings intentionally stress timing. For the
+MATLAB-language comparison, use the full receiver from the [receiver
+analysis](bench/matlab/RECEIVER_ANALYSIS.md#improved-receiver-profiles) and
+score its Beast output with the same command.
+
+`--clock-metrics` requires Mode S Beast timestamps counted from sample zero
+at the nominal sample rate. It applies the usual four-sample match window
+without fitting away a decoder delay. Nominal errors compare the exported
+timestamp directly to physical truth. Calibrated errors apply the known
+simulation clock mapping to that timestamp first. Adjacent gap errors use
+only pairs that were consecutive in arrival truth and in the decoded
+stream. The report also counts backward emitted timestamps and any matched
+reply that arrived more than one Beast tick before a previously emitted
+match. Report loss and unmatched output alongside timing percentiles,
+which describe matched replies only. Each Beast tick is 83.33 ns.
+
+On the seed 429 captures, the full MATLAB-language receiver compared the
+decoded payload waveform at the selected timestamp and its two neighbouring
+Beast ticks. This reduced the calibrated timestamp tail while keeping the
+same DF17 matches and emitted order. The MATLAB-language runs used Octave
+9.4.
+
+| ADC drift | Decoder | DF17 matched of 3,537 | Nominal timestamp p99 | Calibrated timestamp p99 | Calibrated adjacent gap p99 |
+|---|---|---:|---:|---:|---:|
+| +25 ppm/s | C++ | 1,626 | 556.79 µs | 81.46 ns | 140.16 ns |
+| +25 ppm/s | MATLAB-language receiver | 1,706 | 556.79 µs | 81.46 ns | 140.65 ns |
+| −25 ppm/s | C++ | 1,623 | 322.21 µs | 76.98 ns | 124.43 ns |
+| −25 ppm/s | MATLAB-language receiver | 1,692 | 323.41 µs | 76.98 ns | 124.43 ns |
+
+Before the waveform fit, the MATLAB-language receiver's calibrated p99 was
+103.69 ns and 101.86 ns respectively. None of these runs produced backward
+timestamps or reordered matches. The negative-drift MATLAB-language run had
+one unmatched late copy. The default IQ and metadata regression hashes
+still pass, and the drifting fixture produced identical IQ and metadata
+with one and two rendering threads.
+
+The same timestamp fit kept all 7,873 prior matches on the 600-aircraft
+seed 424 capture, with zero unmatched outputs or reorders. At zero sample
+clock error it gave p99 and p99.9 absolute timestamp errors of 44.62 ns and
+78.58 ns, with an adjacent-gap p99 of 76.71 ns from 5,004 adjacent pairs.
+
+In a separate 2-second floating-point convergence run (seed 430, 75
+aircraft, +25 ppm/s), raising the midpoint count from 8 to 32 reduced RMS
+sample error relative to 64 points from 0.01419 to 0.00071 of full scale.
+These errors are per I or Q component across the recording. C++ matched
+289 of 567 DF17 replies at all four resolutions (8, 16, 32 and 64), with
+calibrated p99 timestamp error of 53.96 ns. Use an oversampling sweep when
+changing pulse, clock or channel settings for a timing benchmark.
+
+For HFT feed benchmarks, keep capture event time, replay release time and
+receiver processing time separate. The clock experiment measures event-time
+accuracy under a known ADC model. For NIC and host latency, use the
+release-lag and transport measurements in the [lab harness](bench/lab/README.md)
+for those stages. Nasdaq ITCH timestamps are
+nanoseconds since midnight, and MoldUDP64 separately provides sequence
+numbers. Validate order-book and exchange-specific workloads against those
+fields and representative market captures. [RFC 7679 on wire and host time](https://www.rfc-editor.org/rfc/rfc7679.html#section-3.7) · [Nasdaq TotalView-ITCH 5.0](https://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/NQTVITCHSpecification_5.0.pdf#page=2) · [MoldUDP64](https://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/moldudp64.pdf#page=3)
+
 ### Transponder carrier frequency (study method)
 
 ```bash

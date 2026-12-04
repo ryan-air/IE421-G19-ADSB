@@ -5,6 +5,9 @@ sees the same samples, and the existing SigMF scorer supplies the ground truth.
 The MATLAB runner depends on a receiver callback, so it can also drive a
 different MATLAB or Simulink receiver without changing generation or scoring.
 
+The [receiver analysis](RECEIVER_ANALYSIS.md) attributes the measured gap by
+stage and tests alternate preamble gates and timing retries on the same IQ.
+
 MathWorks provides a [Communications Toolbox ADS-B receiver example](https://www.mathworks.com/help/comm/ug/airplane-tracking-using-ads-b-signals.html)
 and a [packet-based ADS-B transceiver example](https://www.mathworks.com/help/soc/ug/ADSB.html).
 The receiver example accepts captured complex baseband and provides raw bits,

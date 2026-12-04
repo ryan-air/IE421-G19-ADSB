@@ -599,7 +599,17 @@ core/build/release/tools/adsb-carrier capture.cu8 --format cu8 --rate 2.4e6 --re
 python3 core/scripts/carrier-study.py messages.csv --rx-drift 10 --types ads/aircraft-types-by-hex.json --aircraft-out aircraft.csv
 ```
 
-By type, year built and operator (the database is downloaded, not committed; `data/aircraft-db/SOURCE.txt` records the copy). The default URL follows tar1090-db's moving `csv` branch; the results in core/README.md used its commit `f8ae9ac` (2026-11-30, SHA-256 `71874aceee874e3bcd263a44ae794263fcd3685997c764f5b551240f1f46679f`), which the pinned URL below fetches. They used the professor's capture with his ATSC receiver correction:
+#### ATSC receiver calibration
+
+The [December 2 discussion notes](README_UPDATES.md#227-ideas-from-the-discussion-of-2026-12-02) report that Prof. Lariviere measured the pilot tones of eight Chicago ATSC stations from Willis Tower and the Hancock Center on his Pluto+ RX2 input. The median was **−0.084 ppm**. The station estimates differed by up to 1.2 ppm, and the median varied by about 0.005 ppm between runs. The latter is repeatability. Absolute accuracy depends on the stations' frequency references and the measurement setup.
+
+To estimate receiver error with this approach, compare the receiver's indicated pilot RF frequency with the expected pilot frequency for each station. An unshifted ATSC 1.0 8-VSB pilot is nominally 309,440.559 Hz above the lower edge of its physical RF channel. Use the precise frequency and account for any known station-specific offset. [ATSC A/54A, §8.5](https://www.atsc.org/wp-content/uploads/2015/03/a_54a_with_corr_1.pdf#page=76)
+
+For a receiver whose tuning and sample clocks share one reference, the implied clock error in ppm is `1e6 × (expected RF / indicated RF − 1)`. A reference running fast makes the receiver indicate a lower frequency, so the estimate is positive. Take the median across stations. The discussion notes provide the aggregate result. Recalculating it requires the station list, the expected and measured pilot frequencies, and the measurement settings.
+
+The [initial analysis](core/README.md#transponder-frequency-study-readme_updatesmd-225) used **−0.079 ppm**, the midpoint of the reported −0.078 to −0.080 ppm from one Willis Tower pilot near 530 MHz. The later study by type, year built and operator used the reported eight-station median for the same ADS-B recording. At 1090 MHz, `--rx-ppm -0.084` contributes about −91.6 Hz to the corrected carrier offset at band center, a shift of about −5.5 Hz from the earlier correction. Pass the signed value directly. For another recording, use the calibration for its receiver and clock setup.
+
+The commands below reproduce the study by type, year built and operator. `data/aircraft-db/SOURCE.txt` records the downloaded database. The default URL follows tar1090-db's moving `csv` branch. The results used commit `f8ae9ac` (2026-11-30, SHA-256 `71874aceee874e3bcd263a44ae794263fcd3685997c764f5b551240f1f46679f`), which the pinned URL below fetches.
 
 ```bash
 AIRCRAFT_DB_URL=https://raw.githubusercontent.com/wiedehopf/tar1090-db/f8ae9ac90d6e1a83c550bf695e4bea231f706a87/aircraft.csv.gz \

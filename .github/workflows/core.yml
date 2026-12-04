@@ -575,7 +575,7 @@ jobs:
       - name: Build
         run: |
           CXX=g++-14 cmake -S . -B build/iq -G Ninja -DCMAKE_BUILD_TYPE=Release -DADSB_WERROR=ON -DADSB_BUILD_TESTS=OFF -DADSB_RTLSDR=ON
-          cmake --build build/iq --target adsb-iqsynth adsb-demod adsb-live adsb-feed-cli adsb-carrier
+          cmake --build build/iq --target adsb-iqsynth adsb-demod adsb-live adsb-feed-cli adsb-carrier adsb-replay
       # Determinism and formats, then readsb decodes cu8 and cs16 files
       # (clean 15-30 dB messages >= 97%, timestamps within one sample),
       # impairments, multipath echoes, and the gain trade-off.

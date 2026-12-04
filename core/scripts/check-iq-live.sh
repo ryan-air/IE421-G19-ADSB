@@ -4,11 +4,13 @@
 #
 #   scripts/check-iq-live.sh BUILD_DIR
 #
-# BUILD_DIR holds tools/adsb-iqsynth, adsb-demod, adsb-live, adsb-feed-cli.
+# BUILD_DIR holds tools/adsb-iqsynth, adsb-demod, adsb-live, adsb-feed-cli, adsb-replay.
 #
 # Checks:
 #   * unpaced: adsb-live records exactly the frames adsb-demod finds, from a
 #     file and from stdin
+#   * repaired frames (--iq-fix) are marked in the recording, and a replay
+#     of it treats them as the live run did
 #   * real time: (nearly) no block lost, a feed subscriber's book equals the
 #     publisher's, and each frame reaches the track state within about a
 #     block of its last sample
@@ -23,7 +25,7 @@ set -euo pipefail
 
 BUILD="${1:?usage: check-iq-live.sh BUILD_DIR}"
 T="$BUILD/tools"
-for t in adsb-iqsynth adsb-demod adsb-live adsb-feed-cli; do
+for t in adsb-iqsynth adsb-demod adsb-live adsb-feed-cli adsb-replay; do
   [[ -x "$T/$t" ]] || { echo "missing $T/$t (build with ADSB_BUILD_TOOLS=ON)" >&2; exit 2; }
 done
 WORK="$(mktemp -d)"
@@ -46,10 +48,11 @@ payloads() {
 import struct, sys
 d = open(sys.argv[1], "rb").read()
 i, end = 64, len(d) - 24
+fx = {1: 20, 2: 21}[struct.unpack_from("<H", d, 8)[0]]  # version 2: flags byte at @20
 while i < end:
     n = d[i + 19]
-    print(d[i + 20:i + 20 + n].hex().upper())
-    i += 20 + n
+    print(d[i + fx:i + fx + n].hex().upper())
+    i += fx + n
 EOF
 }
 # p50 / p99 (ns) of the "last sample -> state" line.
@@ -70,6 +73,23 @@ check "unpaced: no block dropped (the reader waits)" '[[ "$(num "$WORK/u.txt" "[
   <"$WORK/s.sigmf-data" >"$WORK/i.txt"
 payloads "$WORK/i.adsbrec" >"$WORK/i.hex"
 check "stdin gives the same frames" 'cmp -s "$WORK/demod.hex" "$WORK/i.hex"'
+
+echo "== repaired frames"
+# Weak signals with --iq-fix: the demodulator repairs frames, the records
+# say so (.adsbrec version 2 flags), and a replay of the recording treats
+# them as the live run did.
+"$T/adsb-iqsynth" -o "$WORK/w" --aircraft 100 --duration 8 --tail 0.5 --seed 33 --noise-figure 22 >/dev/null
+"$T/adsb-live" --iq "$WORK/w.sigmf-meta" --iq-speed 0 --iq-fix --stats-every 0 --quiet --record "$WORK/w.adsbrec" >"$WORK/w.txt"
+"$T/adsb-replay" "$WORK/w.adsbrec" >"$WORK/w.replay"
+wu=$(field "$WORK/w.txt" "upstream "); ru=$(field "$WORK/w.replay" "upstream ")
+echo "    live:   $wu"
+wn=$(num "$WORK/w.txt" "^upstream +[0-9]+")
+check "live: frames repaired by the demodulator reach the engine marked (${wn:-none})" '(( ${wn:-0} > 0 ))'
+check "replay of the live recording: the same frames marked, the same dropped" '[[ -n "$wu" && "$wu" == "$ru" ]]'
+pos_re='global [0-9]+, local [0-9]+, unresolved [0-9]+, rejected [0-9]+'
+wp="$(grep -oE "$pos_re" "$WORK/w.txt" | head -1)$(grep -oE 'created [0-9]+' "$WORK/w.txt" | head -1)"
+rp="$(grep -oE "$pos_re" "$WORK/w.replay" | head -1)$(grep -oE 'created [0-9]+' "$WORK/w.replay" | head -1)"
+check "replay of the live recording: the same positions and tracks" '[[ -n "$wp" && "$wp" == "$rp" ]]'
 
 echo "== real time, published"
 PORT=$((42000 + RANDOM % 2000))

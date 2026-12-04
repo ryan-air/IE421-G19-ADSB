@@ -37,13 +37,14 @@ cat > "$WORK/rec.py" <<'PYEOF'
 import json, struct, sys
 d = open(sys.argv[1], "rb").read()
 assert d[:8] == b"ADSBREC1"
+fixed = {1: 20, 2: 21}[struct.unpack_from("<H", d, 8)[0]]
 start, lat, lon, alt = struct.unpack_from("<Qiii", d, 16)
 source = d[40:56].rstrip(b"\0").decode()
 flags = struct.unpack_from("<I", d, 56)[0]
 rx, i, end = [], 64, len(d) - 24
 while i < end:
     rx.append(struct.unpack_from("<Q", d, i)[0])
-    i += 20 + d[i + 19]
+    i += fixed + d[i + 19]
 print(json.dumps({"start": start, "lat": lat, "lon": lon, "alt": alt, "source": source,
                   "has_pos": flags & 1, "rx": rx}))
 PYEOF

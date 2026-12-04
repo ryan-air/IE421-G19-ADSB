@@ -178,6 +178,9 @@ int main(int argc, char** argv) {
   std::printf("frames      bad %llu, duplicates %llu, out-of-order %llu, A/P accepted %llu / rejected %llu\n",
               u(s.bad_frames), u(s.duplicates), u(s.out_of_order), u(s.ap_accepted), u(s.ap_rejected));
   if (fix) std::printf("corrected   %llu frames (one bit repaired), %llu of them dropped (no confirmed track)\n", u(s.corrected), u(s.corrected_rejected));
+  if (s.upstream_repaired)
+    std::printf("upstream    %llu frames repaired or bit-flipped by the demodulator, %llu of them dropped (no confirmed track)\n",
+                u(s.upstream_repaired), u(s.upstream_repaired_rejected));
   if (s.mode_ac) std::printf("mode a/c    %llu replies (no address: not tracked)\n", u(s.mode_ac));
   std::printf("positions   global %llu, local %llu, unresolved %llu, rejected %llu, re-anchored %llu, resets %llu, "
               "ignored (better source fresh) %llu; local against an expired track's position %llu\n",

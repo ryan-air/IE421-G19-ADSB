@@ -734,6 +734,7 @@ int main(int argc, char** argv) {
           m.rx_ns = r.rx_ns;
           m.radio_ts = r.radio_ts;
           m.line = r.line;
+          m.repaired = r.changed_upstream();
           engine->on_frame(r.payload, r.len, m, sink);
         }
         if (conf) conf->poll(r.rx_ns);  // rx_ns is mono_ns() at recv: ticks keep time under load
@@ -914,6 +915,9 @@ int main(int argc, char** argv) {
   std::printf("engine      %llu frames, %llu bad, %llu duplicates, A/P accepted %llu / rejected %llu\n",
               u(es.frames), u(es.bad_frames), u(es.duplicates), u(es.ap_accepted), u(es.ap_rejected));
   if (eng_cfg.fix_single_bit) std::printf("corrected   %llu frames (one bit repaired), %llu of them dropped (no confirmed track)\n", u(es.corrected), u(es.corrected_rejected));
+  if (es.upstream_repaired)
+    std::printf("upstream    %llu frames repaired or bit-flipped by the demodulator, %llu of them dropped (no confirmed track)\n",
+                u(es.upstream_repaired), u(es.upstream_repaired_rejected));
   std::printf("positions   global %llu, local %llu, unresolved %llu, rejected %llu; local against an expired track's position %llu\n",
               u(es.cpr_global), u(es.cpr_local), u(es.cpr_unresolved), u(es.cpr_rejected), u(es.cpr_local_expired));
   std::printf("tracks      created %llu, expired %llu, live %zu\n", u(es.tracks_created), u(es.tracks_expired),

@@ -74,12 +74,13 @@ python3 - "$WORK/traffic.adsbrec" "$WORK/live.adsbrec" > "$OUT/icao_check.txt" <
 import struct, sys
 def icaos(path):
     d = open(path, "rb").read(); pos, end, out = 64, len(d) - 24, set()
-    while pos + 20 <= end:
+    fx = {1: 20, 2: 21}[struct.unpack_from("<H", d, 8)[0]]  # version 2: flags byte at @20
+    while pos + fx <= end:
         typ, ln = d[pos + 17], d[pos + 19]
-        p = d[pos + 20:pos + 20 + ln]
+        p = d[pos + fx:pos + fx + ln]
         if typ == ord("3") and (p[0] >> 3) in (17, 18):
             out.add(p[1:4].hex().upper())
-        pos += 20 + ln
+        pos += fx + ln
     return out
 synth, live = icaos(sys.argv[1]), icaos(sys.argv[2])
 print(len(synth), len(live), len(live - synth))

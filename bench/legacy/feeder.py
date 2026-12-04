@@ -18,7 +18,6 @@ import time
 
 HEADER_SIZE = 64
 FOOTER_SIZE = 24
-REC_FIXED = 20
 PAYLOAD_LEN = {ord("1"): 2, ord("2"): 7, ord("3"): 14}
 
 
@@ -27,14 +26,18 @@ def read_records(path):
     data = open(path, "rb").read()
     if data[:8] != b"ADSBREC1":
         sys.exit(f"{path}: not an .adsbrec file")
+    version = struct.unpack_from("<H", data, 8)[0]
+    if version not in (1, 2):
+        sys.exit(f"{path}: unsupported format version {version}")
+    rec_fixed = 20 if version == 1 else 21  # version 2 adds a flags byte at @20
     end = len(data) - FOOTER_SIZE if data[-FOOTER_SIZE:-FOOTER_SIZE + 8] == b"ADSBEND1" else len(data)
     pos = HEADER_SIZE
-    while pos + REC_FIXED <= end:
+    while pos + rec_fixed <= end:
         rx_ns, radio_ts, line, typ, signal, ln = struct.unpack_from("<QQBBBB", data, pos)
         if PAYLOAD_LEN.get(typ) != ln:
             sys.exit(f"{path}: corrupt record at byte {pos}")
-        yield rx_ns, radio_ts, line, typ, signal, data[pos + REC_FIXED:pos + REC_FIXED + ln]
-        pos += REC_FIXED + ln
+        yield rx_ns, radio_ts, line, typ, signal, data[pos + rec_fixed:pos + rec_fixed + ln]
+        pos += rec_fixed + ln
 
 
 def beast_frame(radio_ts, typ, signal, payload):

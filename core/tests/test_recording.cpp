@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "adsb/common/hash.hpp"
 #include "adsb/common/rng.hpp"
 
 namespace {
@@ -46,6 +47,7 @@ std::vector<Record> sample_records(int n, std::uint64_t seed = 1) {
     r.type = kTypes[rng.below(3)];
     r.len = payload_len_for_type(r.type);
     r.signal = static_cast<std::uint8_t>(rng.next());
+    r.flags = static_cast<std::uint8_t>(rng.below(4));  // record_flags bits 0-1
     for (int k = 0; k < r.len; ++k) r.payload[k] = static_cast<std::uint8_t>(rng.next());
     v.push_back(r);
   }
@@ -75,7 +77,8 @@ void write_all(const std::string& path, const std::vector<Record>& recs) {
 
 bool same(const Record& a, const Record& b) {
   return a.rx_ns == b.rx_ns && a.radio_ts == b.radio_ts && a.line == b.line && a.type == b.type &&
-         a.signal == b.signal && a.len == b.len && std::memcmp(a.payload, b.payload, a.len) == 0;
+         a.signal == b.signal && a.len == b.len && a.flags == b.flags &&
+         std::memcmp(a.payload, b.payload, a.len) == 0;
 }
 
 TEST(Recording, RoundTrip) {
@@ -105,6 +108,94 @@ TEST(Recording, RoundTrip) {
   rd.rewind();
   ASSERT_TRUE(rd.next(r));
   EXPECT_TRUE(same(r, recs[0]));
+}
+
+// Format version 2 adds a flags byte to each record; version 1 files (20 +
+// len bytes per record) are still read, with flags 0.
+TEST(Recording, ReadsVersionOneFiles) {
+  TempFile v2("v2"), v1("v1");
+  auto recs = sample_records(300, 9);
+  write_all(v2.path(), recs);
+  // Rewrite the version 2 file as version 1: drop each flags byte, fix the
+  // CRC (it covers the record bytes).
+  std::vector<std::uint8_t> d;
+  {
+    std::FILE* f = std::fopen(v2.path().c_str(), "rb");
+    ASSERT_NE(f, nullptr);
+    std::uint8_t buf[4096];
+    for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) d.insert(d.end(), buf, buf + n);
+    std::fclose(f);
+  }
+  ASSERT_EQ(d[8], 2);
+  std::vector<std::uint8_t> out(d.begin(), d.begin() + kHeaderSize);
+  out[8] = 1;
+  std::uint32_t crc = 0;
+  std::size_t pos = kHeaderSize;
+  for (std::size_t i = 0; i < recs.size(); ++i) {
+    const std::size_t len = d[pos + 19];
+    std::vector<std::uint8_t> rec(d.begin() + static_cast<std::ptrdiff_t>(pos), d.begin() + static_cast<std::ptrdiff_t>(pos + 20));
+    rec.insert(rec.end(), d.begin() + static_cast<std::ptrdiff_t>(pos + 21), d.begin() + static_cast<std::ptrdiff_t>(pos + 21 + len));
+    crc = adsb::crc32(rec.data(), rec.size(), crc);
+    out.insert(out.end(), rec.begin(), rec.end());
+    pos += 21 + len;
+  }
+  std::vector<std::uint8_t> footer(d.end() - static_cast<std::ptrdiff_t>(kFooterSize), d.end());
+  std::memcpy(footer.data() + 16, &crc, 4);
+  out.insert(out.end(), footer.begin(), footer.end());
+  {
+    std::FILE* f = std::fopen(v1.path().c_str(), "wb");
+    ASSERT_NE(f, nullptr);
+    std::fwrite(out.data(), 1, out.size(), f);
+    std::fclose(f);
+  }
+  RecordingReader opened;
+  std::string err;
+  ASSERT_TRUE(opened.open(v1.path(), &err)) << err;
+  // Moving the reader keeps the record layout of the file it holds.
+  RecordingReader moved(std::move(opened));
+  RecordingReader rd;
+  rd = std::move(moved);
+  EXPECT_EQ(rd.format_version(), 1u);
+  EXPECT_EQ(rd.count(), recs.size());
+  Record r;
+  std::size_t i = 0;
+  while (rd.next(r)) {
+    Record want = recs[i];
+    want.flags = 0;
+    ASSERT_TRUE(same(r, want)) << i;
+    ++i;
+  }
+  EXPECT_EQ(i, recs.size());
+  // The version 2 file keeps every flag.
+  RecordingReader rd2;
+  ASSERT_TRUE(rd2.open(v2.path(), &err)) << err;
+  EXPECT_EQ(rd2.format_version(), 2u);
+  std::size_t flagged = 0;
+  for (i = 0; rd2.next(r); ++i) {
+    ASSERT_TRUE(same(r, recs[i])) << i;
+    flagged += r.changed_upstream() ? 1u : 0u;
+  }
+  EXPECT_GT(flagged, 100u);
+  // An unknown flag bit makes a record corrupt, even with a matching CRC;
+  // the writer never writes one.
+  d[kHeaderSize + 20] = 0x04;
+  {
+    const std::uint32_t body_crc = adsb::crc32(d.data() + kHeaderSize, d.size() - kHeaderSize - kFooterSize, 0);
+    std::memcpy(d.data() + d.size() - kFooterSize + 16, &body_crc, 4);
+  }
+  {
+    std::FILE* f = std::fopen(v2.path().c_str(), "wb");
+    ASSERT_NE(f, nullptr);
+    std::fwrite(d.data(), 1, d.size(), f);
+    std::fclose(f);
+  }
+  RecordingReader rd3;
+  EXPECT_FALSE(rd3.open(v2.path(), &err));
+  recs[0].flags = 0xFF;
+  write_all(v2.path(), recs);
+  ASSERT_TRUE(rd3.open(v2.path(), &err)) << err;
+  ASSERT_TRUE(rd3.next(r));
+  EXPECT_EQ(r.flags, adsb::record::record_flags::kKnown);
 }
 
 TEST(Recording, EmptyRecording) {

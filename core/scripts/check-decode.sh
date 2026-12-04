@@ -43,10 +43,11 @@ import json, struct, sys
 lines = [json.loads(l) for l in open(sys.argv[1])]
 d = open(sys.argv[2], "rb").read()
 hexes, i, end = [], 64, len(d) - 24
+fx = {1: 20, 2: 21}[struct.unpack_from("<H", d, 8)[0]]  # version 2: flags byte at @20
 while i < end:
     n = d[i + 19]
-    hexes.append(d[i + 20:i + 20 + n].hex().upper())
-    i += 20 + n
+    hexes.append(d[i + fx:i + fx + n].hex().upper())
+    i += fx + n
 assert len(lines) == len(hexes) == int(sys.argv[3]), (len(lines), len(hexes), sys.argv[3])
 assert [o["i"] for o in lines] == list(range(len(lines)))
 assert [o["hex"] for o in lines] == hexes

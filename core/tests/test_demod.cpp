@@ -310,6 +310,10 @@ TEST(Demod, EveryFormatGivesTheSameFrames) {
       EXPECT_EQ(hex(got[i]), hex(ref[i]));
       EXPECT_NEAR(got[i].sample_pos, ref[i].sample_pos, 0.05);
       EXPECT_NEAR(got[i].sample_pos, (50.0 + 150.0 * static_cast<double>(i)) * 2.4, 0.05);
+      // The level is relative to each format's full scale (sc16q11: 2048,
+      // not int16's 32768), so the Beast signal byte means the same.
+      EXPECT_NEAR(got[i].signal, ref[i].signal, 0.01f) << format_name(f);
+      EXPECT_NEAR(got[i].signal, 0.2f, 0.02f) << format_name(f);
     }
   }
 }

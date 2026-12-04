@@ -49,6 +49,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from analyze import load_new_updates  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "core" / "scripts"))
+from adsbrec import AdsbrecError, Recording  # noqa: E402
 
 MATCH_DEG = 2e-5        # SBS rounding
 CORRUPT_WINDOW_NS = 300_000_000  # readsb's output can trail the frame by its 50 ms buffering and more
@@ -71,21 +73,14 @@ def crc24_syndrome(frame):
 def load_records(path):
     """{(icao hex, rx_ns): payload} for 112-bit frames, [(rx_ns, icao int)] of corrupted
     ones, and {icao hex: [(rx_ns, surface, odd)]} of clean DF17/18 position frames."""
-    data = Path(path).read_bytes()
-    if data[:8] != b"ADSBREC1":
-        sys.exit(f"{path}: not an .adsbrec file")
-    version = struct.unpack_from("<H", data, 8)[0]
-    if version not in (1, 2):
-        sys.exit(f"{path}: unsupported format version {version}")
-    fixed = 20 if version == 1 else 21  # version 2 adds a flags byte at @20
-    end = len(data) - 24 if data[-24:-16] == b"ADSBEND1" else len(data)
     recs, corrupt, cpr = {}, [], collections.defaultdict(list)
-    pos = 64
-    while pos + fixed <= end:
-        rx, _rts, _line, _typ, _sig, ln = struct.unpack_from("<QQBBBB", data, pos)
-        p = data[pos + fixed:pos + fixed + ln]
-        pos += fixed + ln
-        if ln != 14:
+    try:
+        records = list(Recording.open(path))
+    except AdsbrecError as e:
+        sys.exit(str(e))
+    for r in records:
+        rx, p = r.rx_ns, r.payload
+        if len(p) != 14:
             continue
         icao = int.from_bytes(p[1:4], "big")
         recs.setdefault((f"{icao:06X}", rx), p)

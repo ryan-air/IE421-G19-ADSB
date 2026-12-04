@@ -49,7 +49,15 @@
 //    position was airborne too (transponders with CA 6/7, which never say
 //    "airborne", would otherwise stay on the ground after takeoff).
 //  * Expiry: a 64-second timing wheel driven by event time; a track with no
-//    frames for `track_timeout_ns` is deleted.
+//    frames for `track_timeout_ns` is deleted. Its last position is kept in
+//    a fixed table (keep_expired_position): when the aircraft comes back, its
+//    new track decodes lone airborne CPR frames against that position under
+//    the same rules as against its own (10 minutes, 100 NM), as readsb, which
+//    keeps the aircraft and its position for longer. A position in doubt
+//    (re-anchoring after rejected fixes) is not kept. (Surface frames: the
+//    60 s surface age is never longer than the 60 s timeout, so they are left
+//    out.) A wrong position, like a right one, seeds the next track; readsb
+//    has the same exposure.
 //
 // Everything is driven by the frames' own timestamps, never the wall clock,
 // so replaying a recording produces identical output (§11.2).
@@ -101,6 +109,10 @@ struct EngineConfig {
   bool fix_single_bit = false;
   // The altitude rules above; off = every in-order altitude is taken.
   bool altitude_plausibility = true;
+  // Remember an expired track's last position and use it as the local-decode
+  // reference of the aircraft's next track until that track has a position
+  // of its own (see Expiry above). Off: a new track waits for a CPR pair.
+  bool keep_expired_position = true;
 };
 
 // Information about the frame that is not in DecodedMsg.
@@ -126,6 +138,7 @@ struct EngineStats {
   std::uint64_t altitude_dropped = 0;       // ... of which emptied the reliability score: altitude cleared
   std::uint64_t cpr_global = 0;
   std::uint64_t cpr_local = 0;
+  std::uint64_t cpr_local_expired = 0;   // ... of which against an expired track's position (keep_expired_position)
   std::uint64_t cpr_unresolved = 0;      // no pair and no reference yet
   std::uint64_t cpr_rejected = 0;        // implausible jump
   std::uint64_t cpr_lower_source = 0;    // ignored: a better source's frame / position is under 15 s old
@@ -134,6 +147,7 @@ struct EngineStats {
   std::uint64_t table_full = 0;
   std::uint64_t tracks_created = 0;
   std::uint64_t tracks_expired = 0;
+  std::uint64_t expired_positions_evicted = 0;  // usable remembered positions overwritten by another aircraft's (table full)
   std::uint64_t updates = 0;
   std::uint64_t deletes = 0;
 };
@@ -783,6 +797,30 @@ class BasicTrackEngine {
       }
       track_relative = fix.has_value();
     }
+    // 2b. A track without a position yet, airborne frames: the same local
+    // decode against the last position of the aircraft's previous (expired)
+    // track, with the same age and range limits, and the speed limit since
+    // that position (a disagreement leaves the frame unresolved: nothing here
+    // to doubt).
+    std::uint8_t ref_nic = 0, ref_nuc = 0;
+    if (!fix && !have_pos && !surface && cfg_.keep_expired_position) {
+      const ExpiredPosition* r = find_expired(h.icao);
+      if (r != nullptr && rx >= r->pos_ts_ns && rx - r->pos_ts_ns <= local_age) {
+        const modes::LatLon ref{r->lat_e7 / 1e7, r->lon_e7 / 1e7};
+        fix = modes::cpr_local_airborne(m.cpr, ref);
+        if (fix) {
+          const double dist = approx_distance_nm(ref.lat, ref.lon, fix->lat, fix->lon);
+          const double allowed = cfg_.max_speed_kt * static_cast<double>(rx - r->pos_ts_ns) / 3.6e12 + 0.5;
+          if (dist > cfg_.local_decode_max_range_nm || dist > allowed) fix.reset();
+        }
+        if (fix) {
+          track_relative = true;
+          ref_nic = r->nic;
+          ref_nuc = r->nuc;
+          ++stats_.cpr_local_expired;
+        }
+      }
+    }
     // 3. Surface positions only, as a last resort: local decode against the
     // receiver. It is right only within 45 NM of the receiver (elsewhere it
     // lands a whole zone off), so a disagreement with the track says nothing
@@ -869,11 +907,14 @@ class BasicTrackEngine {
     // As in readsb: a global fix rests on both frames, a local one against
     // the track on this frame and the track's position (the weaker NIC
     // counts); a local one against the receiver on this frame alone.
+    // (Against an expired track's position, that position's NIC/NUCp.)
+    const std::uint8_t ref_nic_now = have_pos ? c.nic : ref_nic;
+    const std::uint8_t ref_nuc_now = have_pos ? c.nuc_p : ref_nuc;
     const std::uint8_t nic = global           ? std::min(slot.nic, other.nic)
-                             : track_relative ? std::min(slot.nic, c.nic)
+                             : track_relative ? std::min(slot.nic, ref_nic_now)
                                               : slot.nic;
     const std::uint8_t nuc = global           ? std::min(slot.nuc, other.nuc)
-                             : track_relative ? std::min(slot.nuc, c.nuc_p)
+                             : track_relative ? std::min(slot.nuc, ref_nuc_now)
                                               : slot.nuc;
     if (nic != c.nic || nuc != c.nuc_p) mask |= protocol::update_mask::kIntegrity;
     c.nic = nic;
@@ -929,6 +970,7 @@ class BasicTrackEngine {
         // happened to trigger the check), so the value is the same however
         // often advance() is called.
         d.event_ts_ns = t.hot->last_seen_ns + cfg_.track_timeout_ns;
+        if (cfg_.keep_expired_position) remember_expired(*t.hot, *t.cold, d.event_ts_ns);
         store_.erase(icao);
         ++stats_.tracks_expired;
         ++stats_.deletes;
@@ -940,9 +982,83 @@ class BasicTrackEngine {
     }
   }
 
+  // ---- Positions of expired tracks -----------------------------------------
+  // Open addressing without deletion: an aircraft's entry lies within
+  // kExpiredProbe slots of its hash and is replaced when it expires again.
+  // An entry older than the airborne local-decode age can no longer be used
+  // and counts as free; when the probe window holds no free slot or entry of
+  // the same aircraft, the oldest position in it is overwritten (counted).
+
+  struct ExpiredPosition {
+    std::uint64_t pos_ts_ns = 0;
+    std::uint32_t icao = 0;
+    std::int32_t lat_e7 = 0;
+    std::int32_t lon_e7 = 0;
+    std::uint8_t nic = 0;
+    std::uint8_t nuc = 0;
+    bool used = false;
+  };
+  static_assert(sizeof(ExpiredPosition) == 24);
+  static constexpr std::size_t kExpiredSlots = 4096;  // power of two
+  static constexpr std::size_t kExpiredProbe = 16;
+
+  static std::size_t expired_home(std::uint32_t icao) noexcept {
+    return static_cast<std::size_t>((icao * 2654435761u) >> 20) & (kExpiredSlots - 1);
+  }
+
+  const ExpiredPosition* find_expired(std::uint32_t icao) const noexcept {
+    const std::size_t home = expired_home(icao);
+    for (std::size_t k = 0; k < kExpiredProbe; ++k) {
+      const ExpiredPosition& e = expired_[(home + k) & (kExpiredSlots - 1)];
+      if (e.used && e.icao == icao) return &e;
+    }
+    return nullptr;
+  }
+
+  // `now_ns`: the event time of the expiry. A track that never had a position
+  // leaves the aircraft's earlier entry alone; one whose position was in doubt
+  // (re-anchoring) removes it, since that position is all the entry could
+  // offer instead.
+  void remember_expired(const HotTrack& h, const ColdTrack& c, std::uint64_t now_ns) noexcept {
+    if (!(h.valid & kHasPosition)) return;
+    const std::size_t home = expired_home(h.icao);
+    if (c.reanchoring) {
+      for (std::size_t k = 0; k < kExpiredProbe; ++k) {
+        ExpiredPosition& e = expired_[(home + k) & (kExpiredSlots - 1)];
+        if (e.used && e.icao == h.icao) e.used = false;
+      }
+      return;
+    }
+    auto usable = [&](const ExpiredPosition& e) {
+      return e.used && e.pos_ts_ns + cfg_.local_decode_max_age_ns >= now_ns;
+    };
+    ExpiredPosition* target = nullptr;
+    for (std::size_t k = 0; k < kExpiredProbe; ++k) {
+      ExpiredPosition& e = expired_[(home + k) & (kExpiredSlots - 1)];
+      if (e.used && e.icao == h.icao) {
+        target = &e;
+        break;
+      }
+      if (!usable(e)) {
+        if (target == nullptr || usable(*target)) target = &e;
+      } else if (target == nullptr || (usable(*target) && e.pos_ts_ns < target->pos_ts_ns)) {
+        target = &e;
+      }
+    }
+    if (usable(*target) && target->icao != h.icao) ++stats_.expired_positions_evicted;
+    target->icao = h.icao;
+    target->lat_e7 = h.lat_e7;
+    target->lon_e7 = h.lon_e7;
+    target->pos_ts_ns = h.pos_ts_ns;
+    target->nic = c.nic;
+    target->nuc = c.nuc_p;
+    target->used = true;
+  }
+
   EngineConfig cfg_;
   Store store_;
   EngineStats stats_;
+  std::array<ExpiredPosition, kExpiredSlots> expired_{};
   std::array<std::uint32_t, kWheelSize> wheel_{};
   bool wheel_started_ = false;
   std::uint64_t wheel_s_ = 0;

@@ -38,16 +38,11 @@ want=$(sed -n 's/.*: \([0-9]*\) records.*/\1/p' "$WORK/synth.txt")
 "$REPLAY" "$WORK/s.adsbrec" > "$WORK/replay.txt"
 fixes=$(sed -n 's/^positions *global \([0-9]*\), local \([0-9]*\),.*/\1 \2/p' "$WORK/replay.txt" | awk '{print $1 + $2}')
 
-if python3 - "$WORK/d.jsonl" "$WORK/s.adsbrec" "$want" <<'PYEOF'
-import json, struct, sys
+if PYTHONPATH="$HERE" python3 - "$WORK/d.jsonl" "$WORK/s.adsbrec" "$want" <<'PYEOF'
+import json, sys
+from adsbrec import Recording
 lines = [json.loads(l) for l in open(sys.argv[1])]
-d = open(sys.argv[2], "rb").read()
-hexes, i, end = [], 64, len(d) - 24
-fx = {1: 20, 2: 21}[struct.unpack_from("<H", d, 8)[0]]  # version 2: flags byte at @20
-while i < end:
-    n = d[i + 19]
-    hexes.append(d[i + fx:i + fx + n].hex().upper())
-    i += fx + n
+hexes = [r.payload.hex().upper() for r in Recording.open(sys.argv[2])]
 assert len(lines) == len(hexes) == int(sys.argv[3]), (len(lines), len(hexes), sys.argv[3])
 assert [o["i"] for o in lines] == list(range(len(lines)))
 assert [o["hex"] for o in lines] == hexes

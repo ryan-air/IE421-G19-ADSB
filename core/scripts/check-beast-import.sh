@@ -17,6 +17,7 @@
 set -euo pipefail
 
 BUILD="${1:?usage: check-beast-import.sh BUILD_DIR}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 SYNTH="$BUILD/tools/adsb-synth"
 IMPORT="$BUILD/tools/adsb-beast-import"
 REPLAY="$BUILD/tools/adsb-replay"
@@ -34,19 +35,12 @@ bad() { echo "FAIL $*"; FAIL=$((FAIL + 1)); }
 # Reads an .adsbrec: prints a JSON object with the header fields and every
 # record's rx_ns.
 cat > "$WORK/rec.py" <<'PYEOF'
-import json, struct, sys
-d = open(sys.argv[1], "rb").read()
-assert d[:8] == b"ADSBREC1"
-fixed = {1: 20, 2: 21}[struct.unpack_from("<H", d, 8)[0]]
-start, lat, lon, alt = struct.unpack_from("<Qiii", d, 16)
-source = d[40:56].rstrip(b"\0").decode()
-flags = struct.unpack_from("<I", d, 56)[0]
-rx, i, end = [], 64, len(d) - 24
-while i < end:
-    rx.append(struct.unpack_from("<Q", d, i)[0])
-    i += fixed + d[i + 19]
-print(json.dumps({"start": start, "lat": lat, "lon": lon, "alt": alt, "source": source,
-                  "has_pos": flags & 1, "rx": rx}))
+import json, sys
+from adsbrec import Recording
+rec = Recording.open(sys.argv[1])
+print(json.dumps({"start": rec.start_wall_ns, "lat": rec.receiver_lat_e7, "lon": rec.receiver_lon_e7,
+                  "alt": rec.receiver_alt_m, "source": rec.source,
+                  "has_pos": int(rec.has_receiver_position), "rx": [r.rx_ns for r in rec]}))
 PYEOF
 field() { python3 -c "import json,sys; v=json.load(open(sys.argv[1]))[sys.argv[2]]; print(v)" "$1" "$2"; }
 
@@ -60,7 +54,7 @@ START_NS=$(python3 -c "import datetime as d; print(int(d.datetime(2026,11,19,15,
   --start "$START" > "$WORK/all.txt"
 "$IMPORT" - -o "$WORK/stdin.adsbrec" --receiver 41.878,-87.647,180 --source dump1090-fa \
   --start "$START" < "$WORK/s.beast" > /dev/null
-python3 "$WORK/rec.py" "$WORK/all.adsbrec" > "$WORK/all.json"
+PYTHONPATH="$HERE" python3 "$WORK/rec.py" "$WORK/all.adsbrec" > "$WORK/all.json"
 got=$(python3 -c "import json,sys; print(len(json.load(open(sys.argv[1]))['rx']))" "$WORK/all.json")
 if [[ "$got" == "$want" && "$want" -gt 1000 ]]; then
   ok "all $want frames imported"
@@ -83,7 +77,7 @@ fi
 # Window 20 s .. 30 s after the first frame.
 "$IMPORT" "$WORK/s.beast" -o "$WORK/win.adsbrec" --from "$(python3 -c 'print(20/3600)')" \
   --hours "$(python3 -c 'print(10/3600)')" --start "$START" > "$WORK/win.txt"
-python3 "$WORK/rec.py" "$WORK/win.adsbrec" > "$WORK/win.json"
+PYTHONPATH="$HERE" python3 "$WORK/rec.py" "$WORK/win.adsbrec" > "$WORK/win.json"
 if python3 - "$WORK/all.json" "$WORK/win.json" "$START_NS" <<'PYEOF'
 import json, sys
 a = json.load(open(sys.argv[1])); w = json.load(open(sys.argv[2])); start = int(sys.argv[3])
@@ -109,7 +103,7 @@ fi
 # The same capture twice: the second copy's counter starts a minute earlier.
 cat "$WORK/s.beast" "$WORK/s.beast" > "$WORK/twice.beast"
 "$IMPORT" "$WORK/twice.beast" -o "$WORK/twice.adsbrec" > "$WORK/twice.txt"
-python3 "$WORK/rec.py" "$WORK/twice.adsbrec" > "$WORK/twice.json"
+PYTHONPATH="$HERE" python3 "$WORK/rec.py" "$WORK/twice.adsbrec" > "$WORK/twice.json"
 if grep -q "resets 1," "$WORK/twice.txt" && python3 - "$WORK/twice.json" "$want" <<'PYEOF'
 import json, sys
 rx = json.load(open(sys.argv[1]))["rx"]

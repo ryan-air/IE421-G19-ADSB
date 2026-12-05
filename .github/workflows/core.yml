@@ -177,6 +177,9 @@ jobs:
         run: ./scripts/check-beast-import.sh build/release
       - name: Decoder dump (adsb-decode)
         run: ./scripts/check-decode.sh build/release
+      # The Python reader on a file the C++ writer made (format drift).
+      - name: .adsbrec reader vs adsb-synth
+        run: ADSB_BUILD=build/release python3 -m unittest discover -s scripts -p 'test_adsbrec.py' -v
 
   protocol:
     name: feed protocol (generator + C++/JS/Python golden tests)
@@ -195,6 +198,8 @@ jobs:
         run: python3 -m unittest discover -s protocol/tests -v
       - name: readsb comparison scripts
         run: python3 -m unittest discover -s bench/legacy -p 'test_*.py' -v
+      - name: .adsbrec reader
+        run: python3 -m unittest discover -s core/scripts -p 'test_adsbrec.py' -v
       - name: JavaScript
         run: node protocol/tests/test_feed.mjs
 

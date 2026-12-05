@@ -12,32 +12,21 @@ so the analysis can tell when every frame entered the system.
 import argparse
 import json
 import socket
-import struct
 import sys
 import time
+from pathlib import Path
 
-HEADER_SIZE = 64
-FOOTER_SIZE = 24
-PAYLOAD_LEN = {ord("1"): 2, ord("2"): 7, ord("3"): 14}
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "core" / "scripts"))
+from adsbrec import AdsbrecError, Recording  # noqa: E402
 
 
 def read_records(path):
     """Yields (rx_ns, radio_ts, line, type, signal, payload) from an .adsbrec file."""
-    data = open(path, "rb").read()
-    if data[:8] != b"ADSBREC1":
-        sys.exit(f"{path}: not an .adsbrec file")
-    version = struct.unpack_from("<H", data, 8)[0]
-    if version not in (1, 2):
-        sys.exit(f"{path}: unsupported format version {version}")
-    rec_fixed = 20 if version == 1 else 21  # version 2 adds a flags byte at @20
-    end = len(data) - FOOTER_SIZE if data[-FOOTER_SIZE:-FOOTER_SIZE + 8] == b"ADSBEND1" else len(data)
-    pos = HEADER_SIZE
-    while pos + rec_fixed <= end:
-        rx_ns, radio_ts, line, typ, signal, ln = struct.unpack_from("<QQBBBB", data, pos)
-        if PAYLOAD_LEN.get(typ) != ln:
-            sys.exit(f"{path}: corrupt record at byte {pos}")
-        yield rx_ns, radio_ts, line, typ, signal, data[pos + rec_fixed:pos + rec_fixed + ln]
-        pos += rec_fixed + ln
+    try:
+        for r in Recording.open(path):
+            yield r.rx_ns, r.radio_ts, r.line, r.type, r.signal, r.payload
+    except AdsbrecError as e:
+        sys.exit(str(e))
 
 
 def beast_frame(radio_ts, typ, signal, payload):

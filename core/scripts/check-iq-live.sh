@@ -24,6 +24,7 @@
 set -euo pipefail
 
 BUILD="${1:?usage: check-iq-live.sh BUILD_DIR}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 T="$BUILD/tools"
 for t in adsb-iqsynth adsb-demod adsb-live adsb-feed-cli adsb-replay; do
   [[ -x "$T/$t" ]] || { echo "missing $T/$t (build with ADSB_BUILD_TOOLS=ON)" >&2; exit 2; }
@@ -43,18 +44,7 @@ check() {  # check NAME CONDITION
 }
 
 # Payloads of a recording, one hex per line, in order.
-payloads() {
-  python3 - "$1" <<'EOF'
-import struct, sys
-d = open(sys.argv[1], "rb").read()
-i, end = 64, len(d) - 24
-fx = {1: 20, 2: 21}[struct.unpack_from("<H", d, 8)[0]]  # version 2: flags byte at @20
-while i < end:
-    n = d[i + 19]
-    print(d[i + fx:i + fx + n].hex().upper())
-    i += fx + n
-EOF
-}
+payloads() { python3 "$HERE/adsbrec.py" --payloads "$1"; }
 # p50 / p99 (ns) of the "last sample -> state" line.
 lat() { awk '/last sample -> state/ {print $'"$2"'}' "$1"; }
 field() { grep -E "^$2" "$1" | head -1; }

@@ -74,20 +74,19 @@ def load_records(path):
     """{(icao hex, rx_ns): payload} for 112-bit frames, [(rx_ns, icao int)] of corrupted
     ones, and {icao hex: [(rx_ns, surface, odd)]} of clean DF17/18 position frames."""
     recs, corrupt, cpr = {}, [], collections.defaultdict(list)
-    try:
-        records = list(Recording.open(path))
+    try:  # the reader raises at the end of iteration too (footer count), so loop inside the try
+        for r in Recording.open(path):
+            rx, p = r.rx_ns, r.payload
+            if len(p) != 14:
+                continue
+            icao = int.from_bytes(p[1:4], "big")
+            recs.setdefault((f"{icao:06X}", rx), p)
+            if p[0] >> 3 in (17, 18) and crc24_syndrome(p) != 0:  # DF20/21 carry address/parity
+                corrupt.append((rx, icao))
+            elif p[0] >> 3 in (17, 18) and (5 <= p[4] >> 3 <= 18):
+                cpr[f"{icao:06X}"].append((rx, p[4] >> 3 <= 8, (p[6] >> 2) & 1))  # (time, surface, odd)
     except AdsbrecError as e:
         sys.exit(str(e))
-    for r in records:
-        rx, p = r.rx_ns, r.payload
-        if len(p) != 14:
-            continue
-        icao = int.from_bytes(p[1:4], "big")
-        recs.setdefault((f"{icao:06X}", rx), p)
-        if p[0] >> 3 in (17, 18) and crc24_syndrome(p) != 0:  # DF20/21 carry address/parity
-            corrupt.append((rx, icao))
-        elif p[0] >> 3 in (17, 18) and (5 <= p[4] >> 3 <= 18):
-            cpr[f"{icao:06X}"].append((rx, p[4] >> 3 <= 8, (p[6] >> 2) & 1))  # (time, surface, odd)
     return recs, corrupt, cpr
 
 

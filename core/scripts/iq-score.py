@@ -17,6 +17,12 @@ DECODED is either
     exact for Beast input.
 Decoded messages with no matching truth are "false" decodes.
 
+Use --clock-metrics for Mode S Beast timestamps referenced to sample zero
+at the nominal sample rate (e.g. adsb-demod or the MATLAB SigMF adapter).
+This fixes matching at that origin instead of fitting an offset and reports
+nominal and calibrated timestamp errors in physical nanoseconds, plus
+ordering and inter-arrival diagnostics. It does not measure processing time.
+
 Mode A/C replies (adsb-iqsynth --modeac-rate; truth labels MODEA / MODEC,
 adsb:hex = the 2-byte code word) are scored separately from Mode S, so the
 Mode S numbers do not change when a scenario or a decoder adds them. Beast
@@ -47,6 +53,7 @@ import argparse
 import collections
 import importlib.util
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -61,13 +68,13 @@ parse_beast = _beast.parse_beast
 BANDS = [(-99, 0), (0, 5), (5, 10), (10, 15), (15, 20), (20, 30), (30, 99)]
 
 
-def load(meta_path, decoded_path):
+def load(meta_path, decoded_path, empty_is_beast=False):
     with open(meta_path) as f:
         meta = json.load(f)
     truth = meta["annotations"]
     with open(decoded_path, "rb") as f:
         data = f.read()
-    if b"\x1a" in data[:4096]:
+    if b"\x1a" in data[:4096] or (empty_is_beast and not data and Path(decoded_path).suffix == ".beast"):
         return meta, truth, parse_beast(data), True
     pat = re.compile(r"^\*([0-9A-Fa-f]{4}|[0-9A-Fa-f]{14}|[0-9A-Fa-f]{28});")
     decoded = []
@@ -88,18 +95,19 @@ def score_by_hex(truth, decoded):
     return list(remaining.elements()), None
 
 
-def score_by_time(truth, decoded, ticks_per_sample, tolerance=4.0):
+def score_by_time(truth, decoded, ticks_per_sample, tolerance=4.0, *, offset=None, matched_pairs=None):
     by_hex = collections.defaultdict(list)
     for a in truth:
         a["_hit"] = False
         by_hex[a["adsb:hex"]].append(a)
     # Constant offset of the decoder's timestamps (its reference point in the
     # message), from hexes that occur exactly once in the truth.
-    diffs = sorted(ts / ticks_per_sample - by_hex[h][0]["adsb:sample_pos"]
-                   for ts, h in decoded if len(by_hex.get(h, ())) == 1)
-    if not diffs:
-        return [h for _, h in decoded], None
-    offset = diffs[len(diffs) // 2]
+    if offset is None:
+        diffs = sorted(ts / ticks_per_sample - by_hex[h][0]["adsb:sample_pos"]
+                       for ts, h in decoded if len(by_hex.get(h, ())) == 1)
+        if not diffs:
+            return [h for _, h in decoded], None
+        offset = diffs[len(diffs) // 2]
     false, errors, late_copies = [], [], 0
     for ts, h in decoded:
         pos = ts / ticks_per_sample - offset
@@ -117,11 +125,65 @@ def score_by_time(truth, decoded, ticks_per_sample, tolerance=4.0):
         else:
             best[1]["_hit"] = True
             errors.append(pos - best[1]["adsb:sample_pos"])
+            if matched_pairs is not None:
+                matched_pairs.append((ts, best[1]))
     errors.sort()
     timing = {"offset_samples": offset, "matched": len(errors), "late_copies": late_copies,
               "error_p50": errors[len(errors) // 2] if errors else None,
               "error_abs_max": max((abs(e) for e in errors), default=None)}
     return false, timing
+
+
+def timing_distribution(errors_ns):
+    errors = sorted(errors_ns)
+    absolute = sorted(abs(error) for error in errors)
+    count = len(errors)
+
+    def percentile(q):
+        return absolute[math.ceil(q * count) - 1] if count else None
+
+    return {"count": count, "signed_p50_ns": errors[count // 2] if count else None,
+            "abs_p50_ns": percentile(0.5), "abs_p99_ns": percentile(0.99),
+            "abs_p999_ns": percentile(0.999), "abs_max_ns": percentile(1.0)}
+
+
+def capture_clock_metrics(truth, decoded, matched_pairs, global_info):
+    sample_rate = global_info["core:sample_rate"]
+    receiver = global_info.get("adsb:receiver", {})
+    rate_ratio = 1 + receiver.get("ppm", 0) * 1e-6
+    slope = receiver.get("sample_clock_drift_ppm_per_s", 0) * 1e-6
+
+    def physical_time(nominal_s):
+        return 2 * nominal_s / (rate_ratio + math.sqrt(rate_ratio * rate_ratio + 2 * slope * nominal_s))
+
+    # A truth row is a particular emission, even when the same payload repeats.
+    order = {id(row): i for i, row in enumerate(sorted(truth, key=lambda a: a["adsb:sample_pos"]))}
+    nominal_errors, calibrated_errors, gap_errors = [], [], []
+    high_water = -math.inf
+    reordered, previous_order = 0, -2
+    for ticks, row in matched_pairs:
+        nominal = ticks / 12e6
+        true_time = row.get("adsb:arrival_s")
+        if true_time is None:  # older SigMF captures only recorded the index
+            true_time = physical_time(row["adsb:sample_pos"] / sample_rate)
+        calibrated_error = (physical_time(nominal) - true_time) * 1e9
+        nominal_errors.append((nominal - true_time) * 1e9)
+        ordinal = order[id(row)]
+        if ordinal == previous_order + 1:
+            gap_errors.append(calibrated_error - calibrated_errors[-1])
+        calibrated_errors.append(calibrated_error)
+        previous_order = ordinal
+        # A Beast tick spans this many samples on the nominal recording grid.
+        sample = row["adsb:sample_pos"]
+        if high_water - sample > sample_rate / 12e6:
+            reordered += 1
+        high_water = max(high_water, sample)
+
+    return {"origin": "sample_zero", "nominal_timestamp_error": timing_distribution(nominal_errors),
+            "calibrated_timestamp_error": timing_distribution(calibrated_errors),
+            "calibrated_adjacent_gap_error": timing_distribution(gap_errors),
+            "backwards_timestamp_steps": sum(before[0] > after[0] for before, after in zip(decoded, decoded[1:])),
+            "reordered_matches": reordered}
 
 
 def is_ac(a):
@@ -212,12 +274,16 @@ def main():
     ap.add_argument("meta")
     ap.add_argument("decoded")
     ap.add_argument("--json", action="store_true", help="print the summary as JSON")
+    ap.add_argument("--clock-metrics", action="store_true",
+                    help="fix the Mode S Beast origin at sample zero and report physical clock errors")
     ap.add_argument("--df", type=int, choices=range(32), action="append", metavar="N",
                     help="score only these Mode S downlink formats (repeatable)")
     ap.add_argument("--require", action="append", default=[], help="KIND>=SNR[<SNR]:RATE, false<=N, false17<=N or timing<=SAMPLES")
     args = ap.parse_args()
 
-    meta, truth_all, decoded_all, timed = load(args.meta, args.decoded)
+    meta, truth_all, decoded_all, timed = load(args.meta, args.decoded, empty_is_beast=args.clock_metrics)
+    if args.clock_metrics and not timed:
+        ap.error("--clock-metrics requires sample-zero Beast timestamps")
     truth = [a for a in truth_all if not is_ac(a)]
     ac_truth = [a for a in truth_all if is_ac(a)]
     decoded = [d for d in decoded_all if len(d[1]) != 4]
@@ -228,7 +294,9 @@ def main():
         ac_truth, ac_decoded = [], []
     if timed:
         ticks = 12e6 / meta["global"]["core:sample_rate"]
-        false_hex, timing = score_by_time(truth, decoded, ticks)
+        matches = [] if args.clock_metrics else None
+        false_hex, timing = score_by_time(truth, decoded, ticks, offset=0.0 if args.clock_metrics else None,
+                                         matched_pairs=matches)
     else:
         false_hex, timing = score_by_hex(truth, decoded)
     false = len(false_hex)
@@ -256,6 +324,8 @@ def main():
 
     summary = {"messages": len(truth), "decoded": len(decoded), "false": false, "matching": "time" if timed else "hex",
                "false_by_df": dict(false_by_df), "timing": timing, "bands": [], "df": {}, "mode_ac": ac}
+    if args.clock_metrics:
+        summary["capture_clock"] = capture_clock_metrics(truth, decoded, matches, meta["global"])
     for lo, hi in BANDS:
         band = [a for a in truth if lo <= a["adsb:snr_db"] < hi]
         row = {"snr_lo": lo, "snr_hi": hi}
@@ -277,10 +347,21 @@ def main():
         k, n, r = rate(truth)
         print(f"truth {n} messages, decoded {summary['decoded']} ({k} matched, {false} false; matched by "
               f"{summary['matching']})")
-        if timing:
+        if timing and timing["matched"]:
             print(f"timing: decoder offset {timing['offset_samples']:.2f} samples, error p50 "
                   f"{timing['error_p50']:+.3f}, max |error| {timing['error_abs_max']:.3f} samples; "
               f"{timing['late_copies']} of the false decodes are late copies of real messages (echoes)")
+        if args.clock_metrics:
+            clock = summary["capture_clock"]
+            for key, label in (("nominal_timestamp_error", "nominal timestamp error"),
+                               ("calibrated_timestamp_error", "calibrated timestamp error"),
+                               ("calibrated_adjacent_gap_error", "calibrated adjacent gap error")):
+                stats = clock[key]
+                if stats["count"]:
+                    print(f"{label}: p99 abs {stats['abs_p99_ns']:.2f} ns, p99.9 abs {stats['abs_p999_ns']:.2f} ns "
+                          f"({stats['count']} observations)")
+            print(f"fixed origin: {clock['backwards_timestamp_steps']} backwards timestamp steps, "
+                  f"{clock['reordered_matches']} reordered matches")
         print(f"{'SNR dB':>12}  {'clean':>16}  {'collided':>16}")
         for row in summary["bands"]:
             lo, hi = row["snr_lo"], row["snr_hi"]

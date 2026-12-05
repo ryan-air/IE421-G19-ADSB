@@ -309,6 +309,7 @@ int main(int argc, char** argv) {
       adsb::state::FrameMeta meta;
       meta.rx_ns = static_cast<std::uint64_t>(std::llround(std::max(0.0, t_s) * 1e9));
       meta.radio_ts = static_cast<std::uint64_t>(std::llround(std::max(0.0, f.sample_pos)));
+      meta.repaired = f.corrected_bit >= 0 || f.flipped_bits[0] >= 0;  // as adsb-live --iq
       const auto fixes_before = engine.stats().cpr_global + engine.stats().cpr_local;
       engine.on_frame(f.bytes, f.len, meta, sink);
       if (engine.stats().cpr_global + engine.stats().cpr_local != fixes_before) {

@@ -74,13 +74,17 @@ def load_records(path):
     data = Path(path).read_bytes()
     if data[:8] != b"ADSBREC1":
         sys.exit(f"{path}: not an .adsbrec file")
+    version = struct.unpack_from("<H", data, 8)[0]
+    if version not in (1, 2):
+        sys.exit(f"{path}: unsupported format version {version}")
+    fixed = 20 if version == 1 else 21  # version 2 adds a flags byte at @20
     end = len(data) - 24 if data[-24:-16] == b"ADSBEND1" else len(data)
     recs, corrupt, cpr = {}, [], collections.defaultdict(list)
     pos = 64
-    while pos + 20 <= end:
+    while pos + fixed <= end:
         rx, _rts, _line, _typ, _sig, ln = struct.unpack_from("<QQBBBB", data, pos)
-        p = data[pos + 20:pos + 20 + ln]
-        pos += 20 + ln
+        p = data[pos + fixed:pos + fixed + ln]
+        pos += fixed + ln
         if ln != 14:
             continue
         icao = int.from_bytes(p[1:4], "big")

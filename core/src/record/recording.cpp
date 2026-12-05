@@ -107,6 +107,7 @@ bool RecordingWriter::append(const Record& r) {
   buf[17] = r.type;
   buf[18] = r.signal;
   buf[19] = r.len;
+  buf[20] = static_cast<std::uint8_t>(r.flags & record_flags::kKnown);
   std::memcpy(buf + kRecordFixedSize, r.payload, r.len);
   const std::size_t n = kRecordFixedSize + r.len;
   if (std::fwrite(buf, 1, n, f_) != n) {
@@ -142,7 +143,7 @@ bool RecordingWriter::close() {
 RecordingReader::RecordingReader(RecordingReader&& o) noexcept
     : data_(std::exchange(o.data_, nullptr)), size_(std::exchange(o.size_, 0)),
       records_end_(o.records_end_), pos_(o.pos_), read_(o.read_), count_(o.count_),
-      truncated_(o.truncated_), info_(std::move(o.info_)) {}
+      truncated_(o.truncated_), version_(o.version_), fixed_(o.fixed_), info_(std::move(o.info_)) {}
 
 RecordingReader& RecordingReader::operator=(RecordingReader&& o) noexcept {
   if (this != &o) {
@@ -154,6 +155,8 @@ RecordingReader& RecordingReader::operator=(RecordingReader&& o) noexcept {
     read_ = o.read_;
     count_ = o.count_;
     truncated_ = o.truncated_;
+    version_ = o.version_;
+    fixed_ = o.fixed_;
     info_ = std::move(o.info_);
   }
   return *this;
@@ -203,9 +206,9 @@ bool RecordingReader::open(const std::string& path, std::string* error, bool all
 
   // Header.
   if (std::memcmp(data_, kMagic, 8) != 0) return fail( path + ": not an .adsbrec file");
-  if (get<std::uint16_t>(data_, 8) != kFormatVersion) {
-    return fail( path + ": unsupported format version");
-  }
+  version_ = get<std::uint16_t>(data_, 8);
+  if (version_ != 1 && version_ != 2) return fail( path + ": unsupported format version");
+  fixed_ = version_ == 1 ? kRecordFixedSizeV1 : kRecordFixedSize;
   if (get<std::uint16_t>(data_, 10) != kHeaderSize) return fail( path + ": bad header size");
   info_ = RecordingInfo{};
   info_.radio_clock_hz = get<std::uint32_t>(data_, 12);
@@ -241,17 +244,17 @@ bool RecordingReader::open(const std::string& path, std::string* error, bool all
   std::uint32_t crc = 0;
   std::uint64_t last_rx = 0;
   while (pos < body_end) {
-    if (body_end - pos < kRecordFixedSize) break;
+    if (body_end - pos < fixed_) break;
     const std::uint8_t type = data_[pos + 17];
     const std::uint8_t len = data_[pos + 19];
     const std::uint64_t rx = get<std::uint64_t>(data_, pos);
-    if (len == 0 || len != payload_len_for_type(type) || body_end - pos < kRecordFixedSize + len ||
-        (n != 0 && rx < last_rx)) {
+    if (len == 0 || len != payload_len_for_type(type) || body_end - pos < fixed_ + len ||
+        (n != 0 && rx < last_rx) || (version_ >= 2 && (data_[pos + 20] & ~record_flags::kKnown) != 0)) {
       break;
     }
-    crc = crc32(data_ + pos, kRecordFixedSize + len, crc);
+    crc = crc32(data_ + pos, fixed_ + len, crc);
     last_rx = rx;
-    pos += kRecordFixedSize + len;
+    pos += fixed_ + len;
     ++n;
   }
 
@@ -280,9 +283,10 @@ bool RecordingReader::next(Record& out) noexcept {
   out.type = data_[pos_ + 17];
   out.signal = data_[pos_ + 18];
   out.len = data_[pos_ + 19];
-  std::memcpy(out.payload, data_ + pos_ + kRecordFixedSize, out.len);
+  out.flags = version_ >= 2 ? data_[pos_ + 20] : 0;
+  std::memcpy(out.payload, data_ + pos_ + fixed_, out.len);
   if (out.len < sizeof(out.payload)) std::memset(out.payload + out.len, 0, sizeof(out.payload) - out.len);
-  pos_ += kRecordFixedSize + out.len;
+  pos_ += fixed_ + out.len;
   ++read_;
   return true;
 }

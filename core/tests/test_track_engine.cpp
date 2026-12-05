@@ -525,6 +525,44 @@ TEST(TrackEngine, ARepairedFrameCannotJumpAReliableAltitude) {
   EXPECT_EQ(last_alt(sink), 31000);
 }
 
+// A frame the demodulator repaired or bit-flipped (FrameMeta::repaired,
+// from record flags) is treated like one this engine repaired: it never
+// creates or confirms a track and its altitude is not trusted.
+TEST(TrackEngine, FramesRepairedUpstreamAreTrustedLikeRepairedOnes) {
+  auto e = std::make_unique<TrackEngine>();  // fix_single_bit off: the bytes arrive repaired
+  CollectSink sink;
+  auto feed_flagged = [&](const modes::Frame& f, std::uint64_t t, bool repaired) {
+    FrameMeta meta;
+    meta.rx_ns = t;
+    meta.repaired = repaired;
+    e->on_frame(f.bytes, f.len, meta, sink);
+  };
+  // Unknown aircraft: neither a DF17 nor a DF11 flagged upstream creates a track.
+  feed_flagged(modes::encode_identification(kIcao, "TEST123 ", 0xA3), 1 * kSec, true);
+  feed_flagged(modes::encode_df11(kIcao), 2 * kSec, true);
+  EXPECT_EQ(e->track_count(), 0u);
+  EXPECT_TRUE(sink.updates.empty());
+  EXPECT_EQ(e->stats().upstream_repaired, 2u);
+  EXPECT_EQ(e->stats().upstream_repaired_rejected, 2u);
+  EXPECT_EQ(e->stats().corrected_rejected, 0u);
+  // Confirmed by clean frames: a flagged frame updates it.
+  for (std::uint64_t i = 0; i < 3; ++i) {
+    feed_flagged(modes::encode_airborne_position(kIcao, 31000, modes::cpr_encode(41.9, -87.6, i % 2 == 1, false)),
+                 10 * kSec + i * std::uint64_t{500'000'000}, false);
+  }
+  ASSERT_EQ(e->track_count(), 1u);
+  feed_flagged(modes::encode_identification(kIcao, "FLAG123 ", 0xA3), 11 * kSec, true);
+  EXPECT_EQ(std::string(sink.updates.back().callsign.data(), 8), "FLAG123 ");
+  EXPECT_EQ(e->stats().upstream_repaired_rejected, 2u);
+  // Its altitude cannot jump a reliable one; the same frame clean can.
+  const auto jump = modes::encode_airborne_position(kIcao, 4900, modes::cpr_encode(41.9, -87.6, true, false));
+  feed_flagged(jump, 11 * kSec + std::uint64_t{500'000'000}, true);
+  EXPECT_EQ(e->stats().altitude_implausible, 1u);
+  EXPECT_EQ(last_alt(sink), 31000);
+  feed_flagged(jump, 12 * kSec, false);
+  EXPECT_EQ(last_alt(sink), 4900);
+}
+
 TEST(TrackEngine, AltitudePlausibilityCanBeSwitchedOff) {
   EngineConfig cfg;
   cfg.altitude_plausibility = false;

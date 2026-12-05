@@ -121,6 +121,10 @@ struct FrameMeta {
   std::uint64_t radio_ts = 0;  // 48-bit radio clock
   std::uint8_t line = 0;
   std::uint32_t payload_hash = 0;
+  // The frame was repaired or had bits flipped before it got here (the
+  // demodulator's --fix / weak bits: record::Record::changed_upstream). It
+  // is treated as a frame this engine repaired itself (fix_single_bit).
+  bool repaired = false;
 };
 
 struct EngineStats {
@@ -129,6 +133,8 @@ struct EngineStats {
   std::uint64_t mode_ac = 0;             // Mode A/C replies (2 bytes): no address, so not tracked
   std::uint64_t corrected = 0;           // DF17/18 frames with one bit repaired (fix_single_bit)
   std::uint64_t corrected_rejected = 0;  // ... of which no confirmed track had the address: dropped
+  std::uint64_t upstream_repaired = 0;   // frames repaired / bit-flipped upstream (FrameMeta::repaired)
+  std::uint64_t upstream_repaired_rejected = 0;  // ... of which no confirmed track had the address: dropped
   std::uint64_t ap_accepted = 0;
   std::uint64_t ap_rejected = 0;         // Address/Parity with no confirmed track
   std::uint64_t duplicates = 0;
@@ -198,6 +204,8 @@ class BasicTrackEngine {
   void on_decoded(modes::DecodeStatus st, const modes::DecodedMsg& m, const FrameMeta& meta, Sink& sink) {
     ++stats_.frames;
     if (m.corrected_bit >= 0) ++stats_.corrected;
+    if (meta.repaired) ++stats_.upstream_repaired;
+    const bool repaired = m.corrected_bit >= 0 || meta.repaired;
     advance(meta.rx_ns, sink);
 
     TrackRef t;
@@ -209,8 +217,11 @@ class BasicTrackEngine {
         // (any frame one bit away from a valid one "passes": 107 times more
         // garbage gets through), so, as in readsb, it only updates a track a
         // clean frame already confirmed; it never creates or confirms one.
-        if (m.corrected_bit >= 0 && (!t || !(t.hot->valid & kConfirmed))) {
-          ++stats_.corrected_rejected;
+        // The same for a frame repaired upstream (the demodulator's --fix
+        // or weak-bit flips).
+        if (repaired && (!t || !(t.hot->valid & kConfirmed))) {
+          if (m.corrected_bit >= 0) ++stats_.corrected_rejected;
+          if (meta.repaired) ++stats_.upstream_repaired_rejected;
           return;
         }
         if (!t) {
@@ -250,7 +261,7 @@ class BasicTrackEngine {
     if (meta.rx_ns > h.last_seen_ns) h.last_seen_ns = meta.rx_ns;
 
     std::uint16_t mask = created ? protocol::update_mask::kNewTrack : 0;
-    apply_fields(h, c, m, meta.rx_ns, mask);
+    apply_fields(h, c, m, meta.rx_ns, repaired, mask);
     if (m.has(modes::kFieldCpr)) apply_position(h, c, m, meta.rx_ns, mask);
 
     if (mask != 0) {
@@ -450,8 +461,9 @@ class BasicTrackEngine {
   // readsb's accept_data source rule plus its altitude reliability check
   // (track.c v3.16.21, updateAltitude). Returns whether to store the
   // altitude; on a rejection that empties the score the stored altitude is
-  // cleared (reported under kAltitude). A repaired frame (fix_single_bit)
-  // is not trusted, as in readsb (its CRC field stays non-zero).
+  // cleared (reported under kAltitude). A repaired frame (fix_single_bit,
+  // or repaired upstream: `repaired`) is not trusted, as in readsb (its CRC
+  // field stays non-zero).
   // Differences from readsb: the 15 s source window is measured from the
   // stored altitude, not from the aircraft's last reliable frame (in readsb,
   // when ADS-B stops but replies continue, they stay blocked until the
@@ -459,7 +471,7 @@ class BasicTrackEngine {
   // 20-22) share the field and the check with barometric ones (readsb keeps
   // them apart); readsb's Gillham > 50,175 ft rule and its MLAT / network
   // special cases do not apply here.
-  bool accept_altitude(HotTrack& h, ColdTrack& c, const modes::DecodedMsg& m, std::uint64_t rx,
+  bool accept_altitude(HotTrack& h, ColdTrack& c, const modes::DecodedMsg& m, std::uint64_t rx, bool repaired,
                        std::uint16_t& mask) noexcept {
     constexpr int kMax = 20;  // ALTITUDE_BARO_RELIABLE_MAX
     const std::uint8_t src = altitude_source(m);
@@ -467,7 +479,7 @@ class BasicTrackEngine {
     const auto age_ms = static_cast<std::int64_t>(std::min<std::uint64_t>(age_ns / 1'000'000, 1ULL << 40));
     // How much this message is trusted: a clean frame from an ADS-B-class
     // source fully while altitudes arrive quickly, a third otherwise.
-    const int good = (src >= kAltTisb && m.corrected_bit < 0) ? (age_ms < 2000 ? kMax : kMax / 3) : 0;
+    const int good = (src >= kAltTisb && !repaired) ? (age_ms < 2000 ? kMax : kMax / 3) : 0;
     if (!cfg_.altitude_plausibility || !(h.valid & kHasAltitude)) {
       c.alt_reliable = static_cast<std::int8_t>(std::min(kMax, good + 1));
       c.alt_source = src;
@@ -526,14 +538,14 @@ class BasicTrackEngine {
     return false;
   }
 
-  void apply_fields(HotTrack& h, ColdTrack& c, const modes::DecodedMsg& m, std::uint64_t rx,
+  void apply_fields(HotTrack& h, ColdTrack& c, const modes::DecodedMsg& m, std::uint64_t rx, bool repaired,
                     std::uint16_t& mask) noexcept {
     namespace um = protocol::update_mask;
     namespace tf = protocol::track_flags;
 
     if (m.has(modes::kFieldAltitude) && rx < h.alt_ts_ns) {
       ++stats_.out_of_order;
-    } else if (m.has(modes::kFieldAltitude) && accept_altitude(h, c, m, rx, mask)) {
+    } else if (m.has(modes::kFieldAltitude) && accept_altitude(h, c, m, rx, repaired, mask)) {
       h.alt_ts_ns = rx;
       set_field(h.alt_ft, m.altitude_ft, h.valid, kHasAltitude, mask, um::kAltitude);
       const std::uint8_t gnss = m.altitude_gnss ? tf::kAltitudeGnss : 0;

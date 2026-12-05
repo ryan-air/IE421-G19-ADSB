@@ -219,6 +219,7 @@ int main(int argc, char** argv) {
 
     // The engine, for positions only.
     adsb::state::FrameMeta meta{r.rx_ns, r.radio_ts, r.line, adsb::state::payload_hash(r.payload, r.len)};
+    meta.repaired = r.changed_upstream();  // repaired or bit-flipped by the demodulator: as adsb-replay
     if (m.corrected_bit >= 0) {
       std::uint8_t fixed[14];
       std::memcpy(fixed, r.payload, r.len);

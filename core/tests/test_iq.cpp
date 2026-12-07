@@ -429,6 +429,7 @@ TEST(IqLink, ConfigValidation) {
   EXPECT_TRUE(bad([](IqConfig& c) { c.noise_figure_db = 1e300; }));
   EXPECT_TRUE(bad([](IqConfig& c) { c.tail_s = 1e14; }));
   EXPECT_TRUE(bad([](IqConfig& c) { c.sample_rate_hz = std::nan(""); }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.sample_clock_drift_ppm_per_s = 26; }));
   EXPECT_TRUE(bad([](IqConfig& c) { c.tx_power_max_dbm = c.tx_power_min_dbm - 1; }));
   EXPECT_TRUE(bad([](IqConfig& c) { c.reflectors.push_back({40, -88, 100, -3}); }));
   EXPECT_TRUE(bad([](IqConfig& c) { c.reflectors.assign(7, Reflector{}); }));
@@ -484,6 +485,36 @@ TEST(IqWaveform, PulseTimingAndAmplitude) {
   const double t_tx = 0.0002;
   EXPECT_NEAR(m.arrival_s, t_tx + m.link.range_m / kC, 1e-12);
   EXPECT_NEAR(m.sample_pos, m.arrival_s * fs, 1e-6);
+}
+
+TEST(IqWaveform, SamplingClockDriftMovesWaveformAndTruthTogether) {
+  SynthConfig syn = one_message_synth();
+  syn.duration_s = 0.21;
+  const auto frame = df17();
+  const SynthOutput traffic = traffic_of({transmission(syn, frame, 0.5, 30000, 0.2)});
+  for (double drift : {-25.0, 25.0}) {
+    IqConfig cfg = clean_config(8e6);
+    cfg.rx_ppm = 20.0;
+    cfg.sample_clock_drift_ppm_per_s = drift;
+    const IqPlan plan = plan_iq(syn, traffic, cfg);
+    ASSERT_EQ(plan.messages.size(), 1u);
+    const auto to_index = [&](double seconds) {
+      return cfg.sample_rate_hz * seconds * (1.0 + (cfg.rx_ppm + 0.5 * drift * seconds) * 1e-6);
+    };
+    const IqMessage& m = plan.messages[0];
+    EXPECT_EQ(plan.total_samples, static_cast<std::uint64_t>(std::ceil(to_index(syn.duration_s))));
+    EXPECT_NEAR(m.sample_pos, to_index(m.arrival_s), 1e-8);
+    EXPECT_GT(std::abs(m.sample_pos - m.arrival_s * cfg.sample_rate_hz * (1.0 + cfg.rx_ppm * 1e-6)), 3.0);
+    const std::string meta = sigmf_meta(syn, cfg, plan);
+    EXPECT_NE(meta.find("\"sample_clock_drift_ppm_per_s\": " + std::to_string(static_cast<int>(drift))), std::string::npos);
+    EXPECT_NE(meta.find("\"adsb:arrival_s\": "), std::string::npos);
+    const auto iq = render_all(plan, cfg);
+    const double amp = m.link.paths[0].amplitude;
+    EXPECT_NEAR(mag(iq, to_index(m.arrival_s + 0.25e-6)), amp, amp * 0.01);
+    EXPECT_LT(mag(iq, to_index(m.arrival_s + 0.75e-6)), amp * 1e-4);
+    const double local_rate = cfg.sample_rate_hz * (1.0 + (cfg.rx_ppm + drift * m.arrival_s) * 1e-6);
+    EXPECT_EQ(slice(iq, m.sample_pos, local_rate, m.len), std::vector<std::uint8_t>(frame.bytes, frame.bytes + frame.len));
+  }
 }
 
 TEST(IqWaveform, CarrierFrequencyIsWhatTheTruthSays) {

@@ -34,9 +34,9 @@
 //                IQ gain/phase imbalance, then the ADC: clipping and
 //                quantization to cu8 / cs8 / cs16 (cf32 is not quantized)
 //
-// Each output sample is the average of `oversample` points over its sample
-// period (a boxcar: the integrate-and-dump of a decimating receiver), so
-// fractional arrival times and edges are represented exactly.
+// Each output sample averages `oversample` points over its physical aperture
+// (midpoint quadrature for an integrate-and-dump receiver). When the sample
+// clock drifts, the aperture boundaries move with the simulated clock.
 //
 // Deterministic: a config gives the same bytes on every platform and for any
 // thread count (portable_math.hpp; noise is seeded per fixed-size chunk).
@@ -91,10 +91,10 @@ struct IqConfig {
   bool noise = true;
   double rx_ppm = 0.0;             // LO and sample-clock error (same crystal)
   // LO drift (a receiver warming up): the LO error grows by this many ppm
-  // per second from rx_ppm at t = 0. Only the LO: the sample clock keeps
-  // rx_ppm (its drift would change frequencies by < 1 Hz but move every
-  // sample position, which the truth annotations assume fixed).
+  // per second from rx_ppm at t = 0. The LO and sampling drift can be set
+  // independently for clock-error controls.
   double lo_drift_ppm_per_s = 0.0;
+  double sample_clock_drift_ppm_per_s = 0.0;
   double dc_i = 0.0;               // DC offset, fraction of full scale
   double dc_q = 0.0;
   double iq_gain_imbalance = 0.0;  // Q gain is (1 + this)

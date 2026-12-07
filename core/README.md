@@ -168,7 +168,10 @@ Paths with missing coverage or an antimeridian crossing use the original
 propagation model. SigMF records `adsb:terrain_loss_db` for every
 rendered direct path. A value of `null` means the profile was unavailable.
 The global `adsb:terrain` counts covered and attenuated direct paths before
-weak-signal filtering. [Flat-versus-ridge example](../REPRODUCING.md#terrain-shadowing)
+weak-signal filtering. Check that ridge loss converges when the grid is
+refined or shifted before comparing decoders on a terrain scenario.
+[Flat-versus-ridge example](../REPRODUCING.md#terrain-shadowing) ·
+[Grid resolution and two ridges](../REPRODUCING.md#grid-resolution-and-two-ridges)
 
 The output is the same bytes on every platform and for any thread count: the signal path uses [`portable_math.hpp`](include/adsb/common/portable_math.hpp) (sin, cos, log, exp and atan from + − × ÷ only, since libm results differ between platforms in the last bit), and noise is seeded per 65,536-sample chunk. `test_iq.cpp` pins a hash of a whole scenario; it is equal on macOS Clang, Linux GCC 14 and Clang 18.
 

@@ -510,6 +510,55 @@ DF17 across the two recordings.
 These counts describe a synthetic obstruction. For site-specific tests,
 retain the raster and check simulated flight clearance against it.
 
+#### Grid resolution and two ridges
+
+Run from `core/` with the Release tools built. The study samples the same
+two triangular ridges at each raster spacing. Their crests reach 900 m
+and 1,200 m MSL, about 15 km and 32 km north of the receiver. A half-cell northward shift
+at the coarsest spacing tests sensitivity to grid alignment. The flat and
+single-ridge controls isolate the effect of each ridge.
+
+```bash
+python3 scripts/terrain-study.py build/release --seed 421 --out build/terrain-study-421
+python3 scripts/terrain-study.py build/release --seed 424 --out build/terrain-study-424
+```
+
+Each run retains the rasters, IQ, SigMF, Beast files and scores. It verifies
+full terrain coverage and pairs transmissions by aircraft, payload and
+transmit time, checking that arrival coordinates in samples and Doppler
+agree. Ground traffic and ground reflections are disabled to isolate
+direct-path attenuation. The error below is the per-transmission absolute
+loss difference against the finest grid, using the same seed.
+
+| Two-ridge grid | Seed 421 p99 difference | Seed 421 DF17 matches / 630 | Seed 424 p99 difference | Seed 424 DF17 matches / 638 |
+|---|---:|---:|---:|---:|
+| 0.025° | 21.40 dB | 573 | 29.16 dB | 574 |
+| 0.025°, shifted north 0.0125° | 19.74 dB | 552 | 14.31 dB | 576 |
+| 0.0125° | 13.00 dB | 553 | 4.08 dB | 561 |
+| 0.00625° | 5.42 dB | 552 | 1.62 dB | 557 |
+| 0.003125° | 2.80 dB | 549 | 0.92 dB | 557 |
+| 0.0015625°, reference | — | 543 | — | 557 |
+
+There were 886 and 887 covered direct paths, respectively, with zero
+unmatched DF17 across the study. In seed 421 the half-cell shift moved the
+matched count from 573 to 552 at the same resolution. Narrow ridges need
+a resolution and alignment check before their modeled loss is used to
+compare receivers.
+
+On seed 421, the [full MATLAB-language receiver](bench/matlab/RECEIVER_ANALYSIS.md#improved-receiver-profiles)
+in GNU Octave 9.4 matched 592 on flat terrain, 575 on the coarse grid, 555 on the
+shifted coarse grid and 546 on the finest grid. It had zero unmatched DF17 in
+the four runs. The second receiver showed a similar sensitivity to alignment.
+
+On the finest grid, 46 paths in seed 421 and eight in seed 424 had
+positive loss in both single-ridge runs. The far ridge increased loss
+relative to the near ridge on 12 paths in seed 421 and zero in seed 424.
+For every path, the two-ridge loss equaled the larger of the two
+single-ridge losses to the 0.001 dB precision of SigMF. The current model
+selects one dominant obstruction per ray. These comparisons characterize
+the simulator's sensitivity to its inputs, using its finest grid as a
+relative reference.
+
 ### Demodulator
 
 For a separate receiver implementation, see the [MATLAB comparison harness](bench/matlab/README.md).

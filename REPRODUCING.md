@@ -476,6 +476,40 @@ and the stock [MATLAB receiver adapter](bench/matlab/README.md).
 
 Never transmit these files over the air.
 
+#### Terrain shadowing
+
+From `core/`, make two local elevation grids and decode the same traffic
+with each. The ridge grid raises one row from 230 m to 1,200 m MSL.
+
+```bash
+mkdir -p build/terrain-demo
+python3 - <<'PY'
+from pathlib import Path
+
+out = Path("build/terrain-demo")
+header = "ncols 81\nnrows 81\nxllcorner -89.291\nyllcorner 39.027\ncellsize 0.025\n"
+for name, peak in (("flat", 230), ("ridge", 1200)):
+    rows = [" ".join([str(peak if row == 34 else 230)] * 81) for row in range(81)]
+    (out / (name + ".asc")).write_text(header + "\n".join(rows) + "\n")
+PY
+for scene in flat ridge; do
+  base="build/terrain-demo/$scene"
+  build/release/tools/adsb-iqsynth -o "$base" --terrain "$base.asc" \
+    --aircraft 75 --duration 2 --max-range 45 --seed 421 --tail 1 --min-snr -100
+  build/release/tools/adsb-demod "$base.sigmf-meta" --beast "$base.beast"
+  python3 scripts/iq-score.py "$base.sigmf-meta" "$base.beast" --df 17 --clock-metrics --json
+done
+```
+
+All 869 direct paths were covered. The ridge added loss to 130 of them,
+up to 38.56 dB, while the flight schedule and nominal arrival times
+stayed the same. C++ matched 553 of 614 DF17 replies on the flat recording
+and 495 on the ridge recording. The [full MATLAB-language receiver](bench/matlab/RECEIVER_ANALYSIS.md#improved-receiver-profiles)
+matched 554 and 494 in GNU Octave 9.4. Both receivers had zero unmatched
+DF17 across the two recordings.
+These counts describe a synthetic obstruction. For site-specific tests,
+retain the raster and check simulated flight clearance against it.
+
 ### Demodulator
 
 For a separate receiver implementation, see the [MATLAB comparison harness](bench/matlab/README.md).

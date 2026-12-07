@@ -50,6 +50,7 @@
 #include <vector>
 
 #include "adsb/sim/synth.hpp"
+#include "adsb/sim/terrain.hpp"
 
 namespace adsb::sim {
 
@@ -119,6 +120,7 @@ struct IqConfig {
   double diffraction_db_per_km = 1.0;  // beyond the radio horizon
   double ground_reflection = 0.3;  // |Gamma| of the two-ray ground bounce; 0 = off
   std::vector<Reflector> reflectors;
+  std::optional<TerrainGrid> terrain;
 
   // Noise-only seconds after the traffic ends (readsb drops about the last
   // second of an input file, so scoring runs add a tail).
@@ -191,6 +193,7 @@ struct LinkResult {
   double path_loss_db = 0.0;       // free space + diffraction
   double antenna_gain_db = 0.0;    // receive antenna, direct path
   double tx_antenna_gain_db = 0.0; // direct path, relative to horizontal EIRP
+  std::optional<double> terrain_loss_db;  // extra direct-path loss if profile is covered
   double power_dbm = 0.0;          // direct path at the antenna port, after cable
   double doppler_hz = 0.0;
   double baseband_hz = 0.0;        // direct path: offset + Doppler - LO error
@@ -238,6 +241,8 @@ struct IqPlanStats {
   std::uint64_t rendered = 0;
   std::uint64_t too_weak = 0;      // below min_snr_db
   std::uint64_t beyond_horizon = 0;  // rendered or not
+  std::uint64_t terrain_covered = 0;  // direct profiles evaluated, rendered or not
+  std::uint64_t terrain_attenuated = 0;
   std::uint64_t collided = 0;
   std::uint64_t modeac_replies = 0;  // Mode A/C replies rendered (included in rendered)
   std::uint64_t modeac_too_weak = 0;  // ... below min_snr_db (included in too_weak)

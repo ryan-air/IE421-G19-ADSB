@@ -606,6 +606,14 @@ jobs:
       # stall, SIGTERM; --iq rtlsdr:0 with no dongle fails cleanly).
       - name: IQ into the live pipeline
         run: scripts/check-iq-live.sh build/iq
+      # Sample-to-wire script end to end on a short synthetic scene: catches
+      # adsb-live / adsb-feed-cli report changes its parser depends on.
+      - name: IQ latency script
+        run: |
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          build/iq/tools/adsb-iqsynth -o "$work/s" --aircraft 60 --duration 5 --seed 7
+          python3 scripts/iq-latency.py build/iq "$work/s.sigmf-meta" --seconds 4 --rounds 1 --blocks 4096,16384
       # Transponder frequency study (plan 22.5): adsb-carrier + carrier-study.py
       # against the generator's transmitter offsets, drifts, Doppler and
       # receiver error, incl. a drifting LO and multipath.

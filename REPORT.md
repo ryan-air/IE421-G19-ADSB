@@ -154,6 +154,7 @@ Each subsection: what was built, how it was verified, results, limitations. Owne
 | Start-time error | ≤ 0.14 samples (0.06 µs); readsb 0.54 | Synthetic | core/README.md |
 | Speed, 2.4 MS/s, one thread | 6.07 ns/sample (69× real time); readsb 5.35 ns | Laptop | core/README.md |
 | IQ sample → track state, 1.7 / 6.8 / 27.3 ms blocks | p50 1.2 / 5.2 / 20 ms | Laptop | core/README.md |
+| IQ sample → feed datagram sent, real IQ, 1.7 / 6.8 / 27.3 ms blocks | p50 1.09 / 4.56 / 16.0 ms, p99 1.98 / 8.40 / 29.5 ms (model: half a block + one block's demodulation, 0.99 / 3.95 / 15.8 ms); subscriber +75 µs | Real IQ, 120 s, laptop; `TODO (benchmark host)` | [IQ into the live pipeline](REPRODUCING.md#iq-into-the-live-pipeline) |
 | Sensitivity vs readsb on a real recording | 95.82% overall, 98.42% DF17 | Real IQ, 13.5 min | [November 30 comparison](REPRODUCING.md#november-30-real-iq-results) |
 | DF17 matched on the first minute of real IQ | C++ 5,126; MathWorks 3,897; readsb 5,218 | Real IQ, 60 s | [MATLAB comparison](bench/matlab/README.md#real-iq-comparison) |
 | MathWorks real-capture DF17 misses before bit decoding | 859 of 1,321 had no accepted preamble within 1.67 µs of the readsb frame | Real IQ, 60 s | [Real-capture diagnostics](bench/matlab/README.md#real-capture-diagnostics) |

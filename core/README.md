@@ -415,6 +415,8 @@ The Mode A/C results above use generated replies. The [real IQ comparison](../RE
 
 The block-size row is the trade-off §5.1 plans to measure on a real RTL-SDR: smaller transfers cut the latency almost in proportion, at the cost of more wake-ups. On the laptop the reader sometimes wakes milliseconds late (`max lateness` in the report), which shows in the p99.
 
+**On real IQ** ([`scripts/iq-latency.py`](scripts/iq-latency.py); the professor's capture of 2026-11-30, first 120 s, about 430 frames/s, 3 alternating rounds, M2 laptop): from a frame's last sample to its feed datagram handed to the kernel (`--batch-us 0`), p50 1.09 / 4.56 / 16.0 ms and p99 1.98 / 8.40 / 29.5 ms for 1.7 / 6.8 / 27.3 ms blocks, the same within 0.03 ms from round to round; a local subscriber adds about 75 µs (p50). That is the model's half block plus one whole block's demodulation (32.5 ns/sample unpaced on these samples, 12.8× real time): 0.99 / 3.95 / 15.8 ms, measured 0.1–0.6 ms above it. Real noise changes little against the synthetic scene above. Every run without a dropped block gives the unpaced run's 51,354 frames, and the subscriber's book equals the publisher's. Tails are host-bound on the laptop (max 26–51 ms in runs without a stall); the lab step `iqlatency` repeats this on the benchmark host.
+
 ### Transponder frequency study (README_UPDATES.md §22.5)
 
 How far is each aircraft's transmitter from 1090 MHz, and how much does it drift? The standard allows ±1 MHz. The pieces:

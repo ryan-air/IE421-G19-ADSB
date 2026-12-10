@@ -561,6 +561,20 @@ for the first-minute DF17 overlap.
 | Last sample → track state, 1.7 / 6.8 / 27.3 ms blocks: p50 1.2 / 5.2 / 20 ms, p99 2.1 / 9.2 / 37 ms | same | Laptop. **Benchmark host**, then a real RTL-SDR |
 | 100× real time, 4 buffers: 77% of blocks dropped and counted | same | Laptop (depends on demodulator speed) |
 
+On real IQ (the professor's capture of 2026-11-30, SC16Q11 at 2.4 MS/s; local only, not in the repository):
+
+```bash
+python3 core/scripts/iq-latency.py core/build/release rx2_20261130_192146.sc16 --format sc16q11 --seconds 120 --rounds 3 --out /tmp/iqlat
+```
+
+| Result (first 120 s, about 430 frames/s, 3 alternating rounds) | Source | Where measured |
+|---|---|---|
+| Last sample → feed datagram sent (`--batch-us 0`), 1.7 / 6.8 / 27.3 ms blocks: p50 1.09 / 4.56 / 16.0 ms (round to round within 0.03 ms), p99 1.98 / 8.40 / 29.5 ms | core/README.md *IQ into the live pipeline* | Laptop (M2, load 2–3). **Benchmark host**: lab step `iqlatency` |
+| Model, half a block + one block's demodulation at the unpaced speed (32.5 ns/sample, 12.8× real time): 0.99 / 3.95 / 15.8 ms | same | Laptop |
+| Subscriber, publish → applied: p50 73–83 µs | same | Laptop, loopback |
+| p99.9 / max in runs without a host stall: 4.1 / 26, 11.4 / 36, 30.7 / 51 ms; one 4,096-block run stalled 50 ms and dropped 24 of 70,313 blocks | same | Laptop: host-bound, not the pipeline's |
+| Frames: 51,354 in every run without a dropped block, equal to the unpaced run; subscriber's book equal to the publisher's in all 9 runs | same | Machine-independent (frames) |
+
 ### A/B arbitration
 
 ```bash
@@ -740,6 +754,7 @@ bench/lab/run.sh --dry-run --steps all --tx-port PORT_A --rx-port PORT_B     # s
 bench/lab/run.sh --cpus 2,3                                                  # host build test core transports
 bench/lab/run.sh --cpus 2,3 --steps xdp --tx-port PORT_A --rx-port PORT_B     # two unused NIC ports cabled together; sudo
 bench/lab/run.sh --steps legacy                                              # before/after benchmark (Docker, ~25 min)
+bench/lab/run.sh --cpus 2,3 --steps iqlatency --iq rx2_20261130_192146.sc16 --iq-format sc16q11   # IQ sample-to-wire (~32 min)
 ```
 
 | Step | Runs |
@@ -751,12 +766,13 @@ bench/lab/run.sh --steps legacy                                              # b
 | `transports` | `adsb-tx-bench --transport all` (kernel, io_uring with and without SQPOLL) |
 | `xdp` | AF_XDP send and receive, copy then zero-copy, then 10× the rate in the best mode |
 | `legacy` | `bench/legacy/run.sh` |
+| `iqlatency` | `core/scripts/iq-latency.py` on `--iq FILE`: 120 s at real time × blocks 4,096 / 16,384 / 65,536 × 5 rounds, published with `--batch-us 0` to `adsb-feed-cli` |
 
 Options: `--quick` (every step short, to check the suite works), `--tune 2-5` (applies `core/scripts/tune-host.sh` for the run and reverts it; ask first on a shared machine), `--out DIR`, `--rate`, `--size`, `--rounds`. Results: `bench/lab/runs/<UTC time>/` (`SUMMARY.md`, one log per step, `host.json`, `microbench.json`, `legacy/`) and a `.tar.gz` of it to copy back. Check `release lag` in `core.log` before trusting any tail: a p99 far above a few µs means the host stalled the threads.
 
 Host tuning by hand: `core/scripts/tune-host.sh --dry-run --cpus 2-5` (`--apply` needs root, `--revert` undoes it, `--status` shows the state).
 
-**Not in the suite yet** (run by hand on the host, with the commands above): demodulator speed (`adsb-demod` on a generator file), IQ-live latency (`check-iq-live.sh`), feed latency over kernel UDP (`adsb-feed-cli`) and shared memory end to end (`adsb-shm-cli`), gateway latency (`check-gateway.sh`, `adsb-ws-client.mjs`), the arbiter's cost.
+**Not in the suite yet** (run by hand on the host, with the commands above): demodulator speed (`adsb-demod` on a generator file), feed latency over kernel UDP (`adsb-feed-cli`) and shared memory end to end (`adsb-shm-cli`), gateway latency (`check-gateway.sh`, `adsb-ws-client.mjs`), the arbiter's cost.
 
 ---
 

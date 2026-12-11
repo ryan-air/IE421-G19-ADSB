@@ -618,9 +618,9 @@ reports any MATLAB-only DF17 frames and leaves the recovery rate blank.
 
 #### November 30 real IQ results
 
-The project's ADS-B capture receiver is the **SDR sold as AliExpress item
-`3256808887083049`**. The ADS-B recording uses a non-USB path. The supervisor's
-ATSC calibration notes describe a dual-channel Pluto+ and specify RX2 for
+The project's ADS-B capture receiver is the **HamGeek ADI Pluto+ 70 MHz–6 GHz
+SDR**, with an AD936x RF transceiver and XC7Z020 FPGA. The ADS-B recording
+uses a non-USB path. The supervisor's ATSC calibration notes specify RX2 for
 that measurement. The receiver's live output protocol and connection
 details still need confirmation. [Project SDR listing](https://www.aliexpress.us/item/3256808887083049.html) · [ATSC calibration notes](README_UPDATES.md#227-ideas-from-the-discussion-of-2026-12-02)
 

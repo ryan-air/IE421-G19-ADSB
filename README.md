@@ -67,7 +67,7 @@ core/build/release/tools/adsb-publish /tmp/demo.adsbrec --feed 127.0.0.1:41900 -
 
 Then open http://127.0.0.1:8080/ for the live map. The gateway's counters are at http://127.0.0.1:8080/gateway/stats.
 
-For real traffic, connect `adsb-live` to a reachable Beast TCP service or pass it an IQ recording. The project uses the SDR listed as AliExpress item `3256808887083049`. The supervisor's capture uses a non-USB acquisition path and is available as SC16Q11 samples. A separate direct RTL-SDR lab input remains available. [Receiver and capture setup](SETUP.md#receiver-data)
+For real traffic, connect `adsb-live` to a reachable Beast TCP service or pass it an IQ recording. The project's capture receiver is the **HamGeek ADI Pluto+**. The supervisor's capture uses a non-USB acquisition path and is available as SC16Q11 samples. A separate direct RTL-SDR lab input remains available. [Receiver and capture setup](SETUP.md#receiver-data)
 
 [SETUP.md](SETUP.md) covers everything else: sanitizer builds, fuzzing, the determinism check, the protocol code generator, the TLA+ model, and the baseline benchmark.
 

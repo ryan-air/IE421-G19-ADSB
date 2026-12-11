@@ -415,8 +415,8 @@ The Mode A/C results above use generated replies. The [real IQ comparison](../RE
 
 ### IQ into the live pipeline (README_UPDATES.md §5.1)
 
-The supervisor's saved 1090 MHz capture enters this pipeline as raw SC16Q11
-at 2.4 MS/s. The source hardware and file details are in the
+The supervisor's saved 1090 MHz HamGeek ADI Pluto+ capture enters this
+pipeline as raw SC16Q11 at 2.4 MS/s. The source hardware and file details are in the
 [capture record](../REPRODUCING.md#november-30-real-iq-results), with an
 [ingest example](../SETUP.md#receiver-data). The direct RTL-SDR input below
 exercises a separate `librtlsdr` source.

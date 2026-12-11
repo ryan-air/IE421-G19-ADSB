@@ -443,12 +443,121 @@ scripts/check-carrier.sh build/release                     # transponder frequen
 python3 scripts/iq-score.py /tmp/scene.sigmf-meta decoded.beast
 ```
 
+For a paired transmit-antenna test, keep the same seed and geometry.
+The low SNR cutoff retains the same transmissions in both truth files.
+
+```bash
+for mount in bottom top; do
+  ./build/release/tools/adsb-iqsynth -o "/tmp/tx-$mount" --seed 421 --max-range 20 \
+    --aircraft 80 --duration 6 --tail 1 --format cs16 --full-scale -43 \
+    --omni --noise-figure 15 --min-snr -100 --tx-antenna "$mount" --tx-shadow 20
+done
+```
+
+Compare `adsb:tx_antenna_gain_db` and `adsb:power_dbm` in the SigMF
+annotations. The generator test checks that changing the mount affects
+the IQ samples and received power while keeping the payload, arrival
+time, and Doppler fixed.
+
+With these settings, the top mount reduced median direct-path power by
+20 dB relative to the belly mount. Each file contained 1,949 DF17
+transmissions. These counts use `iq-score.py --df 17` against SigMF truth
+and the stock [MATLAB receiver adapter](bench/matlab/README.md).
+
+| Transmit mount | C++ matched | readsb v3.16.21 matched | MATLAB R2025b matched |
+|---|---:|---:|---:|
+| Belly | 1,814 | 1,804 | 1,771 |
+| Top | 508 | 431 | 308 |
+
 | Result (150 aircraft, 10 s, 2.4 MS/s, readsb v3.16.21) | Source | Where measured |
 |---|---|---|
 | Clean messages at 15–30 dB SNR: 98.8% decoded, timestamps within 0.66 samples (0.28 µs); 7–11 false decodes per 10 s, never a DF17 | core/README.md *Synthetic IQ* | Machine-independent (output is byte-identical on every platform) |
 | 40 ppm, DC offset, IQ imbalance ≥ 97%; strong multipath 48%; ground traffic < 5 km 3/488 at high gain, 483/488 at low gain | same | Same |
 
 Never transmit these files over the air.
+
+#### Terrain shadowing
+
+From `core/`, make two local elevation grids and decode the same traffic
+with each. The ridge grid raises one row from 230 m to 1,200 m MSL.
+
+```bash
+mkdir -p build/terrain-demo
+python3 - <<'PY'
+from pathlib import Path
+
+out = Path("build/terrain-demo")
+header = "ncols 81\nnrows 81\nxllcorner -89.291\nyllcorner 39.027\ncellsize 0.025\n"
+for name, peak in (("flat", 230), ("ridge", 1200)):
+    rows = [" ".join([str(peak if row == 34 else 230)] * 81) for row in range(81)]
+    (out / (name + ".asc")).write_text(header + "\n".join(rows) + "\n")
+PY
+for scene in flat ridge; do
+  base="build/terrain-demo/$scene"
+  build/release/tools/adsb-iqsynth -o "$base" --terrain "$base.asc" \
+    --aircraft 75 --duration 2 --max-range 45 --seed 421 --tail 1 --min-snr -100
+  build/release/tools/adsb-demod "$base.sigmf-meta" --beast "$base.beast"
+  python3 scripts/iq-score.py "$base.sigmf-meta" "$base.beast" --df 17 --clock-metrics --json
+done
+```
+
+All 869 direct paths were covered. The ridge added loss to 130 of them,
+up to 38.56 dB, while the flight schedule and nominal arrival times
+stayed the same. C++ matched 553 of 614 DF17 replies on the flat recording
+and 495 on the ridge recording. The [full MATLAB-language receiver](bench/matlab/RECEIVER_ANALYSIS.md#improved-receiver-profiles)
+matched 554 and 494 in GNU Octave 9.4. Both receivers had zero unmatched
+DF17 across the two recordings.
+These counts describe a synthetic obstruction. For site-specific tests,
+retain the raster and check simulated flight clearance against it.
+
+#### Grid resolution and two ridges
+
+Run from `core/` with the Release tools built. The study samples the same
+two triangular ridges at each raster spacing. Their crests reach 900 m
+and 1,200 m MSL, about 15 km and 32 km north of the receiver. A half-cell northward shift
+at the coarsest spacing tests sensitivity to grid alignment. The flat and
+single-ridge controls isolate the effect of each ridge.
+
+```bash
+python3 scripts/terrain-study.py build/release --seed 421 --out build/terrain-study-421
+python3 scripts/terrain-study.py build/release --seed 424 --out build/terrain-study-424
+```
+
+Each run retains the rasters, IQ, SigMF, Beast files and scores. It verifies
+full terrain coverage and pairs transmissions by aircraft, payload and
+transmit time, checking that arrival coordinates in samples and Doppler
+agree. Ground traffic and ground reflections are disabled to isolate
+direct-path attenuation. The error below is the per-transmission absolute
+loss difference against the finest grid, using the same seed.
+
+| Two-ridge grid | Seed 421 p99 difference | Seed 421 DF17 matches / 630 | Seed 424 p99 difference | Seed 424 DF17 matches / 638 |
+|---|---:|---:|---:|---:|
+| 0.025° | 21.40 dB | 573 | 29.16 dB | 574 |
+| 0.025°, shifted north 0.0125° | 19.74 dB | 552 | 14.31 dB | 576 |
+| 0.0125° | 13.00 dB | 553 | 4.08 dB | 561 |
+| 0.00625° | 5.42 dB | 552 | 1.62 dB | 557 |
+| 0.003125° | 2.80 dB | 549 | 0.92 dB | 557 |
+| 0.0015625°, reference | — | 543 | — | 557 |
+
+There were 886 and 887 covered direct paths, respectively, with zero
+unmatched DF17 across the study. In seed 421 the half-cell shift moved the
+matched count from 573 to 552 at the same resolution. Narrow ridges need
+a resolution and alignment check before their modeled loss is used to
+compare receivers.
+
+On seed 421, the [full MATLAB-language receiver](bench/matlab/RECEIVER_ANALYSIS.md#improved-receiver-profiles)
+in GNU Octave 9.4 matched 592 on flat terrain, 575 on the coarse grid, 555 on the
+shifted coarse grid and 546 on the finest grid. It had zero unmatched DF17 in
+the four runs. The second receiver showed a similar sensitivity to alignment.
+
+On the finest grid, 46 paths in seed 421 and eight in seed 424 had
+positive loss in both single-ridge runs. The far ridge increased loss
+relative to the near ridge on 12 paths in seed 421 and zero in seed 424.
+For every path, the two-ridge loss equaled the larger of the two
+single-ridge losses to the 0.001 dB precision of SigMF. The current model
+selects one dominant obstruction per ray. These comparisons characterize
+the simulator's sensitivity to its inputs, using its finest grid as a
+relative reference.
 
 ### Demodulator
 

@@ -678,11 +678,12 @@ We ran the MathWorks receiver on the same 2.4 MS/s IQ as our demodulator. It mat
 | Effect | Model |
 |---|---|
 | Waveform | Mode S pulse-position modulation: 8 µs preamble, 56 or 112 bits of 1 µs, from the frames `adsb-synth` already encodes; optionally Mode A/C replies (framing pulses 20.3 µs apart, 12 code pulses 1.45 µs apart, SPI) |
-| Geometry | Free-space path loss, propagation delay, elevation-dependent antenna gain |
+| Geometry | Free-space path loss, propagation delay, elevation-dependent receive gain, and optional top- or belly-mounted aircraft antennas with fuselage shadowing |
 | **Doppler** | Shift from the radial velocity: up to about ±0.9 kHz at 250 m/s and ±1.1 kHz at 300 m/s, changing as an aircraft passes the receiver |
 | Transmitter frequency | Per-aircraft offset within the ±1 MHz tolerance, plus drift and jitter models (this feeds §22.5) |
 | Multipath | Two-ray ground reflection (delay and strength from the geometry) plus optional fixed reflectors such as buildings |
 | Atmosphere | Refraction (4/3-Earth radius) for the radio horizon, so aircraft fade out realistically; gaseous absorption is tiny at 1 GHz (under 0.01 dB/km) and rain is negligible at L band. Optional ducting for anomalous range |
+| Terrain | Optional local elevation grid for single-edge diffraction on the direct path and the legs to fixed reflectors. See the [flat-versus-ridge example](REPRODUCING.md#terrain-shadowing). |
 | Collisions | Overlapping replies from different aircraft add together, as in busy airspace (the main cause of lost messages) |
 | Receiver | Thermal noise, its own frequency error (ppm), 8-bit quantization and clipping, DC offset, IQ imbalance |
 

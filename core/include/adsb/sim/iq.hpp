@@ -13,7 +13,8 @@
 //   transmitter  per-aircraft power (125-500 W) and carrier offset from
 //                1090 MHz, linear drift over time, per-message jitter
 //   geometry     WGS-84 positions, free-space path loss, propagation delay,
-//                receive-antenna gain by elevation (vertical dipole)
+//                receive-antenna gain (vertical dipole) and optional
+//                aircraft transmit-antenna gain, by path elevation
 //   Doppler      from the range rate (aircraft velocity along the line of
 //                sight): f_rx = f_tx (1 - rdot / c)
 //   atmosphere   effective-Earth (k-factor, default 4/3) radio horizon;
@@ -49,6 +50,7 @@
 #include <vector>
 
 #include "adsb/sim/synth.hpp"
+#include "adsb/sim/terrain.hpp"
 
 namespace adsb::sim {
 
@@ -62,6 +64,7 @@ enum class IqFormat : std::uint8_t { kCu8, kCs8, kCs16, kCf32 };
 [[nodiscard]] std::optional<IqFormat> parse_iq_format(std::string_view s) noexcept;
 
 enum class AntennaPattern : std::uint8_t { kOmni, kDipole };
+enum class TxAntenna : std::uint8_t { kOmni, kBottom, kTop };
 
 // A fixed specular reflector. The echo travels transmitter -> reflector ->
 // receiver; its power is the free-space budget over that total length minus
@@ -106,6 +109,8 @@ struct IqConfig {
   double tx_offset_sd_hz = 100e3;  // Gaussian, clamped to the +-1 MHz tolerance
   double tx_drift_sd_hz_per_s = 0.5;
   double tx_jitter_sd_hz = 20.0;   // per message
+  TxAntenna tx_antenna = TxAntenna::kOmni;
+  double tx_shadow_db = 15.0;      // loss on the opposite side of the fuselage
   double rise_us = 0.08;           // pulse edges (10-90%-ish; linear ramps)
   double fall_us = 0.12;
 
@@ -115,6 +120,7 @@ struct IqConfig {
   double diffraction_db_per_km = 1.0;  // beyond the radio horizon
   double ground_reflection = 0.3;  // |Gamma| of the two-ray ground bounce; 0 = off
   std::vector<Reflector> reflectors;
+  std::optional<TerrainGrid> terrain;
 
   // Noise-only seconds after the traffic ends (readsb drops about the last
   // second of an input file, so scoring runs add a tail).
@@ -185,7 +191,9 @@ struct LinkResult {
   double elevation_deg = 0.0;      // at the receiver, with the k-factor bending
   double horizon_m = 0.0;          // radio horizon distance for this pair
   double path_loss_db = 0.0;       // free space + diffraction
-  double antenna_gain_db = 0.0;
+  double antenna_gain_db = 0.0;    // receive antenna, direct path
+  double tx_antenna_gain_db = 0.0; // direct path, relative to horizontal EIRP
+  std::optional<double> terrain_loss_db;  // extra direct-path loss if profile is covered
   double power_dbm = 0.0;          // direct path at the antenna port, after cable
   double doppler_hz = 0.0;
   double baseband_hz = 0.0;        // direct path: offset + Doppler - LO error
@@ -233,6 +241,8 @@ struct IqPlanStats {
   std::uint64_t rendered = 0;
   std::uint64_t too_weak = 0;      // below min_snr_db
   std::uint64_t beyond_horizon = 0;  // rendered or not
+  std::uint64_t terrain_covered = 0;  // direct profiles evaluated, rendered or not
+  std::uint64_t terrain_attenuated = 0;
   std::uint64_t collided = 0;
   std::uint64_t modeac_replies = 0;  // Mode A/C replies rendered (included in rendered)
   std::uint64_t modeac_too_weak = 0;  // ... below min_snr_db (included in too_weak)

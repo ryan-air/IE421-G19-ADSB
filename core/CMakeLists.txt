@@ -62,6 +62,7 @@ add_library(adsb_core STATIC
   src/record/recording.cpp
   src/sim/synth.cpp
   src/sim/iq.cpp
+  src/sim/terrain.cpp
   src/demod/demod.cpp
   src/demod/mode_ac.cpp
   src/demod/carrier.cpp

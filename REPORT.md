@@ -161,7 +161,7 @@ Each subsection: what was built, how it was verified, results, limitations. Owne
 | USB transfer-size sweep on a real RTL-SDR | `TODO (live RTL-SDR)` | | |
 | Speed in cycles/sample on AVX2 | `TODO (benchmark host)` | | |
 
-**Limitations.** Real IQ sensitivity is measured relative to readsb on a single recording. The live `librtlsdr` path still needs a physical dongle run, and the 10-cycle target needs a benchmark-host measurement. The generator includes Mode A/C replies. Aircraft antenna patterns and terrain remain open. The MATLAB comparison covers DF17, and the stock example exceeded its candidate capacity on the synthetic 600-aircraft case.
+**Limitations.** Real IQ sensitivity is measured relative to readsb on a single recording. The live `librtlsdr` path still needs a physical dongle run, and the 10-cycle target needs a benchmark-host measurement. The generator includes Mode A/C replies, an optional level-aircraft transmit-antenna model and an optional single-edge terrain model. Aircraft attitude, measured airframe patterns, antenna diversity and terrain reflections remain open. The MATLAB comparison covers DF17, and the stock example exceeded its candidate capacity on the synthetic 600-aircraft case.
 
 ### 6.2 Workstream A (study): transponder frequency stability
 

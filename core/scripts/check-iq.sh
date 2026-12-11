@@ -12,6 +12,8 @@
 #   * output does not depend on the thread count; every format has the
 #     expected size; the SigMF metadata is valid JSON with one annotation per
 #     rendered message
+#   * a mounted transmit antenna changes the samples and annotated power
+#     independently of the payload, arrival time and Doppler
 #   * readsb decodes the cu8 (UC8) and cs16 (SC16) files: clean messages at
 #     15-30 dB SNR at >= 97% (stronger ones clip at the default gain), no
 #     false DF17 and few other false decodes, every timestamp within one sample of the truth (readsb's
@@ -98,6 +100,67 @@ assert [x["core:sample_start"] for x in a] == sorted(x["core:sample_start"] for 
 assert len(g["adsb:transmitters"]) == 60
 EOF
 then ok "SigMF metadata valid"; else bad "SigMF metadata"; fi
+
+echo "== aircraft transmit antenna"
+"$SYNTH" -o "$WORK/tx-omni" --aircraft 60 --duration 2 --seed 7 --max-range 20 --min-snr -100 >/dev/null
+"$SYNTH" -o "$WORK/tx-top" --aircraft 60 --duration 2 --seed 7 --max-range 20 --min-snr -100 \
+  --tx-antenna top --tx-shadow 20 >/dev/null
+if ! cmp -s "$WORK/tx-omni.sigmf-data" "$WORK/tx-top.sigmf-data" &&
+    python3 - "$WORK/tx-omni.sigmf-meta" "$WORK/tx-top.sigmf-meta" <<'EOF'
+import json, sys
+with open(sys.argv[1]) as f:
+    omni = json.load(f)
+with open(sys.argv[2]) as f:
+    top = json.load(f)
+assert top["global"]["adsb:tx_antenna"] == {"mount": "top", "shadow_db": 20}
+before, after = omni["annotations"], top["annotations"]
+assert len(before) == len(after) > 0
+assert any(frame["adsb:tx_antenna_gain_db"] < -1 for frame in after)
+for a, b in zip(before, after):
+    for key in ("adsb:hex", "adsb:sample_pos", "adsb:doppler_hz"):
+        assert a[key] == b[key]
+    assert abs(b["adsb:power_dbm"] - a["adsb:power_dbm"] - b["adsb:tx_antenna_gain_db"]) < 0.011
+EOF
+then ok "transmit mounting changes the IQ and power truth"; else bad "transmit antenna model"; fi
+
+echo "== terrain shadowing"
+python3 - "$WORK" <<'EOF'
+from pathlib import Path
+import sys
+
+out = Path(sys.argv[1])
+header = "ncols 81\nnrows 81\nxllcorner -89.291\nyllcorner 39.027\ncellsize 0.025\n"
+for name, peak in (("flat", 230), ("ridge", 1200)):
+    rows = [" ".join([str(peak if row == 34 else 230)] * 81) for row in range(81)]
+    (out / (name + ".asc")).write_text(header + "\n".join(rows) + "\n")
+EOF
+SCENE=(--aircraft 75 --duration 2 --max-range 45 --seed 421 --min-snr -100)
+"$SYNTH" -o "$WORK/no-terrain" "${SCENE[@]}" --threads 1 >/dev/null
+for scene in flat ridge; do
+  "$SYNTH" -o "$WORK/$scene" "${SCENE[@]}" --terrain "$WORK/$scene.asc" --threads 1 >/dev/null
+done
+"$SYNTH" -o "$WORK/ridge-many" "${SCENE[@]}" --terrain "$WORK/ridge.asc" --threads 4 >/dev/null
+if cmp -s "$WORK/no-terrain.sigmf-data" "$WORK/flat.sigmf-data" &&
+   cmp -s "$WORK/ridge.sigmf-data" "$WORK/ridge-many.sigmf-data" &&
+   cmp -s "$WORK/ridge.sigmf-meta" "$WORK/ridge-many.sigmf-meta" &&
+   ! cmp -s "$WORK/flat.sigmf-data" "$WORK/ridge.sigmf-data" &&
+   python3 - "$WORK/flat.sigmf-meta" "$WORK/ridge.sigmf-meta" <<'EOF'
+import json, sys
+
+flat, ridge = [json.load(open(path)) for path in sys.argv[1:]]
+terrain = ridge["global"]["adsb:terrain"]
+assert terrain["direct_covered"] == ridge["global"]["adsb:stats"]["transmissions"]
+assert 0 < terrain["direct_attenuated"] < terrain["direct_covered"]
+assert len(flat["annotations"]) == len(ridge["annotations"]) == terrain["direct_covered"]
+assert max(row["adsb:terrain_loss_db"] for row in ridge["annotations"]) > 20
+by_transmission = {(row["adsb:icao"], row["adsb:tx_ns"], row["adsb:hex"]): row for row in flat["annotations"]}
+for row in ridge["annotations"]:
+    a = by_transmission[row["adsb:icao"], row["adsb:tx_ns"], row["adsb:hex"]]
+    assert a["adsb:terrain_loss_db"] == 0
+    assert a["adsb:sample_pos"] == row["adsb:sample_pos"]
+    assert abs(a["adsb:power_dbm"] - row["adsb:power_dbm"] - row["adsb:terrain_loss_db"]) < 0.011
+EOF
+then ok "ridge adds deterministic path loss; flat terrain preserves IQ"; else bad "terrain model"; fi
 
 echo "== readsb decodes the files"
 # readsb's own false decodes (DF11/16/20/21 whose parity noise satisfies,

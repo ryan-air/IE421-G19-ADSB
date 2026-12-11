@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -225,6 +226,162 @@ TEST(IqLink, DipoleGainFallsOffOverhead) {
   EXPECT_LT(o.antenna_gain_db, -15.0);
 }
 
+TEST(IqLink, AircraftMountShadowsTheOppositeHemisphere) {
+  IqConfig cfg = clean_config();
+  const Site site{40.0, -88.0, 0.0, 10.0};
+  Emitter aircraft;
+  aircraft.lat = 40.1;
+  aircraft.lon = -88.0;
+  aircraft.alt_m = 3'000.0;
+  const auto omni = compute_link(site, aircraft, cfg);
+
+  cfg.tx_shadow_db = 20.0;
+  cfg.tx_antenna = TxAntenna::kBottom;
+  const auto bottom = compute_link(site, aircraft, cfg);
+  cfg.tx_antenna = TxAntenna::kTop;
+  const auto top = compute_link(site, aircraft, cfg);
+  EXPECT_NEAR(bottom.power_dbm - top.power_dbm, 20.0, 1e-9);
+  EXPECT_NEAR(bottom.paths[0].amplitude / top.paths[0].amplitude, 10.0, 1e-9);
+  EXPECT_NEAR(bottom.power_dbm - omni.power_dbm, bottom.tx_antenna_gain_db, 1e-9);
+  EXPECT_LT(bottom.tx_antenna_gain_db, 0.0);
+  EXPECT_GT(bottom.tx_antenna_gain_db, -1.0);
+  EXPECT_EQ(top.range_m, omni.range_m);
+  EXPECT_EQ(top.baseband_hz, omni.baseband_hz);
+
+  cfg.tx_antenna = TxAntenna::kBottom;
+  aircraft.lat = site.lat;
+  EXPECT_LT(compute_link(site, aircraft, cfg).tx_antenna_gain_db, -40.0);
+}
+
+TEST(IqLink, AircraftMountUsesEachPathsDepartureAngle) {
+  IqConfig cfg = clean_config();
+  cfg.ground_reflection = 0.5;
+  cfg.tx_shadow_db = 20.0;
+  const Site site{40.0, -88.0, 0.0, 1'000.0};
+  Emitter aircraft;
+  aircraft.lat = 40.05;
+  aircraft.lon = -88.0;
+  aircraft.alt_m = 100.0;
+  cfg.reflectors.push_back({40.05, -87.96, 700.0, 8.0});
+
+  cfg.tx_antenna = TxAntenna::kTop;
+  const auto top = compute_link(site, aircraft, cfg);
+  cfg.tx_antenna = TxAntenna::kBottom;
+  const auto bottom = compute_link(site, aircraft, cfg);
+  ASSERT_EQ(top.n_paths, 3);
+  ASSERT_EQ(bottom.n_paths, 3);
+  // The receiver and the fixed reflector are both above the aircraft.
+  // The departure towards the ground specular point is below it.
+  EXPECT_NEAR(top.paths[0].amplitude / bottom.paths[0].amplitude, 10.0, 1e-9);
+  EXPECT_NEAR(top.paths[1].amplitude / bottom.paths[1].amplitude, 0.1, 1e-9);
+  EXPECT_NEAR(top.paths[2].amplitude / bottom.paths[2].amplitude, 10.0, 1e-9);
+  for (int i = 0; i < top.n_paths; ++i) {
+    EXPECT_EQ(top.paths[i].delay_s, bottom.paths[i].delay_s);
+    EXPECT_EQ(top.paths[i].freq_hz, bottom.paths[i].freq_hz);
+  }
+}
+
+TEST(IqTerrain, ReadsNorthFirstGridAndInterpolatesCellCentres) {
+  std::istringstream input("NCOLS 2\nNROWS 2\nXLLCENTER -1\nYLLCENTER 0\nCELLSIZE 1\n"
+                           "NODATA_VALUE -9999\n30 -9999\n10 20\n");
+  std::string why;
+  const auto grid = TerrainGrid::read(input, why);
+  ASSERT_TRUE(grid) << why;
+  EXPECT_EQ(grid->elevation_m(0.0, -1.0), 10.0);
+  EXPECT_EQ(grid->elevation_m(0.0, -0.5), 15.0);
+  EXPECT_EQ(grid->elevation_m(0.5, -1.0), 20.0);
+  EXPECT_EQ(grid->elevation_m(1.0, -1.0), 30.0);
+  EXPECT_FALSE(grid->elevation_m(0.5, -0.5));
+  EXPECT_FALSE(grid->elevation_m(0.0, -1.6));
+}
+
+TEST(IqTerrain, RejectsMalformedGrids) {
+  const std::string header = "ncols 2 nrows 2 xllcorner 0 yllcorner 0 cellsize 1 ";
+  for (const char* data : {"0 1 2", "0 1 2 3 4", "0 1 invalid 3", "0 1 30000 3"}) {
+    std::istringstream input(header + data);
+    std::string why;
+    EXPECT_FALSE(TerrainGrid::read(input, why)) << data;
+    EXPECT_FALSE(why.empty());
+  }
+}
+
+TEST(IqTerrain, RidgeAddsKnifeEdgeLossAndShadowsSmoothGroundBounce) {
+  const Site site{0.0, 0.0, 0.0, 10.0};
+  Emitter aircraft;
+  aircraft.lat = 0.08;
+  aircraft.alt_m = 500.0;
+  IqConfig cfg = clean_config();
+  cfg.ground_reflection = 0.5;
+  cfg.reflectors = {{0.07, 0.0, 600.0, 8.0}};
+  const auto reference = compute_link(site, aircraft, cfg);
+  ASSERT_EQ(reference.n_paths, 3);
+  const std::string header = "ncols 2 nrows 9 xllcorner -0.005 yllcorner -0.005 cellsize 0.01 ";
+  std::istringstream flat(header + "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0");
+  std::string why;
+  cfg.terrain = TerrainGrid::read(flat, why);
+  ASSERT_TRUE(cfg.terrain) << why;
+  const auto flat_link = compute_link(site, aircraft, cfg);
+  EXPECT_EQ(flat_link.terrain_loss_db, 0.0);
+  EXPECT_DOUBLE_EQ(flat_link.power_dbm, reference.power_dbm);
+  ASSERT_EQ(flat_link.n_paths, reference.n_paths);
+  EXPECT_DOUBLE_EQ(flat_link.paths[1].amplitude, reference.paths[1].amplitude);
+  EXPECT_DOUBLE_EQ(flat_link.paths[2].amplitude, reference.paths[2].amplitude);
+
+  std::istringstream ridge(header + "0 0 0 0 0 0 0 0 400 400 0 0 0 0 0 0 0 0");
+  cfg.terrain = TerrainGrid::read(ridge, why);
+  ASSERT_TRUE(cfg.terrain) << why;
+  const auto blocked = compute_link(site, aircraft, cfg);
+  const double d = reference.ground_distance_m;
+  const double bulge = d * d / (8.0 * cfg.k_factor * 6'371'000.0);
+  const double v = (400.0 - (500.0 + 10.0) / 2.0 + bulge) * std::sqrt(8.0 * cfg.center_hz / (kC * d));
+  const double expected = 6.9 + 20.0 * std::log10(std::hypot(1.0, v - 0.1) + v - 0.1);
+  ASSERT_TRUE(blocked.terrain_loss_db);
+  EXPECT_NEAR(*blocked.terrain_loss_db, expected, 1e-6);
+  EXPECT_NEAR(reference.power_dbm - blocked.power_dbm, expected, 1e-6);
+  EXPECT_DOUBLE_EQ(blocked.range_m, reference.range_m);
+  EXPECT_DOUBLE_EQ(blocked.baseband_hz, reference.baseband_hz);
+  ASSERT_EQ(blocked.n_paths, 2);
+  EXPECT_DOUBLE_EQ(blocked.paths[1].delay_s, reference.paths[2].delay_s);
+  EXPECT_LT(blocked.paths[1].amplitude, reference.paths[2].amplitude);
+
+  aircraft.lat = 0.09;
+  EXPECT_FALSE(compute_link(site, aircraft, cfg).terrain_loss_db);
+}
+
+TEST(IqTerrain, IncompleteProfileUsesTheExistingPropagationModel) {
+  IqConfig cfg = clean_config();
+  const Site site{0.0, 0.0, 0.0, 10.0};
+  Emitter aircraft;
+  aircraft.lat = 0.02;
+  aircraft.alt_m = 100.0;
+  const auto reference = compute_link(site, aircraft, cfg);
+  std::istringstream input("ncols 2 nrows 3 xllcenter 0 yllcenter 0 cellsize 0.01 "
+                           "0 0 -9999 -9999 0 0");
+  std::string why;
+  cfg.terrain = TerrainGrid::read(input, why);
+  ASSERT_TRUE(cfg.terrain) << why;
+  const auto incomplete = compute_link(site, aircraft, cfg);
+  EXPECT_FALSE(incomplete.terrain_loss_db);
+  EXPECT_DOUBLE_EQ(incomplete.power_dbm, reference.power_dbm);
+}
+
+TEST(IqTerrain, LocalProfileDoesNotTakeTheLongWayAroundTheAntimeridian) {
+  IqConfig cfg = clean_config();
+  const Site site{0.0, -179.0, 0.0, 10.0};
+  Emitter aircraft;
+  aircraft.lon = 179.0;
+  aircraft.alt_m = 500.0;
+  const auto reference = compute_link(site, aircraft, cfg);
+  std::istringstream input("ncols 4 nrows 2 xllcorner -180 yllcorner -90 cellsize 90 "
+                           "0 400 400 0 0 400 400 0");
+  std::string why;
+  cfg.terrain = TerrainGrid::read(input, why);
+  ASSERT_TRUE(cfg.terrain) << why;
+  const auto link = compute_link(site, aircraft, cfg);
+  EXPECT_FALSE(link.terrain_loss_db);
+  EXPECT_DOUBLE_EQ(link.power_dbm, reference.power_dbm);
+}
+
 TEST(IqLink, DopplerSignAndSize) {
   IqConfig cfg = clean_config();
   Site site{40.0, -88.0, 0.0, 10.0};
@@ -431,6 +588,7 @@ TEST(IqLink, ConfigValidation) {
   EXPECT_TRUE(bad([](IqConfig& c) { c.sample_rate_hz = std::nan(""); }));
   EXPECT_TRUE(bad([](IqConfig& c) { c.sample_clock_drift_ppm_per_s = 26; }));
   EXPECT_TRUE(bad([](IqConfig& c) { c.tx_power_max_dbm = c.tx_power_min_dbm - 1; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.tx_shadow_db = -1; }));
   EXPECT_TRUE(bad([](IqConfig& c) { c.reflectors.push_back({40, -88, 100, -3}); }));
   EXPECT_TRUE(bad([](IqConfig& c) { c.reflectors.assign(7, Reflector{}); }));
   EXPECT_TRUE(bad([](IqConfig& c) { c.oversample = 0; }));

@@ -135,14 +135,43 @@ Measured on the M2 laptop with `adsb-beast-serve` (below) as the load source, 3,
 | Waveform | Mode S PPM: preamble pulses at 0, 1, 3.5, 4.5 µs, then 56 or 112 bits of 1 µs; trapezoidal pulses (rise 0.08 µs, fall 0.12 µs by default); carrier phase continuous across the message |
 | Transmitter | Per aircraft: power 125–500 W, carrier offset from 1090 MHz (Gaussian, default σ 100 kHz, clamped to the ±1 MHz tolerance), linear drift; per message: jitter. All of it is in the truth |
 | Geometry | WGS-84 positions; free-space path loss; propagation delay; vertical dipole receive antenna (2.15 dBi at the horizon, a null overhead) or isotropic |
+| Aircraft antenna (optional) | `--tx-antenna bottom` or `top` selects a mounted vertical monopole pattern. `--tx-shadow DB` sets the opposite-hemisphere loss. The default `omni` uses the original isotropic transmitter. |
 | Doppler | From the range rate along the line of sight, f_rx = f_tx (1 − ṙ/c): about ±0.9 kHz at 250 m/s |
 | Atmosphere | Effective-Earth radio horizon (k = 4/3; larger k models ducting), then a diffraction loss per km beyond it (default 1 dB/km), so aircraft fade out below the horizon. Gaseous absorption and rain are under 0.01 dB/km at L band and are left out |
+| Terrain (optional) | `--terrain FILE` loads a local elevation grid and adds diffraction loss from the strongest obstructing ridge along each covered ray. |
 | Multipath | Two-ray ground reflection over the same effective Earth as the horizon: the specular point (found by bisection), the path difference, and the divergence factor of a convex surface; \|Γ\| with phase π. Up to six fixed specular reflectors (buildings, hills) give delayed echoes, each with the Doppler of its own path and the diffraction loss of each leg beyond its horizon. A delayed copy's carrier phase comes from the LO frequency (x(t − τ)·e^(−j2π·f_LO·τ)) |
 | Mode A/C (optional) | Off by default (`--modeac-rate HZ`, mean replies per airborne aircraft per second). Replies to simulated SSR radars: each of `--modeac-radars` (default 3) rotates in 4.5–12 s with a `--modeac-beam` (default 3°) beam and interrogates an aircraft in a burst while the beam passes, at the PRF that gives the asked-for rate; each interrogation is Mode C with probability `--modeac-mode-c` (default 0.5), else Mode A, and is answered with probability 0.9. Mode A replies carry the squawk (with SPI for the `--modeac-spi` share of aircraft that have ident pressed), Mode C replies the altitude in the Gillham code to the nearest 100 ft; aircraft on the ground do not reply. Pulse train per ICAO Annex 10 / DO-181: F1, then C1 A1 C2 A2 C4 A4 X B1 D1 B2 D2 B4 D4 1.45 µs apart, F2 at 20.3 µs, SPI 4.35 µs after F2, 0.45 µs pulses with the same edges, transmitter, channel and receiver as Mode S. Mode A/C draws use their own random streams: the Mode S messages and their samples do not change (only collision flags can, where a reply overlaps) |
 | Collisions | Overlapping replies add; each annotation says whether it collided and how strong the strongest interferer was |
 | Receiver | One crystal for LO and sample clock (`--ppm`): it shifts every frequency and stretches sample time; thermal noise from the noise figure over the sample bandwidth; DC offset; IQ gain and phase imbalance; ADC clipping and quantization (`cu8` for RTL-SDR and readsb, `cs8`, `cs16`; `cf32` unquantized). `--full-scale` sets the gain: high gain (default −70 dBm) clips nearby aircraft, low gain loses distant ones in the 8-bit quantization, as with a real dongle |
 
 Each output sample averages 8 points over its sample period (the integrate-and-dump of a decimating receiver), so arrival times and pulse edges fall anywhere between samples. Any rate works (2.0, 2.4 and 12 MS/s are tested). Output is a [SigMF](https://sigmf.org) recording: `NAME.sigmf-data` and `NAME.sigmf-meta`. The metadata has the configuration, every transmitter (power, offset, drift: the truth for the frequency-stability study, §22.5), and one annotation per message: sample position, hex, SNR, received power, range, elevation, range rate, transmitter offset, Doppler, the frequency as it appears in the samples, collisions, and the aircraft's position.
+
+For a mounted aircraft antenna, `--tx-power` specifies horizontal EIRP. Gain falls toward the vertical axis of the antenna, and the shadow loss ramps in over the first 5° of the blocked hemisphere. Its default of 15 dB is a scenario parameter. The direct ray, ground reflection, and each fixed reflection use their own departure angles from the aircraft. SigMF records the mount and loss in `adsb:tx_antenna` and the direct ray's gain relative to horizontal EIRP in each `adsb:tx_antenna_gain_db` annotation. This is a fixed, level-aircraft model that approximates installed monopole patterns. [Transport Canada ADS-B installation guidance](https://tc.canada.ca/en/aviation/reference-centre/advisory-circulars/advisory-circular-ac-no-500-029)
+
+The terrain input is an Esri ASCII grid in geographic WGS-84 degrees with
+metres above mean sea level as cell values. Use north-first rows and either
+`xllcorner`/`yllcorner` or `xllcenter`/`yllcenter`. The CLI sets the receiver's
+ground elevation from the grid, rounded to the nearest metre, and uses local
+elevation for on-ground transmitters where available. A regional path is
+sampled along the line between the endpoints in latitude and longitude,
+including crossings of cell-centre lines, with bilinear interpolation
+and the existing effective-Earth curvature.
+The strongest obstruction sets the single knife-edge loss, less the loss
+for the same profile over level ground. Covered legs to fixed reflectors
+are evaluated independently. A ridge above the direct ray suppresses the
+smooth-Earth ground bounce. The single-edge approximation uses the existing
+geometric delays and is intended for controlled attenuation studies.
+Keep the source raster with the recording for reproduction.
+[ITU-R P.526](https://www.itu.int/rec/R-REC-P.526/en)
+
+Paths with missing coverage or an antimeridian crossing use the original
+propagation model. SigMF records `adsb:terrain_loss_db` for every
+rendered direct path. A value of `null` means the profile was unavailable.
+The global `adsb:terrain` counts covered and attenuated direct paths before
+weak-signal filtering. Check that ridge loss converges when the grid is
+refined or shifted before comparing decoders on a terrain scenario.
+[Flat-versus-ridge example](../REPRODUCING.md#terrain-shadowing) ·
+[Grid resolution and two ridges](../REPRODUCING.md#grid-resolution-and-two-ridges)
 
 The output is the same bytes on every platform and for any thread count: the signal path uses [`portable_math.hpp`](include/adsb/common/portable_math.hpp) (sin, cos, log, exp and atan from + − × ÷ only, since libm results differ between platforms in the last bit), and noise is seeded per 65,536-sample chunk. `test_iq.cpp` pins a hash of a whole scenario; it is equal on macOS Clang, Linux GCC 14 and Clang 18.
 
@@ -175,7 +204,7 @@ python3 scripts/iq-score.py /tmp/scene.sigmf-meta decoded.beast    # or a --raw 
 ./build/release/tools/adsb-iqsynth -o /tmp/ac --aircraft 100 --duration 20 --modeac-rate 10 --modeac-spi 0.1
 ```
 
-Not modelled yet: aircraft antenna patterns and fuselage shadowing, terrain, intra-message frequency chirp, and the RTL-SDR's own filter shape. The [MATLAB comparison](../bench/matlab/README.md) runs the MathWorks example on the same synthetic IQ and scores DF17 against SigMF truth.
+Open model extensions include aircraft attitude, antenna diversity, measured patterns by airframe, terrain reflections, intra-message frequency chirp, and the RTL-SDR's filter shape. The [MATLAB comparison](../bench/matlab/README.md) runs the MathWorks example on the same synthetic IQ and scores DF17 against SigMF truth.
 
 ### Tools and scripts
 

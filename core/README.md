@@ -386,6 +386,12 @@ The Mode A/C results above use generated replies. The [real IQ comparison](../RE
 
 ### IQ into the live pipeline (README_UPDATES.md §5.1)
 
+The supervisor's saved 1090 MHz capture enters this pipeline as raw SC16Q11
+at 2.4 MS/s. The source hardware and file details are in the
+[capture record](../REPRODUCING.md#november-30-real-iq-results), with an
+[ingest example](../SETUP.md#receiver-data). The direct RTL-SDR input below
+exercises a separate `librtlsdr` source.
+
 `adsb-live --iq FILE` runs the whole pipeline on raw samples, with our demodulator in place of readsb: IQ reader → block ring → demodulator → decode + track state → feed. [`IqSource`](include/adsb/ingest/iq_source.hpp) gives the ingest thread the same records the Beast source does.
 
 - **Reader thread:** reads blocks of `--iq-block` samples (default 16,384 = 6.8 ms at 2.4 MS/s, an RTL-SDR's 32 KB USB transfer) from a SigMF recording, a raw file or stdin. With `--iq-speed X` (default 1) a block is released when its last sample would have arrived, so a recording behaves like a receiver. `--iq-speed 0` reads as fast as the demodulator goes.

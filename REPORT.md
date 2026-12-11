@@ -77,13 +77,13 @@ Tiers from README_UPDATES.md §3; status from TEAM.md.
 
 | Tier | Item | Status |
 |---|---|---|
-| Must | A: SIMD demodulator | Measured on synthetic IQ and one real capture. The 90% recall target was met on that capture. The 10-cycle target and USB sweep are open. |
+| Must | A: SIMD demodulator | Measured on synthetic IQ and one real capture. The 90% recall target was met on that capture. The 10-cycle target and live acquisition timing are open. |
 | Must | C: decoder | TC 29/31, Comm-B and optional single-bit repair. Real-traffic field comparison completed. Position recovery is 99.998% of readsb's positions (99.93% of ours are readsb's), against a 99.9% target. |
 | Must | D: track state | Built |
 | Must | E: multicast feed with gap recovery (kernel UDP) | Built |
 | Must | F: overload semantics | Built and tested to 10× saturation |
 | Must | G: record/replay/measurement with baselines | Built; before/after benchmark on the laptop; final numbers `TODO (benchmark host)` |
-| Should | B: A/B arbitration | Built, on simulated and synthetic IQ lines; real two-receiver numbers need a second RTL-SDR |
+| Should | B: A/B arbitration | Built on simulated and synthetic IQ lines. Real A/B numbers need a second independent receive chain |
 | Should | E: AF_XDP | Built, both sides, copy mode; zero-copy `TODO (benchmark host)` |
 | Should | E: hardware timestamps and PTP | Not built (on hold) |
 | Should | E: shared-memory IPC | Built |
@@ -119,7 +119,7 @@ Tiers from README_UPDATES.md §3; status from TEAM.md.
 `TODO (write)`: a diagram of what was built, from README.md *How it fits together* and README_UPDATES.md §4, marking what is built and what is planned.
 
 ```
-receiver (RTL-SDR) → readsb ──Beast TCP──▶ adsb-live: decode + track state (C++)
+receiver software ──Beast TCP─────────▶ adsb-live: decode + track state (C++)
   or IQ file/stdin → adsb-live --iq (own demodulator; A/B: --b-port / --iq-b)
                                               │  sequenced feed: kernel UDP multicast, io_uring, AF_XDP, or shared memory
                                               │  + retransmit (UDP) and snapshot (TCP) servers for gap recovery
@@ -133,7 +133,7 @@ Topics to cover:
 - hot-path rules (README_UPDATES.md §4): one pinned thread per stage, SPSC rings, no allocation after startup, no locks or exceptions, fixed-size POD messages, event time instead of wall time;
 - the feed protocol (MoldUDP64-style; [protocol/feed_spec.md](protocol/feed_spec.md)): one JSON schema generating C++, JavaScript and Python, 72-byte `TrackUpdate` in feed v1;
 - the naive baseline build (`naive-baseline` preset): the same code with mutex queues and `std::unordered_map`;
-- planned and not built: live `librtlsdr` source, hardware timestamps, camera fusion, ITCH.
+- planned: live integration with the supervisor's receiver, hardware timestamps, camera fusion and ITCH. The direct `librtlsdr` lab input is implemented and exercised with a test device.
 
 ## 6. Workstreams
 
@@ -154,11 +154,12 @@ Each subsection: what was built, how it was verified, results, limitations. Owne
 | Start-time error | ≤ 0.14 samples (0.06 µs); readsb 0.54 | Synthetic | core/README.md |
 | Speed, 2.4 MS/s, one thread | 6.07 ns/sample (69× real time); readsb 5.35 ns | Laptop | core/README.md |
 | IQ sample → track state, 1.7 / 6.8 / 27.3 ms blocks | p50 1.2 / 5.2 / 20 ms | Laptop | core/README.md |
-| IQ sample → feed datagram sent, real IQ, 1.7 / 6.8 / 27.3 ms blocks | p50 1.09 / 4.56 / 16.0 ms, p99 1.98 / 8.40 / 29.5 ms (model: half a block + one block's demodulation, 0.99 / 3.95 / 15.8 ms); subscriber +75 µs | Real IQ, 120 s, laptop; `TODO (benchmark host)` | [IQ into the live pipeline](REPRODUCING.md#iq-into-the-live-pipeline) |
+| IQ sample → feed datagram sent, 1.7 / 6.8 / 27.3 ms blocks | p50 1.09 / 4.56 / 16.0 ms, p99 1.98 / 8.40 / 29.5 ms (model: half a block + one block's demodulation, 0.99 / 3.95 / 15.8 ms); subscriber +75 µs | Paced replay of 120 s of recorded IQ on a laptop | [IQ into the live pipeline](REPRODUCING.md#iq-into-the-live-pipeline) |
 | Sensitivity vs readsb on a real recording | 95.82% overall, 98.42% DF17 | Real IQ, 13.5 min | [November 30 comparison](REPRODUCING.md#november-30-real-iq-results) |
 | DF17 matched on the first minute of real IQ | C++ 5,126; MathWorks 3,897; readsb 5,218 | Real IQ, 60 s | [MATLAB comparison](bench/matlab/README.md#real-iq-comparison) |
 | MathWorks real-capture DF17 misses before bit decoding | 859 of 1,321 had no accepted preamble within 1.67 µs of the readsb frame | Real IQ, 60 s | [Real-capture diagnostics](bench/matlab/README.md#real-capture-diagnostics) |
-| USB transfer-size sweep on a real RTL-SDR | `TODO (live RTL-SDR)` | | |
+| Receiver-to-host acquisition timing | `TODO (live output of the supervisor's receiver)` | | [Capture setup](REPRODUCING.md#november-30-real-iq-results) |
+| USB transfer-size sweep on an RTL-SDR | `TODO (separate lab input)` | | |
 | Speed in cycles/sample on AVX2 | `TODO (benchmark host)` | | |
 
 **Limitations.** Real IQ sensitivity is measured relative to readsb on a single recording. The live `librtlsdr` path still needs a physical dongle run, and the 10-cycle target needs a benchmark-host measurement. The generator includes Mode A/C replies. Aircraft antenna patterns and terrain remain open. The MATLAB comparison covers DF17, and the stock example exceeded its candidate capacity on the synthetic 600-aircraft case.
@@ -189,7 +190,7 @@ Each subsection: what was built, how it was verified, results, limitations. Owne
 | Two synthetic IQ receivers | 744 copies matched exactly; union 1,138 frames, 16% over the better line | Synthetic | core/README.md |
 | Relative radio clock | +20.000 ppm recovered (true +20) | Synthetic | core/README.md |
 | Cost | about 25 ns per frame | Laptop | core/README.md |
-| Two real receivers: contribution, win margin, clock | `TODO (real recordings)`: needs a second RTL-SDR | | |
+| Two real receivers: contribution, win margin, clock | `TODO (independent receive chains)` | | |
 
 **Limitations.** Linear clock model (no temperature wander); no real two-receiver data.
 
@@ -387,7 +388,7 @@ Source: core/README.md *How correctness is checked*, spec/README.md, spec/memory
 ## 9. Limitations and future work
 
 `TODO (write)`. Collect the per-workstream limitations above, then:
-- hardware still needed for benchmark-host timing, zero-copy NIC tests, live RTL-SDR and the USB transfer-size sweep, two-receiver measurements, and camera fusion. See [hardware requirements](REPRODUCING.md#what-needs-hardware).
+- hardware still needed for benchmark-host timing, zero-copy NIC tests, live timing on the supervisor's receiver, two-receiver measurements, and camera fusion. The optional RTL-SDR USB sweep has its own lab setup. [Hardware requirements](REPRODUCING.md#what-needs-hardware)
 - not started: hardware timestamps and PTP (on hold), camera fusion (I), ITCH (J);
 - stretch goals (README_UPDATES.md §15): backtester, FPGA, multilateration (the arbiter's relative clock is groundwork).
 
@@ -413,7 +414,7 @@ From README_UPDATES.md §19. `TODO (write)`: status per milestone at submission.
 | Milestone | Exit criteria (plan) | Status |
 |---|---|---|
 | M0 Foundations | CMake, CI, SPSC ring, clock, histogram; hardware checks; feed spec | |
-| M1 Demodulator + decoder | ≥ 90% of readsb on IQ recordings; USB sweep; decoder ≥ 99.9% agreement; fuzzers in CI | IQ target met on one capture, fuzzers run in CI, and the real-traffic position agreement target met (99.998% of readsb's positions, 40 min). The USB sweep is open. |
+| M1 Demodulator + decoder | ≥ 90% of readsb on IQ recordings, live acquisition timing, decoder ≥ 99.9% agreement, fuzzers in CI | IQ target met on one capture, fuzzers run in CI, and the real-traffic position agreement target met (99.998% of readsb's positions, 40 min). Live acquisition timing is open. |
 | M2 Track state + A/B | Open-addressing table with expiry; two-line arbitration live | |
 | M3 Feed (kernel UDP) | Publisher, recovery servers, feed-cli, gateway; TLA+ checks | |
 | M4 Measurement + overload | Determinism hash in CI; 10k aircraft; naive baseline; overload 2× and 10×; conflated feed; first benchmark report | |

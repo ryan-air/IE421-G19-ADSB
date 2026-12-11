@@ -118,7 +118,7 @@ so their recall denominators differ.
 
 ## Real IQ comparison
 
-On the first 60 seconds of the [November 30 recording](../../REPRODUCING.md#november-30-real-iq-results),
+On the first 60 seconds of the supervisor's [November 30 IQ recording](../../REPRODUCING.md#november-30-real-iq-results),
 the stock MathWorks example in MATLAB R2025b matched 3,897 of readsb's
 5,218 DF17 frames (74.68%). C++ matched 5,126 (98.24%). Of the readsb
 frames, 3,885 matched both receivers, 1,241 matched only C++, 12 matched

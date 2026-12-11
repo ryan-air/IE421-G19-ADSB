@@ -9,7 +9,8 @@ It extends the Fall 2025 ADS-B tracker, in which a Python streamer wrote to Post
 ## How it fits together
 
 ```
-receiver (RTL-SDR) → readsb ──Beast TCP──▶ adsb-live: decode + track state (C++)
+receiver software ──Beast TCP─────────▶ adsb-live: decode + track state (C++)
+1090 MHz IQ file or stream ───────────▶ adsb-live --iq: demodulate + track state
                                               │  sequenced feed: kernel UDP multicast, io_uring, AF_XDP, or shared memory
                                               │  + retransmit (UDP) and snapshot (TCP) servers for gap recovery
                                               ▼
@@ -66,7 +67,7 @@ core/build/release/tools/adsb-publish /tmp/demo.adsbrec --feed 127.0.0.1:41900 -
 
 Then open http://127.0.0.1:8080/ for the live map. The gateway's counters are at http://127.0.0.1:8080/gateway/stats.
 
-To track real aircraft, run readsb with an RTL-SDR receiver and point `adsb-live` at its Beast output (see [core/README.md](core/README.md)).
+For real traffic, connect `adsb-live` to a reachable Beast TCP service or pass it an IQ recording. The supervisor's ADS-B capture uses a non-USB acquisition path and is available to the pipeline as SC16Q11 samples. A separate direct RTL-SDR lab input remains available. [Receiver and capture setup](SETUP.md#receiver-data)
 
 [SETUP.md](SETUP.md) covers everything else: sanitizer builds, fuzzing, the determinism check, the protocol code generator, the TLA+ model, and the baseline benchmark.
 

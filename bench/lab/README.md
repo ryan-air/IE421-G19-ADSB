@@ -80,6 +80,11 @@ scp LAB_HOST:IE421-G19-ADSB/bench/lab/runs/RUN.tar.gz .
 ## The carrier step
 
 ```bash
+# Supervisor's saved capture
+bench/lab/run.sh --steps carrier --iq rx2_20261130_192146.sc16 \
+  --iq-format sc16q11 --iq-rate 2400000 --receiver LAT,LON,ALT_M
+
+# Separate lab run with an RTL-SDR
 bench/lab/run.sh --steps carrier --receiver LAT,LON,ALT_M
 ```
 
@@ -99,7 +104,7 @@ bench/lab/run.sh --steps iqlatency --iq rx2_20261130_192146.sc16 --iq-format sc1
 bench/lab/run.sh --steps iqlatency --iq carrier/capture.sigmf-meta   # a carrier-step recording kept with --keep-iq
 ```
 
-- **What it measures:** for blocks of 4,096, 16,384 and 65,536 samples (1.7, 6.8 and 27.3 ms at 2.4 MS/s; an SDR's USB transfer), the time from a frame's last sample to the feed datagram carrying its update being handed to the kernel (`adsb-live --batch-us 0`), and the subscriber's publish → applied time. Each run plays the same first 120 s of the recording at real time; 5 rounds, the block order rotating, so the block sizes alternate.
+- **What it measures:** for replay blocks of 4,096, 16,384 and 65,536 samples (1.7, 6.8 and 27.3 ms at 2.4 MS/s), the time from a frame's last sample to its feed datagram being handed to the kernel (`adsb-live --batch-us 0`), and the subscriber's publish → applied time. Each run plays the same first 120 s at real time across five rounds with rotating block order. These timings start at the replay sample clock.
 - **The model it is checked against:** half a block of waiting plus demodulating one whole block, with the demodulator's speed from an unpaced run on the same samples.
 - **Stalls:** a run where the reader itself fell more than 25 ms behind its schedule was held up by the host. It is reported and marked, and left out of the p99.9 and max values.
 - **`--cpus A,B`** pins `adsb-live`'s ingest and state threads.

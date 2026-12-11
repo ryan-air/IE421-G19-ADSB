@@ -85,7 +85,7 @@ RTL-SDR ─▶ dump1090 ──SBS-1 text (TCP 30003)──▶ Python streamer �
 
 ### Where the time actually goes
 
-This latency budget is why the project owns the radio path instead of starting at a decoded feed:
+This latency budget describes the Fall 2025 Pi/RTL-SDR setup and explains why the project owns the radio path. The supervisor's current ADS-B recording uses a non-USB capture path. The recording supports paced replay measurements, and timing the receiver-to-host link requires a live measurement on that setup. [Current capture](REPRODUCING.md#november-30-real-iq-results)
 
 | Segment | Approximate latency | Who controls it today |
 |---|---|---|
@@ -151,13 +151,13 @@ The plan is deliberately prioritized so the core is finished to a high standard 
 ## 4. Target Architecture
 
 ```
-  Antenna A ─▶ RTL-SDR A ─USB─▶ [IQ Ingest A]─SPSC─▶[Demod A]─┐
+  Antenna A ─▶ Receiver A ────▶ [IQ Ingest A]─SPSC─▶[Demod A]─┐
                                   core 1           core 2     │ SPSC
                                                               ▼
                                                          [Arbiter]─SPSC─▶[Decode+State]─SPSC─▶[Publish]──▶ transport
                                                            core 4           core 5             core 6       │
                                                               ▲ SPSC                                        │
-  Antenna B ─▶ RTL-SDR B ─USB─▶ [IQ Ingest B]─SPSC─▶[Demod B]─┘                                             │
+  Antenna B ─▶ Receiver B ────▶ [IQ Ingest B]─SPSC─▶[Demod B]─┘                                             │
                                   core 3           core 3                                                   │
                                                                                                             │
   Off the live path:  readsb (oracle) · [Recorder] tap on IQ and frames · per-thread HDR histograms         │
@@ -187,9 +187,9 @@ Core numbers are for an x86 host with at least 8 isolated cores. On a 4-core Pi 
 ## 5. Workstream A — RF Ingest and SIMD Demodulator
 
 ### 5.1 IQ ingest
-- Read samples directly from **librtlsdr** with `rtlsdr_read_async`, on a dedicated pinned thread. Each USB callback copies the block into a pre-allocated IQ ring and stamps it with `CLOCK_MONOTONIC_RAW` (or TSC/`CNTVCT_EL0`) and a running **sample index**.
-- **USB transfer-size experiment:** sweep the transfer size from 256 KB (≈ 55 ms of samples at 2.4 MS/s, the default) down to 16 KB (≈ 3.4 ms), and the buffer count from 2 to 32. Plot sample-to-wire latency against dropped USB transfers and against CPU and interrupt load. This single tradeoff curve is the largest latency gain in the whole system.
-- Sample-drop detection: gaps in the expected sample index, plus librtlsdr drop counters.
+- **Supervisor's receiver:** the existing pipeline consumes exported SC16Q11 IQ through `adsb-live --iq`. To measure live acquisition latency and sample loss, first confirm the receiver's streaming interface and clock. The documented replay benchmark starts at the sample clock of a saved file. [Capture and replay details](REPRODUCING.md#november-30-real-iq-results)
+- **RTL-SDR lab input:** `librtlsdr` calls `rtlsdr_read_async` on a reader thread. The callback copies each USB transfer into a pre-allocated IQ ring, stamps arrival using a monotonic clock, and tracks the sample index and application-side drops.
+- **RTL-SDR USB transfer-size experiment:** sweep USB transfer sizes from 256 KiB (≈ 55 ms of `cu8` samples at 2.4 MS/s) to 16 KiB (≈ 3.4 ms) and buffer counts from 2 to 32. Compare latency, block drops and CPU load for this lab input.
 
 ### 5.2 Demodulator
 - **Stage 1 (2.0 MS/s):** one sample per 0.5 µs chip, the classic dump1090 layout. This is the simplest correct design, and gets us to M1 quickly.
@@ -197,7 +197,7 @@ Core numbers are for an x86 host with at least 8 isolated cores. On a 4-core Pi 
 - **Magnitude:** compute `|I + jQ|` with SIMD (AVX2 / NEON) using an approximation such as alpha-max-plus-beta-min. Benchmark it against the classic 64K-entry, 128 KB lookup table, which does not fit in L1. Measure cache misses for both.
 - **Preamble detection:** a vectorized correlation over the 8 µs, 4-pulse preamble pattern with relative-amplitude checks. Candidates go to a scalar bit slicer that reads 56 or 112 bits.
 - **CRC-24** check, as in §7.2. Output is a `RawFrame` (payload, sample index, signal level, host timestamp of the containing block), the same struct the Beast parser produces. Everything downstream is source-agnostic.
-- **Timing:** we own the sample counter. A frame's radio time is `block_host_time + (sample_index − block_start) / sample_rate`. This is refined by a linear fit of sample index against host time, which absorbs USB callback jitter. The result is a **sample-to-wire** latency with a known error bound.
+- **Timing:** we own the sample counter. A frame's radio time is `block_host_time + (sample_index − block_start) / sample_rate`. The estimate relates sample indices to block arrival times. Benchmark reports identify the input clock and whether the timing starts at paced replay or a live sample source.
 
 ### 5.3 Verification and comparison
 - **Differential against readsb** on the same IQ recordings (`--ifile`): per-frame match/miss/extra classification, sensitivity as a function of signal level, and false-decode rate.
@@ -211,7 +211,7 @@ Core numbers are for an x86 host with at least 8 isolated cores. On a 4-core Pi 
 Exchanges publish every message on two redundant feeds (A and B). Feed handlers take whichever copy arrives first and use the other only to fill gaps. ADS-B fits this naturally if we run **two independent radio chains at the same site**.
 
 ### 6.1 Setup
-- Two RTL-SDRs with separate antennas, placed apart and ideally on separate USB controllers, so their losses are independent (multipath, interference, and USB drops differ per line).
+- Two independent 1090 MHz receive chains with separate antennas and capture paths, so they tolerate different losses and interference. Two inputs on one SDR can support channel comparison, while A/B resilience needs independent chains.
 - Each line runs its own ingest and demodulator threads into its own SPSC ring to the arbiter.
 
 ### 6.2 Arbitration
@@ -228,7 +228,7 @@ Exchanges publish every message on two redundant feeds (A and B). Feed handlers 
 ### 6.4 Status (built, on simulated lines)
 - `Arbiter` (`core/include/adsb/ingest/arbiter.hpp`): payload + length as identity, FIFO of entries with an open-addressing index, event-time window, up to four lines, the §6.3 counters, win-margin histograms, and a linear fit of the two radio clocks. In `adsb-live` the state thread merges two ingest queues (two readsb Beast streams, or two IQ inputs through our demodulator) by receive time; `adsb-replay --arbitrate` repeats a live run's decisions from its recording.
 - The window had to grow beyond 5 ms in `adsb-live`: readsb batches its Beast output for up to 50 ms, and an IQ line hands over a whole block's frames at once (6.8 ms at 16,384 samples), so copies arrive further apart than the radio path alone would suggest. Defaults: 60 ms for Beast lines, twice the block duration for IQ lines.
-- Fault injection is simulated (`adsb-synth --outage`, a Beast server stopped mid-run); unplugging a real dongle waits for the second RTL-SDR. Results: `core/README.md`, *A/B line arbitration*.
+- Fault injection is simulated (`adsb-synth --outage`, a Beast server stopped mid-run). A real input-failure test needs two independent receive chains. Results: `core/README.md`, *A/B line arbitration*.
 
 ---
 
@@ -401,7 +401,7 @@ A feed handler is judged by what it does when it cannot keep up, not only by how
 | Comparison | "Before" | "After" |
 |---|---|---|
 | **System level** | Fall 2025: dump1090 → SBS-1 → Python → Postgres → 2 s poll | IQ → own demodulator → A/B → C++ → multicast → WebSocket |
-| **Radio path** | readsb in the path, default buffers | Own demodulator, tuned USB transfer size |
+| **Radio path** | readsb in the path, default buffers | Own demodulator and measured buffering on the receiver's actual interface |
 | **Implementation level** (same code, chosen by a build flag) | Mutex and condition-variable queues, `unordered_map`, `std::string`, heap allocation per message, unpinned threads | SPSC rings, open addressing, POD messages, no allocation, pinned and isolated cores |
 | **Transport** | Kernel UDP | io_uring, AF_XDP, shared memory |
 | **Ablation** | Each optimization turned off one at a time | Shows which change bought the improvement |
@@ -558,7 +558,7 @@ group_19_project/
 
 | Environment | Hardware | Used for |
 |---|---|---|
-| **Receiver site** | **2× RTL-SDR (v4 preferred) + 2× 1090 MHz antennas** (A/B), on separate USB controllers | Live A/B capture |
+| **Receiver site** | Supervisor's ADS-B receiver, its live output, and a second independent 1090 MHz receive chain for A/B | Live ingest and A/B capture |
 | **Benchmark host** | x86-64 Linux, ≥ 8 physical cores, **Intel RDT or AMD PQoS**, SMT off for benchmark runs | Headline numbers, noisy-neighbor and transport experiments |
 | **NICs** | **2× NIC with hardware timestamping and AF_XDP zero-copy** (for example Intel i210/i225/i226, X710, E810), direct cable between hosts | Wire latency, PTP, kernel bypass |
 | **Second host** | Any Linux box with a matching NIC | Cross-host subscriber |
@@ -577,7 +577,7 @@ The plan assumes a 14-week semester. The Beast TCP source lets the decoder and s
 | Week | Milestone | Exit criteria |
 |---|---|---|
 | 1–2 | **M0 — Foundations** | CMake and CI working. SPSC ring, clock, and histogram done with tests. Hardware capability checks (`ethtool -T`, AF_XDP zero-copy, RDT). First IQ and frame recordings. Feed spec v1. |
-| 2–5 | **M1 — Demodulator + decoder** (in parallel) | Demodulator at 2.0 MS/s reaching ≥ 90% of readsb on IQ recordings. USB transfer-size sweep done. Decoder ≥ 99.9% agreement with the oracle. Fuzzers in CI. |
+| 2–5 | **M1 — Demodulator + decoder** (in parallel) | Demodulator at 2.0 MS/s reaching ≥ 90% of readsb on IQ recordings. Characterize capture buffering on the actual receiver interface. Decoder ≥ 99.9% agreement with the oracle. Fuzzers in CI. |
 | 4–6 | **M2 — Track state + A/B arbitration** | Open-addressing table with expiry. Microbenchmarks against both baselines. Two-line arbitration live, with per-line contribution and win-margin results. |
 | 5–7 | **M3 — Feed (kernel UDP)** | Publisher, retransmit and snapshot servers, `feed-cli`, gateway. The web UI runs off the feed. **TLA+ model checks.** Gap recovery passes under random and burst loss. |
 | 7–9 | **M4 — Measurement + overload** | Determinism hash in CI. Load generator at 10k aircraft. Naive baseline. Overload tests at 2× and 10×. Conflated feed. **First full benchmark report.** |
@@ -595,7 +595,7 @@ The plan assumes a 14-week semester. The Beast TCP source lets the decoder and s
 | Risk | Impact | Mitigation |
 |---|---|---|
 | The in-house demodulator is less sensitive than readsb | Fewer frames | Start at 2.0 MS/s for correctness, then move to 2.4 MS/s. readsb's Beast source stays available. Report sensitivity honestly. |
-| Small USB transfers cause sample drops | Latency gain costs data | That tradeoff is the experiment. We pick the knee of the curve and report both axes. |
+| Small blocks raise scheduling overhead and can cause sample drops | Latency gain costs data | Measure latency and sample loss together for the receiver's transport |
 | Benchmark NIC lacks hardware timestamps or AF_XDP zero-copy | Weaker transport results | Check in week 1. Buy a cheap Intel i210/i226 card if needed. Copy-mode AF_XDP is still reported. |
 | Benchmark CPU lacks RDT | No CAT/MBA rows | Check in week 1. Report the isolation-only rows otherwise. |
 | Live ADS-B traffic is too low to stress the pipeline | Weak throughput story | Synthetic load generator, plus the ITCH workstream for real exchange-rate data. |
@@ -612,7 +612,7 @@ These are team and hardware questions to settle in Week 1:
 1. **Workstream owners** (see the suggestion in §19).
 2. **Benchmark host:** which x86 Linux machine with root, ≥ 8 cores, and RDT?
 3. **NICs:** do our hosts have hardware timestamping and AF_XDP zero-copy, or do we buy Intel i210/i226 cards?
-4. **Second RTL-SDR and antenna** for the B line: purchase or borrow?
+4. **Second independent receiver and antenna** for the B line: purchase or borrow?
 5. **Camera hardware and a site** with a view of the CMI approach path.
 6. **FPGA board availability** through the course.
 7. **ITCH data:** confirm access to and storage for full-day Nasdaq sample files.
@@ -705,7 +705,7 @@ We ran the MathWorks receiver on the same 2.4 MS/s IQ as our demodulator. It mat
 **Method:**
 1. **Estimate the carrier frequency of every decoded message** from the IQ samples: phase slope across the pulses, refined with the known bit pattern once the message is decoded.
 2. **Subtract the Doppler**, computed from the aircraft's own decoded position and velocity. It is at most about 1 kHz, small next to the offsets but larger than the drift we want to see.
-3. **Subtract the receiver's own frequency error.** Use a GPS-disciplined SDR, or calibrate an RTL-SDR against a reference signal or the average over many aircraft.
+3. **Subtract the receiver's own frequency error.** Use a disciplined SDR or calibrate the receiver against a known reference signal. Estimation from aircraft offsets is an alternative when no reference is available.
 4. **Group the results:**
    - by aircraft (ICAO address);
    - by type, from a public aircraft database and the ADS-B emitter category;
@@ -729,7 +729,8 @@ Multipath turned out to be the largest error source. The real study waits for re
 | Need | For |
 |---|---|
 | Benchmark Linux host (≥ 8 cores, root, ideally Intel RDT) with a **hardware-timestamping NIC with AF_XDP zero-copy** (Intel i210/i226, X710 or E810), two if possible | Headline latency numbers, PTP, zero-copy AF_XDP, noisy-neighbor experiments |
-| **ADS-B receiver:** RTL-SDR (v4) with a 1090 MHz antenna, or a better SDR; ideally a **GPS-disciplined reference** | Live ingest, USB transfer-size sweep, additional IQ captures and the frequency study |
+| **HamGeek ADI Pluto+ ADS-B receiver:** confirm live output and frequency-reference settings. [Receiver setup](SETUP.md#receiver-data) | Live ingest, acquisition timing, additional IQ captures and the frequency study |
+| **Optional RTL-SDR lab setup:** dongle and 1090 MHz antenna | Live `librtlsdr` and USB transfer-size sweep on the lab path |
 | **OpenSky Network research access** | Additional real traffic for decoder agreement and large replays |
 | **Exchange data:** Nasdaq ITCH 5.0 files or pcaps | Workstream J |
 

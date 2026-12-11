@@ -618,7 +618,13 @@ reports any MATLAB-only DF17 frames and leaves the recovery rate blank.
 
 #### November 30 real IQ results
 
-The professor's `rx2_20261130_192146.sc16` contains 1,939,079,168
+The project's ADS-B capture receiver is the **HamGeek ADI Pluto+ 70 MHz–6 GHz
+SDR**, with an AD936x RF transceiver and XC7Z020 FPGA. The ADS-B recording
+uses a non-USB path. The supervisor's ATSC calibration notes specify RX2 for
+that measurement. The receiver's live output protocol and connection
+details still need confirmation. [Project SDR listing](https://www.aliexpress.us/item/3256808887083049.html) · [ATSC calibration notes](README_UPDATES.md#227-ideas-from-the-discussion-of-2026-12-02)
+
+The supervisor's `rx2_20261130_192146.sc16` contains 1,939,079,168
 SC16Q11 samples at 2.4 MS/s (807.95 seconds). SHA-256
 `f1c278a770431466d94d165d0aee11f40366fae85bd7d6f0ba0c4a66a78c0525`.
 The run used the C++ demodulator from `b60ebe1` with its default settings,
@@ -667,7 +673,7 @@ for the first-minute DF17 overlap.
 | Result (100 aircraft, `check-iq-live.sh`) | Source | Where measured |
 |---|---|---|
 | Unpaced: exactly the frames `adsb-demod` finds (3,545), from a file and from stdin | core/README.md *IQ into the live pipeline* | Machine-independent |
-| Last sample → track state, 1.7 / 6.8 / 27.3 ms blocks: p50 1.2 / 5.2 / 20 ms, p99 2.1 / 9.2 / 37 ms | same | Laptop. **Benchmark host**, then a real RTL-SDR |
+| Last sample → track state, 1.7 / 6.8 / 27.3 ms blocks: p50 1.2 / 5.2 / 20 ms, p99 2.1 / 9.2 / 37 ms | same | Laptop, paced file replay. **Benchmark host** for repeatability |
 | 100× real time, 4 buffers: 77% of blocks dropped and counted | same | Laptop (depends on demodulator speed) |
 
 On real IQ (the professor's capture of 2026-11-30, SC16Q11 at 2.4 MS/s; local only, not in the repository):
@@ -894,7 +900,8 @@ Consistent with [TEAM.md](TEAM.md) and README_UPDATES.md §22.6.
 | **Linux benchmark host** (≥ 8 cores, root, isolated cores; ideally Intel RDT) | Every latency number marked **Benchmark host** above; tail analysis (explain every p99.9 outlier class); the PGO and ablation table; a 10,000-aircraft load; the noisy-neighbor isolation matrix (CAT/MBA, needs RDT) |
 | **NIC with AF_XDP zero-copy** (two ports cabled together) | AF_XDP zero-copy numbers (`bench/lab/run.sh --steps xdp`); the plan's ≥ 2× lower p99 TX target |
 | Hardware-timestamping NIC and a second host | Hardware timestamps and PTP (on hold; the professor said software/TSC timestamps are enough) |
-| **RTL-SDR** at ≥ 2.4 MS/s (the Fall 2025 Pi setup), ideally with a GPS-disciplined reference | Live `librtlsdr` run, USB transfer-size sweep, and transponder frequency measurements by aircraft type |
-| A second RTL-SDR | Real two-receiver A/B numbers |
+| **Supervisor's ADS-B receiver** with known live output and capture settings | Live integration, end-to-end acquisition latency and additional calibrated IQ captures for carrier-frequency studies |
+| **RTL-SDR** at ≥ 2.4 MS/s (the Fall 2025 Pi setup) | Separate `librtlsdr` lab run and physical USB transfer-size sweep |
+| A second independent 1090 MHz receive chain | Real two-receiver A/B numbers |
 | Camera and a site (CMI approach path) | Minimal camera fusion (plan §13) |
 | Public Nasdaq ITCH 5.0 files (no hardware) | Workstream J |

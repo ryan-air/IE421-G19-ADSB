@@ -38,6 +38,26 @@ You need **CMake ≥ 3.24**, a **C++20 compiler**, and **git**. Ninja is optiona
 
 MATLAB with Communications Toolbox is optional and supports the [MathWorks receiver comparison](bench/matlab/README.md). The regular C++ build and tests run without it.
 
+### Receiver data
+
+The project uses the **HamGeek ADI Pluto+ 70 MHz–6 GHz SDR** as its ADS-B
+capture receiver. The listed configuration has an AD936x RF transceiver
+and an XC7Z020 FPGA. [AliExpress item `3256808887083049`](https://www.aliexpress.us/item/3256808887083049.html)
+
+The supervisor's saved ADS-B capture is interleaved SC16Q11 IQ at 2.4 MS/s.
+Run it through the live pipeline from the repository root after building the
+Release tools. The file is supplied separately from the repository.
+
+```bash
+core/build/release/tools/adsb-live --iq /path/to/rx2_20261130_192146.sc16 \
+  --iq-format sc16q11 --iq-rate 2400000
+```
+
+Use `--publish 127.0.0.1:41900` to send tracks to a local gateway. If an
+external receiver service exposes Beast TCP, `adsb-live` accepts its host
+and port with `--host HOST --port PORT`. Direct `librtlsdr` input is a
+separate lab configuration for an RTL-SDR dongle. [Capture provenance](REPRODUCING.md#november-30-real-iq-results)
+
 ### macOS
 
 ```bash

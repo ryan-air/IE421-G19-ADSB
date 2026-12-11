@@ -728,7 +728,7 @@ Multipath turned out to be the largest error source. The real study waits for re
 | Need | For |
 |---|---|
 | Benchmark Linux host (≥ 8 cores, root, ideally Intel RDT) with a **hardware-timestamping NIC with AF_XDP zero-copy** (Intel i210/i226, X710 or E810), two if possible | Headline latency numbers, PTP, zero-copy AF_XDP, noisy-neighbor experiments |
-| **Supervisor's ADS-B receiver:** confirmed live output and frequency-reference settings | Live ingest, acquisition timing, additional IQ captures and the frequency study |
+| **Supervisor's ADS-B receiver:** confirm live output and frequency-reference settings for the [project SDR](SETUP.md#receiver-data) | Live ingest, acquisition timing, additional IQ captures and the frequency study |
 | **Optional RTL-SDR lab setup:** dongle and 1090 MHz antenna | Live `librtlsdr` and USB transfer-size sweep on the lab path |
 | **OpenSky Network research access** | Additional real traffic for decoder agreement and large replays |
 | **Exchange data:** Nasdaq ITCH 5.0 files or pcaps | Workstream J |

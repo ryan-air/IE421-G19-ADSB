@@ -509,11 +509,11 @@ reports any MATLAB-only DF17 frames and leaves the recovery rate blank.
 
 #### November 30 real IQ results
 
-The team identified the receiver by its [product listing](https://www.aliexpress.us/item/3256808887083049.html).
-The [supervisor's hardware notes](README_UPDATES.md#227-ideas-from-the-discussion-of-2026-12-02)
-describe a dual-channel Pluto+ and identify RX2 for the ATSC calibration. The
-supervisor confirmed that the ADS-B recording path does not use USB. The
-recording interface and live output are still to be confirmed.
+The supervisor describes the SDR as a **dual-channel Pluto+** and identifies
+RX2 for the ATSC calibration. The project uses the board referenced by
+AliExpress item `3256808887083049`. The ADS-B recording uses a non-USB path.
+The exact board variant, recording interface and live output still need
+confirmation. [Hardware notes](README_UPDATES.md#227-ideas-from-the-discussion-of-2026-12-02) · [Project SDR listing](https://www.aliexpress.us/item/3256808887083049.html)
 
 The supervisor's `rx2_20261130_192146.sc16` contains 1,939,079,168
 SC16Q11 samples at 2.4 MS/s (807.95 seconds). SHA-256

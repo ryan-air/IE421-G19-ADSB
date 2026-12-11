@@ -40,8 +40,8 @@ MATLAB with Communications Toolbox is optional and supports the [MathWorks recei
 
 ### Receiver data
 
-**Project SDR:** The hardware notes identify a dual-channel Pluto+.
-The team supplied this reference for the board in use. [AliExpress item 3256808887083049](https://www.aliexpress.us/item/3256808887083049.html)
+The project uses **AliExpress item `3256808887083049`** as its ADS-B capture
+receiver. [SDR product listing](https://www.aliexpress.us/item/3256808887083049.html)
 
 The supervisor's saved ADS-B capture is interleaved SC16Q11 IQ at 2.4 MS/s.
 Run it through the live pipeline from the repository root after building the

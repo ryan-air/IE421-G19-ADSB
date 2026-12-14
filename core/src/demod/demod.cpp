@@ -1,5 +1,6 @@
 #include "adsb/demod/demod.hpp"
 #include "adsb/demod/bit_posterior.hpp"
+#include "adsb/demod/kalman_position_prior.hpp"
 #include "adsb/demod/position_prior.hpp"
 
 #include <algorithm>
@@ -166,6 +167,10 @@ bool validate(const DemodConfig& c, std::string* why) {
     return fail("identity_prior_probability must be in (0.5, 1)");
   if (!(c.identity_prior_ttl_s > 0.0 && c.identity_prior_ttl_s <= 1e6))
     return fail("identity_prior_ttl_s must be in (0, 1e6]");
+  if (!(c.kalman_repair_nis_max >= 0.0 && std::isfinite(c.kalman_repair_nis_max)))
+    return fail("kalman_repair_nis_max must be finite and nonnegative");
+  if (c.kalman_repair_nis_max > 0.0 && !c.track_position_prior)
+    return fail("kalman_repair_nis_max requires track_position_prior");
   if (!(c.first_arrival_us >= 0.0 && c.first_arrival_us <= 200.0)) return fail("first_arrival_us must be in [0, 200]");
   if (!(c.first_arrival_match > 0.0 && c.first_arrival_match <= 1.0)) return fail("first_arrival_match must be in (0, 1]");
   if (!(c.duplicate_window_us >= 0.0 && c.duplicate_window_us <= 1e6)) return fail("duplicate_window_us must be in [0, 1e6]");
@@ -220,18 +225,22 @@ class AddressTable {
   static constexpr std::size_t kSize = 4096;  // power of two
   static constexpr std::size_t kProbe = 32;
 
+  void enable_kalman() { kalman_ = std::make_unique<KalmanPositionPrior[]>(kSize); }
+
   void add(std::uint32_t icao, std::uint64_t now) noexcept {
     std::size_t h = hash(icao);
     std::size_t victim = h;
     std::uint64_t oldest = ~std::uint64_t{0};
     for (std::size_t i = 0; i < kProbe; ++i) {
-      Entry& e = t_[(h + i) & (kSize - 1)];
+      const std::size_t slot = (h + i) & (kSize - 1);
+      Entry& e = t_[slot];
       if (e.used && e.icao == icao) {
         e.seen = now;
         return;
       }
       if (!e.used) {
         e = Entry{};
+        if (kalman_) kalman_[slot] = {};
         e.icao = icao;
         e.seen = now;
         e.used = true;
@@ -243,6 +252,7 @@ class AddressTable {
       }
     }
     t_[victim] = Entry{};
+    if (kalman_) kalman_[victim] = {};
     t_[victim].icao = icao;
     t_[victim].seen = now;
     t_[victim].used = true;
@@ -289,10 +299,31 @@ class AddressTable {
                          double sample_rate_hz) noexcept {
     const std::size_t h = hash(icao);
     for (std::size_t i = 0; i < kProbe; ++i) {
-      Entry& e = t_[(h + i) & (kSize - 1)];
+      const std::size_t slot = (h + i) & (kSize - 1);
+      Entry& e = t_[slot];
       if (!e.used) return;
-      if (e.icao == icao) { e.position.observe(frame, now, sample_rate_hz); return; }
+      if (e.icao == icao) {
+        const auto fix = e.position.observe(frame, now, sample_rate_hz);
+        if (kalman_ && fix) kalman_[slot].observe_position(*fix, now, sample_rate_hz);
+        return;
+      }
     }
+  }
+
+  void remember_velocity(std::uint32_t icao, const std::uint8_t* frame, std::uint64_t now,
+                         double rate) noexcept {
+    if (auto* prior = kalman(icao)) prior->observe_ground_velocity(frame, now, rate);
+  }
+
+  [[nodiscard]] KalmanPositionPrior* kalman(std::uint32_t icao) noexcept {
+    if (!kalman_) return nullptr;
+    const std::size_t h = hash(icao);
+    for (std::size_t i = 0; i < kProbe; ++i) {
+      const std::size_t slot = (h + i) & (kSize - 1);
+      if (!t_[slot].used) break;
+      if (t_[slot].icao == icao) return &kalman_[slot];
+    }
+    return nullptr;
   }
 
   [[nodiscard]] const PositionPrior* position(std::uint32_t icao, std::uint64_t now,
@@ -320,6 +351,7 @@ class AddressTable {
     return static_cast<std::size_t>((icao * 0x9E3779B1u) >> 20) & (kSize - 1);
   }
   std::array<Entry, kSize> t_{};
+  std::unique_ptr<KalmanPositionPrior[]> kalman_;
 };
 
 inline bool address_parity_df(unsigned df) noexcept {
@@ -547,6 +579,8 @@ struct Demodulator::Impl {
 Demodulator::Demodulator(const DemodConfig& cfg) : cfg_(cfg), impl_(std::make_unique<Impl>()) {
   spu_ = cfg_.sample_rate_hz / 1e6;
   Impl& im = *impl_;
+  if (cfg_.track_position_prior && (cfg_.kalman_repair_nis_max > 0.0 || cfg_.position_repair_observer))
+    im.addresses.enable_kalman();
   im.phases = std::clamp(cfg_.phases, 1, 16);
   im.chip_len = static_cast<float>(spu_ / 2);
   im.chips.resize(static_cast<std::size_t>(im.phases * kMaxChips));
@@ -989,6 +1023,7 @@ void Demodulator::scan(bool final) {
       std::uint32_t icao = 0;
       int corrected = -1;
       int flipped[2] = {-1, -1};
+      bool position_repaired = false;
     } best;
     bool any_preamble = false;
     bool saw_unknown_address = false;
@@ -1004,6 +1039,7 @@ void Demodulator::scan(bool final) {
       int pool_size;
       int pool_limit;
       const PositionPrior* position;
+      std::uint32_t raw_icao;
       float quality;
       float signal;
     };
@@ -1135,6 +1171,7 @@ void Demodulator::scan(bool final) {
         for (float q : quiet_chips) chip_variance += (q - quiet) * (q - quiet);
         chip_variance = chip_variance / 12.0f + 0.0225f * pulse_level * pulse_level;
         const std::uint32_t raw_icao = std::uint32_t{bytes[1]} << 16 | std::uint32_t{bytes[2]} << 8 | bytes[3];
+        w.raw_icao = raw_icao;
         const std::uint64_t now = base_ + static_cast<std::uint64_t>(t);
         const std::uint8_t tc = bytes[4] >> 3;
         w.position = cfg_.track_position_prior && df == 17 &&
@@ -1276,6 +1313,7 @@ void Demodulator::scan(bool final) {
         // original priority: weakest single, second single, then the pair.
         float best_cost = 1e30f;
         bool baseline_found = false;
+        bool chosen_extended = false;
         int chosen0 = -1, chosen1 = -1;
         std::uint32_t chosen_addr = 0;
         std::uint8_t chosen_bytes[14] = {};
@@ -1300,7 +1338,8 @@ void Demodulator::scan(bool final) {
           if (extended && (baseline_found || w.position == nullptr)) continue;
           const float cost = w.flip_cost[a] + (b >= 0 ? w.flip_cost[b] : 0.0f);
           if (extended && cost > 12.0f) continue;  // require RF support as well as a plausible track
-          if (cost >= best_cost && (extended || baseline_found)) continue;
+          if (cost >= best_cost && (extended || baseline_found) &&
+              !(extended && cfg_.position_repair_observer)) continue;
           std::uint8_t fb[14];
           std::memcpy(fb, w.bytes, sizeof fb);
           std::uint32_t syn = w.syn ^ tab[f0];
@@ -1320,8 +1359,23 @@ void Demodulator::scan(bool final) {
           if (!ok) continue;
           float ranked_cost = cost;
           if (extended) {
+            if (addr != w.raw_icao) continue;  // The reference belongs to the original address.
             const auto p = w.position->penalty(fb, now, cfg_.sample_rate_hz);
             if (!p) continue;
+            if (cfg_.kalman_repair_nis_max > 0.0 || cfg_.position_repair_observer) {
+              const auto* prior = im.addresses.kalman(addr);
+              const auto reference = w.position->reference(now, cfg_.sample_rate_hz);
+              const auto position = reference ? PositionPrior::local_candidate(fb, reference->position) : std::nullopt;
+              const auto score = prior && position ? prior->innovation(*position, now, cfg_.sample_rate_hz) : std::nullopt;
+              if (cfg_.position_repair_observer && score) {
+                PositionRepairCandidate candidate{now, {}, {f0, f1}, reference->age_s, score->east_m,
+                    score->north_m, score->forecast_variance_m2, score->measurement_variance_m2,
+                    score->squared, cost};
+                std::memcpy(candidate.bytes, fb, sizeof fb);
+                cfg_.position_repair_observer(cfg_.position_repair_context, candidate);
+              }
+              if (cfg_.kalman_repair_nis_max > 0.0 && (!score || score->squared > cfg_.kalman_repair_nis_max)) continue;
+            }
             ranked_cost += static_cast<float>(*p);
           } else if (!baseline_found) {
             // Existing eight-bit search has priority even if an extended
@@ -1334,6 +1388,7 @@ void Demodulator::scan(bool final) {
           chosen0 = f0;
           chosen1 = f1;
           chosen_addr = addr;
+          chosen_extended = extended;
           std::memcpy(chosen_bytes, fb, sizeof fb);
         }
         if (chosen0 >= 0) {
@@ -1346,6 +1401,7 @@ void Demodulator::scan(bool final) {
           best.corrected = -1;
           best.flipped[0] = chosen0;
           best.flipped[1] = chosen1;
+          best.position_repaired = chosen_extended;
           best.margin = 0.0f;
         }
       }
@@ -1665,6 +1721,7 @@ void Demodulator::scan(bool final) {
       f.corrected_bit = static_cast<std::int8_t>(best.corrected);
       f.flipped_bits[0] = static_cast<std::int8_t>(best.flipped[0]);
       f.flipped_bits[1] = static_cast<std::int8_t>(best.flipped[1]);
+      f.position_repaired = best.position_repaired;
       if (best.flipped[0] >= 0) ++stats_.weak_flipped;
       ++stats_.frames;
       ++stats_.by_df[f.df];
@@ -1682,6 +1739,7 @@ void Demodulator::scan(bool final) {
         if (tc >= 1 && tc <= 4) im.addresses.remember_identity(best.icao, best.bytes, now);
         if (cfg_.track_position_prior && ((tc >= 9 && tc <= 18) || (tc >= 20 && tc <= 22)))
           im.addresses.remember_position(best.icao, best.bytes, now, cfg_.sample_rate_hz);
+        if (tc == 19) im.addresses.remember_velocity(best.icao, best.bytes, now, cfg_.sample_rate_hz);
       }
     }
     // Resume shortly before the message's end: the next reply's preamble

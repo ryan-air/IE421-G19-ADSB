@@ -18,12 +18,14 @@ class PositionPrior {
  public:
   // Called only for a CRC-clean, unmodified DF17 frame. A global even/odd
   // pair establishes the first reference; subsequent clean positions may
-  // update it locally. Repaired frames must never call this method.
-  void observe(const std::uint8_t* frame, std::uint64_t now, double sample_rate_hz) noexcept {
+  // update it locally. Return the accepted CPR fix so predictor comparisons
+  // can use exactly the same observations. Repaired frames must never call this.
+  std::optional<modes::LatLon> observe(const std::uint8_t* frame, std::uint64_t now,
+                                       double sample_rate_hz) noexcept {
     modes::DecodedMsg msg;
     if (modes::decode(frame, 14, msg) != modes::DecodeStatus::kOk ||
-        !msg.has(modes::kFieldCpr) || msg.cpr_surface || !airborne_tc(msg.tc)) return;
-    if (has_position_ && now <= position_time_) return;
+        !msg.has(modes::kFieldCpr) || msg.cpr_surface || !airborne_tc(msg.tc)) return std::nullopt;
+    if (has_position_ && now <= position_time_) return std::nullopt;
 
     const auto age = [&](std::uint64_t t) {
       return now >= t ? static_cast<double>(now - t) / sample_rate_hz : 1e9;
@@ -56,15 +58,44 @@ class PositionPrior {
         position_ = *fix;
         position_time_ = now;
         has_position_ = true;
+      } else {
+        fix.reset();
       }
     }
     if (msg.cpr.odd) { odd_ = msg.cpr; odd_time_ = now; have_odd_ = true; }
     else { even_ = msg.cpr; even_time_ = now; have_even_ = true; }
+    return fix;
   }
 
   [[nodiscard]] bool recent(std::uint64_t now, double sample_rate_hz) const noexcept {
     return has_position_ && now >= position_time_ &&
            static_cast<double>(now - position_time_) / sample_rate_hz <= 10.0;
+  }
+
+  struct Reference {
+    modes::LatLon position;
+    double age_s;
+  };
+
+  [[nodiscard]] std::optional<Reference> reference(std::uint64_t now, double sample_rate_hz) const noexcept {
+    if (!recent(now, sample_rate_hz) || now == position_time_) return std::nullopt;
+    return Reference{position_, static_cast<double>(now - position_time_) / sample_rate_hz};
+  }
+
+  [[nodiscard]] static std::optional<modes::LatLon> local_candidate(const std::uint8_t* frame,
+                                                                    modes::LatLon reference) noexcept {
+    modes::DecodedMsg msg;
+    if (modes::decode(frame, 14, msg) != modes::DecodeStatus::kOk || msg.df != 17 ||
+        !msg.has(modes::kFieldCpr) || msg.cpr_surface || !airborne_tc(msg.tc)) return std::nullopt;
+    const auto position = modes::cpr_local_airborne(msg.cpr, reference);
+    if (!(distance_nm(reference, position) <= 20.0)) return std::nullopt;
+    return position;
+  }
+
+  // Read-only forecast for comparing predictors at the same timestamp.
+  [[nodiscard]] std::optional<modes::LatLon> forecast(std::uint64_t now, double sample_rate_hz) const noexcept {
+    if (!recent(now, sample_rate_hz)) return std::nullopt;
+    return predict(now, sample_rate_hz);
   }
 
   // Negative log spatial likelihood up to a constant, for a CRC-valid

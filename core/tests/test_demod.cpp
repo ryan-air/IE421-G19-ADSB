@@ -20,6 +20,7 @@
 #include "adsb/common/rng.hpp"
 #include "adsb/demod/demod.hpp"
 #include "adsb/demod/bit_posterior.hpp"
+#include "adsb/demod/kalman_position_prior.hpp"
 #include "adsb/demod/position_prior.hpp"
 #include "adsb/ingest/beast.hpp"
 #include "adsb/modes/crc24.hpp"
@@ -215,9 +216,9 @@ TEST(Demod, PositionPriorNeedsCleanPairAndExpires) {
   };
   const Frame even = frame(40.0, -88.0, false);
   const Frame odd = frame(40.0, -88.0, true);
-  prior.observe(even.bytes, 1000, 1000.0);
+  EXPECT_FALSE(prior.observe(even.bytes, 1000, 1000.0).has_value());
   EXPECT_FALSE(prior.recent(1500, 1000.0));
-  prior.observe(odd.bytes, 1500, 1000.0);
+  EXPECT_TRUE(prior.observe(odd.bytes, 1500, 1000.0).has_value());
   ASSERT_TRUE(prior.recent(2000, 1000.0));
   EXPECT_TRUE(prior.penalty(frame(40.01, -88.0, false).bytes, 2000, 1000.0).has_value());
   EXPECT_FALSE(prior.penalty(frame(41.0, -88.0, false).bytes, 2000, 1000.0).has_value());
@@ -239,6 +240,96 @@ TEST(Demod, PositionPriorPredictsMotionFromCleanFixes) {
   ASSERT_TRUE(moving.has_value());
   ASSERT_TRUE(stationary.has_value());
   EXPECT_LT(*moving, *stationary);
+}
+
+TEST(Demod, KalmanPositionPriorPredictsIrregularIntervalsWithoutChangingState) {
+  KalmanPositionPrior prior;
+  prior.observe_position({0.0, 0.0}, 0, 1000.0);
+
+  const auto later = prior.forecast(2000, 1000.0);
+  const auto earlier = prior.forecast(500, 1000.0);
+  ASSERT_TRUE(later.has_value());
+  ASSERT_TRUE(earlier.has_value());
+  EXPECT_DOUBLE_EQ(earlier->position_variance_m2, 144.0 + 0.25 * 10000.0 + 9.0 * 0.125 / 3.0);
+  EXPECT_DOUBLE_EQ(later->position_variance_m2, 144.0 + 4.0 * 10000.0 + 9.0 * 8.0 / 3.0);
+
+  // A future query must not prevent ingesting an earlier observation.
+  prior.observe_velocity(100.0, -50.0, 500, 1000.0);
+  const auto improved = prior.forecast(2000, 1000.0);
+  ASSERT_TRUE(improved.has_value());
+  EXPECT_LT(improved->position_variance_m2, earlier->position_variance_m2);
+  EXPECT_NEAR(improved->position.lon * 111120.0, 200.0, 0.1);
+  EXPECT_NEAR(improved->position.lat * 111120.0, -100.0, 0.1);
+}
+
+TEST(Demod, KalmanPositionPriorRejectsStaleUpdatesAndReacquiresAfterExpiry) {
+  KalmanPositionPrior prior;
+  prior.observe_velocity(150.0, 70.0, 1000, 1000.0);
+  EXPECT_FALSE(prior.forecast(1000, 1000.0).has_value());
+  prior.observe_position({20.0, 30.0}, 1000, 1000.0);
+  prior.observe_velocity(100.0, 0.0, 2000, 1000.0);
+  const auto initial = prior.forecast(2500, 1000.0);
+  ASSERT_TRUE(initial.has_value());
+
+  prior.observe_position({25.0, 35.0}, 1500, 1000.0);
+  prior.observe_velocity(-100.0, 500.0, 2000, 1000.0);
+  const auto repeated = prior.forecast(2500, 1000.0);
+  ASSERT_TRUE(repeated.has_value());
+  EXPECT_DOUBLE_EQ(repeated->position.lat, initial->position.lat);
+  EXPECT_DOUBLE_EQ(repeated->position.lon, initial->position.lon);
+  EXPECT_DOUBLE_EQ(repeated->position_variance_m2, initial->position_variance_m2);
+
+  prior.observe_velocity(100.0, 0.0, 10500, 1000.0);
+  EXPECT_FALSE(prior.forecast(11001, 1000.0).has_value());
+  prior.observe_position({22.0, 32.0}, 12000, 1000.0);
+  const auto reacquired = prior.forecast(13000, 1000.0);
+  ASSERT_TRUE(reacquired.has_value());
+  EXPECT_DOUBLE_EQ(reacquired->position.lat, 22.0);
+  EXPECT_DOUBLE_EQ(reacquired->position.lon, 32.0);
+}
+
+TEST(Demod, KalmanInnovationSeparatesTheForecastAndMeasurementVariances) {
+  KalmanPositionPrior prior;
+  prior.observe_position({0.0, 179.9999}, 1000, 1000.0);
+  EXPECT_FALSE(prior.innovation({0.0, -179.9999}, 1000, 1000.0));
+  const auto score = prior.innovation({0.0, -179.9999}, 2000, 1000.0);
+  ASSERT_TRUE(score);
+  EXPECT_NEAR(score->east_m, 22.224, 1e-6);
+  EXPECT_DOUBLE_EQ(score->north_m, 0.0);
+  EXPECT_DOUBLE_EQ(score->forecast_variance_m2, 10147.0);
+  EXPECT_DOUBLE_EQ(score->measurement_variance_m2, 144.0);
+  EXPECT_NEAR(score->squared, 22.224 * 22.224 / 10291.0, 1e-8);
+}
+
+TEST(Demod, KalmanPositionPriorWidensManeuverForecastOnlyWithRecentVelocityChanges) {
+  using Uncertainty = KalmanPositionPrior::ForecastUncertainty;
+  KalmanPositionPrior prior;
+  prior.observe_position({0.0, 0.0}, 0, 1000.0);
+  prior.observe_velocity(100.0, 0.0, 500, 1000.0);
+  prior.observe_velocity(100.0, 0.0, 1000, 1000.0);
+  const auto straight = prior.forecast(3000, 1000.0);
+  const auto straight_maneuver = prior.forecast(3000, 1000.0, Uncertainty::kManeuver);
+  ASSERT_TRUE(straight && straight_maneuver);
+  EXPECT_DOUBLE_EQ(straight_maneuver->position_variance_m2, straight->position_variance_m2);
+
+  prior.observe_velocity(100.0, 8.0, 2000, 1000.0);
+  const auto ordinary = prior.forecast(3000, 1000.0);
+  const auto maneuver = prior.forecast(3000, 1000.0, Uncertainty::kManeuver);
+  const auto ordinary_later = prior.forecast(4000, 1000.0);
+  const auto maneuver_later = prior.forecast(4000, 1000.0, Uncertainty::kManeuver);
+  ASSERT_TRUE(ordinary && maneuver && ordinary_later && maneuver_later);
+  EXPECT_DOUBLE_EQ(maneuver->position.lat, ordinary->position.lat);
+  EXPECT_DOUBLE_EQ(maneuver->position.lon, ordinary->position.lon);
+  const double extra = maneuver->position_variance_m2 - ordinary->position_variance_m2;
+  EXPECT_GT(extra, 0.0);
+  EXPECT_NEAR(maneuver_later->position_variance_m2 - ordinary_later->position_variance_m2, 16.0 * extra, 1e-9);
+
+  // A new position update after the velocity history has gone stale falls back to the base covariance.
+  prior.observe_position({0.0, 0.0}, 5500, 1000.0);
+  const auto stale = prior.forecast(6500, 1000.0);
+  const auto stale_maneuver = prior.forecast(6500, 1000.0, Uncertainty::kManeuver);
+  ASSERT_TRUE(stale && stale_maneuver);
+  EXPECT_DOUBLE_EQ(stale_maneuver->position_variance_m2, stale->position_variance_m2);
 }
 
 TEST(Demod, ParsesFormatNames) {
@@ -284,6 +375,9 @@ TEST(Demod, RejectsBadConfigurations) {
   EXPECT_TRUE(bad([](DemodConfig& c) { c.identity_prior_probability = 0.5; }));
   EXPECT_TRUE(bad([](DemodConfig& c) { c.identity_prior_probability = 1.0; }));
   EXPECT_TRUE(bad([](DemodConfig& c) { c.identity_prior_ttl_s = 0; }));
+  EXPECT_TRUE(bad([](DemodConfig& c) { c.kalman_repair_nis_max = -1.0; }));
+  EXPECT_TRUE(bad([](DemodConfig& c) { c.kalman_repair_nis_max = std::nan(""); }));
+  EXPECT_TRUE(bad([](DemodConfig& c) { c.kalman_repair_nis_max = 10.0; c.track_position_prior = false; }));
 }
 
 // SC16Q11 (readsb's name): 12-bit ADC values in 16-bit words, full scale
@@ -688,6 +782,29 @@ TEST(Demod, CleanPositionTrackExtendsWeakBitSearchWithoutFalseRecoveries) {
   EXPECT_GT(two_bit, 0);
   EXPECT_EQ(new_wrong, old_wrong);
   for (const auto& f : without) EXPECT_TRUE(std::any_of(with.begin(), with.end(), [&](const auto& g) {
+    return hex(f) == hex(g) && std::fabs(f.sample_pos - g.sample_pos) < 0.5;
+  }));
+
+  DemodConfig gated;
+  std::vector<PositionRepairCandidate> observed;
+  gated.position_repair_context = &observed;
+  gated.position_repair_observer = [](void* context, const PositionRepairCandidate& candidate) {
+    static_cast<std::vector<PositionRepairCandidate>*>(context)->push_back(candidate);
+  };
+  const auto shadow = demod_floats(iq, gated);
+  ASSERT_EQ(shadow.size(), with.size());
+  for (std::size_t i = 0; i < shadow.size(); ++i) {
+    EXPECT_EQ(hex(shadow[i]), hex(with[i]));
+    EXPECT_DOUBLE_EQ(shadow[i].sample_pos, with[i].sample_pos);
+  }
+  ASSERT_FALSE(observed.empty());
+  constexpr double limit = 1e-12;
+  EXPECT_TRUE(std::any_of(observed.begin(), observed.end(), [](const auto& c) { return c.innovation_squared > limit; }));
+  gated.kalman_repair_nis_max = limit;
+  const auto strict = demod_floats(iq, gated);
+  EXPECT_LT(std::count_if(strict.begin(), strict.end(), [](const auto& f) { return f.position_repaired; }),
+            std::count_if(shadow.begin(), shadow.end(), [](const auto& f) { return f.position_repaired; }));
+  for (const auto& f : without) EXPECT_TRUE(std::any_of(strict.begin(), strict.end(), [&](const auto& g) {
     return hex(f) == hex(g) && std::fabs(f.sample_pos - g.sample_pos) < 0.5;
   }));
 }

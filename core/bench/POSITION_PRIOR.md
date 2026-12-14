@@ -1,0 +1,326 @@
+# Kalman filter and experimental airborne DF17 repair gate
+
+PR #55 uses RF bit likelihoods, a callsign prior, and a separate position
+prior for expanded DF17 repair. Its position prior anchors on clean even/odd
+CPR and estimates velocity from successive fixes. The outage study compares
+that predictor with two offline Kalman estimates and evaluates two forecast
+covariance models for the estimate that uses TC19. The end-to-end goal is more
+correct frame recoveries on new recordings, with false repairs measured
+alongside them.
+
+## Maintainer handoff
+
+| Area | Current status |
+| --- | --- |
+| Causal prediction | Implemented in [`KalmanPositionPrior`](../include/adsb/demod/kalman_position_prior.hpp). It uses elapsed receiver sample time, CRC-clean CPR positions, and optional clean TC19 ground velocity. |
+| Forecast uncertainty | The outage study compares position-only and TC19 filters plus a maneuver-aware covariance variant. Short gaps still show undercoverage in multiple captures. |
+| Candidate scoring | The demodulator can apply a fixed-CV Kalman innovation veto to the existing bounded position repair. Same-ICAO checks and a clean local CPR reference constrain the candidate. The feature is opt-in for offline decoding. |
+| Evidence and validation | Synthetic IQ and real paired replays compare exact payload recovery and losses. The December 8 raw archive gives a longer source of same-transmission corroboration. The November 19 Beast archive measures agreement with withheld broadcast positions. |
+| Deployment criterion | Label conflicting candidates with controlled IQ or an independently decoded channel, choose a threshold against a prespecified false-repair target, and validate on separate sessions before considering a default change. |
+
+## Run the predictor comparison
+
+```sh
+cmake -S core -B core/build/bench -DADSB_BUILD_BENCH=ON -DADSB_WERROR=ON
+cmake --build core/build/bench --target adsb-position-prior-study
+core/build/bench/bench/adsb-position-prior-study
+```
+
+The study feeds clean encoded DF17 transmissions to the production
+`PositionPrior` for the first 20 seconds. Its accepted CPR fixes go to both
+Kalman variants. One variant also receives clean TC19 subtype 1/2 ground
+velocity. This shares CPR decoding and the existing plausibility checks so the
+comparison measures the predictor. The study simulates a receiver outage for
+the remaining 12 seconds and queries each predictor at every withheld position
+transmission. Only the scorer sees geographic truth. Each scenario has 48
+airborne aircraft. `mixed-sparse` uses a 50% turning population and drops 65%
+of the clean input frames in expectation before the outage.
+
+The CSV includes forecast availability and horizontal p50/p95 error. For the
+Kalman rows it also shows empirical coverage inside nominal 50%, 90%, and 95%
+regions, median nominal 95% radius, mean horizontal normalized estimation error
+squared (NEES), and mean Gaussian negative log-likelihood (NLL). These columns
+are conditional on an available forecast. A calibrated 2D Gaussian would have
+mean NEES near 2. Lower NLL rewards a distribution that assigns more density to
+the observed positions and penalizes excessive widening.
+
+### Initial synthetic results
+
+| Scenario | Outage age | Baseline p95 | Position KF p95 | Position + TC19 KF p95 | Position + TC19 95% coverage |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Straight | 1–3 s | 24.79 m | 3.09 m | 2.76 m | 100.00% |
+| Turning | 1–3 s | 53.01 m | 124.01 m | 46.38 m | 63.54% |
+| Turning | 3–6 s | 176.56 m | 293.98 m | 166.69 m | 40.61% |
+| Mixed, sparse | 1–3 s | 104.02 m | 184.35 m | 80.93 m | 80.53% |
+| Mixed, sparse | 3–6 s | 169.13 m | 270.75 m | 166.60 m | 63.57% |
+
+All three predictors had identical availability in these runs. The starting
+parameters are 12 m position standard deviation, 1.5 m/s ground-velocity
+standard deviation, 100 m/s initial velocity standard deviation, and 9 m²/s³
+white-acceleration spectral density, each per axis. The coverage shows substantial
+underestimation of turning uncertainty. Treat the parameters as provisional
+until replay-based calibration. Use a separate held-out set to evaluate them.
+
+An exploratory sweep on seeds 731–733 raised process noise from 9 to 36 m²/s³.
+For the TC19 variant at 3–6 s, turning coverage rose from 46.32% to 82.46%, and
+turning p95 error fell from 151.16 m to 145.19 m. At 144 m²/s³, coverage reached
+100% in all three scenarios for this bin. The sweep checked sensitivity and left
+the study defaults in place. Replay should evaluate both coverage and region
+size, especially when a single setting is used for straight and turning flight.
+
+### Baseline reference
+
+| Time since outage began | Straight p95 | Turning p95 | Forecasts, straight / turning |
+| --- | ---: | ---: | ---: |
+| 0–1 s | 10.47 m | 13.66 m | 102/102 · 93/93 |
+| 1–3 s | 24.79 m | 53.01 m | 191/191 · 192/192 |
+| 3–6 s | 46.98 m | 176.56 m | 285/285 · 293/293 |
+| 6–10 s | 74.19 m | 452.34 m | 359/383 · 364/387 |
+| 10–12 s | — | — | 0/191 · 0/190 |
+
+The prior expires ten seconds after its last clean fix. Some tracks expire
+before ten seconds of outage because their last fix precedes the cutoff.
+These deliberately clean synthetic inputs isolate model error during
+forecasting. Extend the scenarios with abrupt maneuver transitions, ambiguous
+or inconsistent CPR, and real RF.
+
+## Replay recorded frames
+
+Pass a continuous Beast capture with a 12 MHz receiver clock. Generate the
+capture with the decoder's repair options disabled. Beast carries decoded
+payloads and provides no marker indicating that a frame was repaired upstream.
+
+```sh
+core/build/release/tools/adsb-demod CAPTURE.sigmf-meta --weak-bits 0 --beast clean.beast
+core/build/bench/bench/adsb-position-prior-study --beast clean.beast
+```
+
+The replay uses non-overlapping 32 s windows with the same 20 s observation
+period and 12 s simulated outage. The scorer labels a withheld position from
+its CPR frame and an earlier opposite-parity frame for the same aircraft within
+1.5 s. During the outage, those frames are available only to the scorer. This
+measures agreement with withheld broadcast positions from one receiver.
+
+The November 30 archive `core/build/real-iq-validation/rx2-no-weak-bits.beast`
+provided 25 complete windows. All predictors had identical availability.
+
+| Outage age | Forecasts / queries | Baseline p95 | Position KF p95 | Position + TC19 KF p95 | Position + TC19 95% coverage |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0–1 s | 482 / 493 | 39.18 m | 18.55 m | 16.47 m | 87.76% |
+| 1–3 s | 965 / 997 | 72.65 m | 35.97 m | 25.33 m | 93.26% |
+| 3–6 s | 1381 / 1456 | 148.35 m | 79.03 m | 52.12 m | 94.64% |
+| 6–10 s | 1505 / 1928 | 243.17 m | 173.98 m | 133.13 m | 92.96% |
+| 10–12 s | 0 / 908 | — | — | — | — |
+
+### November 19 Beast archive
+
+The workspace archive `20261119093600_beast_binary.tar.bz2` contains a gzip
+tar stream with one 3,151,103,858-byte Beast member. Four 16 MiB slices
+starting at uncompressed offsets 0, 1,073,741,824, 2,147,483,648, and
+3,134,326,642 supplied 244 complete replay windows and 63,513 scored position
+forecasts. Each slice starts a fresh timeline. These are temporal checks from
+one archive, with upstream repair settings and receiver provenance unknown.
+
+| Simulated outage age | Forecasts | Legacy p95 range | TC19 Kalman p95 range | TC19 forecast 95% coverage range |
+| --- | ---: | ---: | ---: | ---: |
+| 0–1 s | 6,758 | 31.60–39.54 m | 13.89–16.25 m | 88.31–92.86% |
+| 3–6 s | 19,997 | 130.01–176.05 m | 31.67–58.62 m | 94.63–98.25% |
+
+Use `adsb-position-prior-study --beast CLIP.beast --innovations` to export
+the held-out broadcast's local CPR residual, forecast and candidate variances,
+score, and disagreement from a causal global CPR reference. The replay uses
+the same fixed TC19 filter and local-candidate scoring as the experimental
+repair gate. Forecast coverage above uses the forecast variance alone.
+
+With the additional provisional 12 m candidate standard deviation, the
+empirical 95th percentile of the 0–1 s innovation score varied from 1.05 to
+1.48 across the four slices. The usual diagnostic cutoff of 5.99 covered
+99.31–99.76% of the broadcasts in this bin. A cutoff of 1.05 fitted to the
+first slice covered only 92.15–93.32% in the three later slices. At 3–6 s, the
+first-slice cutoff yielded 94.01–97.52% coverage in later slices. These results
+measure agreement with observed broadcasts and leave the RF-conditioned
+acceptance threshold to raw IQ replay with labeled repairs.
+
+## Maneuver-aware forecast uncertainty
+
+`kalman-tc19-maneuver` uses the same constant-velocity position estimate as
+`kalman-position-tc19`. It adds an outage covariance term for acceleration that
+might persist during the forecast. Estimate horizontal acceleration from recent
+clean TC19 velocity differences, smoothed with a one-second time constant.
+Use intervals of 0.25 to 3 seconds and cap the acceleration magnitude at
+15 m/s². A new filter update more than 3 seconds after the velocity reference
+falls back to the base covariance until the reference is refreshed.
+
+For forecast time `dt` from the last filter update, add `a² * dt⁴ / 8` to each
+horizontal position variance, where `a` is the bounded acceleration magnitude.
+This gives each axis half the acceleration power and projects it into position
+with `dt² / 2`. The result is a circular region that widens when the aircraft has
+recently maneuvered. Both variants produce the same mean forecast and availability.
+
+| Dataset | Outage age | Forecasts | Nominal 95% coverage, base → maneuver | Median radius, base → maneuver |
+| --- | --- | ---: | ---: | ---: |
+| Synthetic straight | 3–6 s | 285 | 100.0% → 100.0% | 47.3 → 47.3 m |
+| Synthetic turning | 3–6 s | 293 | 40.6% → 100.0% | 47.4 → 99.0 m |
+| Synthetic mixed and sparse | 3–6 s | 280 | 63.6% → 89.3% | 62.7 → 75.0 m |
+| November 30 development | 3–6 s | 1381 | 94.6% → 98.4% | 52.5 → 55.0 m |
+| December 9 holdout | 0–1 s | 95 | 87.4% → 87.4% | 11.3 → 11.3 m |
+| December 9 holdout | 1–3 s | 188 | 88.3% → 91.0% | 19.8 → 20.2 m |
+| December 9 holdout | 3–6 s | 253 | 94.9% → 97.2% | 50.3 → 52.5 m |
+| December 9 holdout | 6–10 s | 319 | 96.6% → 99.7% | 105.9 → 111.0 m |
+
+The holdout is the December 9 skyline Rx1 export at
+`core/build/box-skyline-pilot/rx1.beast`, generated with `--weak-bits 0`. It
+provides three complete windows. At 3–6 s, mean NLL fell from 8.46 to 8.31 on
+this holdout and from 15.71 to 10.26 in the synthetic turning scenario.
+Long turns can still over-widen the region. The subsecond replay undercoverage remains
+an open calibration issue, and the replay references are reported CPR locations.
+The maneuver covariance is an offline comparison option while the receiver
+repair gate awaits validation on exact payload recovery.
+
+## Filter model and receiver integration
+
+- The offline filter maintains east and north position and velocity in meters
+  and meters per second around a clean CPR anchor. It uses elapsed sample time
+  in both the state transition and process covariance. The constant-velocity
+  model uses continuous white acceleration. Per axis, with spectral density `q` and
+  elapsed seconds `dt`, integrate the outer product of `[t, 1]` over the
+  interval to get `Q = q * [[dt^3/3, dt^2/2], [dt^2/2, dt]]`.
+- Both variants initialize from a clean globally paired CPR fix with broad
+  velocity uncertainty. The position-plus-velocity variant uses clean DF17
+  TC19 ground speed and track (subtypes 1/2). The recovery score operates on
+  horizontal position. Fit measurement uncertainty from clean position and
+  velocity residuals on development captures. CPR quantization, shared CPR references, and
+  receiver conditions can make errors correlated.
+- The receiver's experimental gate compares CRC-valid extended candidates to
+  the fixed CV Kalman forecast. The receiver associates an extended candidate
+  with the original ICAO and evaluates the score read-only. CRC-clean airborne
+  CPR and TC19 are the observation sources. Repaired frames supply neither.
+
+The browser probability cone in `ads/kalman-filter.js` uses a six-state
+Kalman model with a fixed per-step process covariance. The receiver model
+uses short, irregular sample-clock intervals and needs covariance that
+scales with the interval.
+
+## Candidate-gate experiment
+
+Three effects have different experimental treatments in the innovation gate.
+
+| Finding | Receiver experiment |
+| --- | --- |
+| Forecast error and candidate measurement error describe different quantities. Shared navigation error can make successive position reports agree more closely than their absolute position accuracy suggests. | Log forecast variance and a provisional 12 m per-axis candidate standard deviation separately. Treat their sum as a scoring scale. Fit and validate the decision threshold empirically. |
+| Local CPR uses a reference to select a discrete ambiguity cell. | Decode against a recent clean reference from the candidate's own ICAO and check the decoded position is within 20 NM. Keep the existing RF, CRC and spatial checks. |
+| Candidate competition and selection by RF likelihood change the residual distribution. | Keep the existing RF-plus-spatial ranking and try the Kalman statistic as an additional veto for the extended search. Run the whole decoder for each threshold. |
+
+The candidate score is squared horizontal residual divided by the sum of the
+two per-axis variances. The gate uses the fixed CV forecast and an explicitly
+chosen limit via `adsb-demod --kalman-repair-nis-max N`. A limit of zero uses
+the legacy spatial path. The ordinary weak-bit search takes priority. Extended
+repairs require the corrected ICAO to match the track used to score them.
+
+```sh
+cmake --build core/build/bench --target adsb-kalman-repair-study
+core/build/bench/bench/adsb-kalman-repair-study 911
+core/build/bench/bench/adsb-kalman-repair-study 911 --candidates
+```
+
+Each seed generates 12 seconds of noisy IQ with 100 airborne aircraft. All
+variants replay the same IQ. An exact match requires the full payload and a
+start within four samples. The denominator is airborne DF17 transmissions
+missed by the ordinary weak-bit search, including transmissions that yield no
+repair candidate. The candidate CSV records the legacy run's scored extended
+hypotheses, including both covariance terms, residual, RF cost, bit flips,
+reference age and the exact-payload label. These are hypotheses reached by that
+run's bounded search. The overall summary counts delivered outputs separately.
+
+| Synthetic seeds 911–913 | Position misses recovered | Unmatched extended outputs | Ordinary exact frames lost |
+| --- | ---: | ---: | ---: |
+| Legacy position prior | 68 | 0 | 0 |
+| Kalman limit 2 | 62 | 0 | 0 |
+| Kalman limit 10 | 68 | 0 | 0 |
+| Kalman limit 50 | 68 | 0 | 0 |
+
+The ordinary search missed 1,803 airborne position transmissions. Zero
+unmatched extended outputs yields an illustrative pooled one-sided 95% bound
+of about 0.166% if those opportunities were independent. Messages share flight
+and capture conditions, and this denominator includes undetected messages.
+Use these results for development. A deployment threshold needs real RF
+validation with a prespecified denominator and false-repair target, labeled
+wrong candidates, and uncertainty aggregated by session or track. Compare
+adaptive process noise or a turning model after measuring which errors dominate
+at a comparable false-repair rate.
+
+The December 9 skyline Rx1 raw replay gave a separate check using the Rx2
+clean Beast export as an exact-byte corroborating source. Timestamp matching
+used the fitted constant offset and 20 Beast ticks (four IQ samples).
+
+| Rx1 variant | Additional airborne positions vs. ordinary | Additional Rx2-corroborated positions | Ordinary positions lost |
+| --- | ---: | ---: | ---: |
+| Legacy position prior | 283 | 74 | 0 |
+| Kalman limit 2 | 277 | 72 | 0 |
+| Kalman limit 10 | 283 | 74 | 0 |
+
+The tight limit rejected six additions present with the legacy position prior,
+including two corroborated by Rx2. Treat the remaining uncorroborated
+positions as unknown because Rx2 may have missed the transmission.
+
+### December 8 paired raw archive
+
+`20261208T211731.461248969_rx1_and_rx2.tar.gz` contains two SC16Q11 members
+at 2.4 MS/s. Each channel contains 2,810,839,040 complex samples or
+1,171.182933 s. The previously decoded full-capture Beast files contain
+36,896 airborne position messages on Rx1 and 30,998 on Rx2. Matching by exact
+payload within four input samples gave 17,368 one-to-one pairs at a fitted
+median offset of zero samples. These independent channel observations give
+corroboration for a subset of the transmissions.
+
+Fresh raw replay from the archive used three 40 s windows starting at 120,
+550 and 940 s. Each decoder started with an empty track history. The clean
+decodes supported zero median sample offset at all three windows, with
+1,934 exact unique-payload timing anchors in total. Each repair was compared
+with clean output from the other channel within 20 Beast ticks.
+
+| Variant across both channels | Added airborne positions | Corroborated by the other channel | Same-ICAO payload conflicts | Unverified additions | Ordinary positions lost |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Legacy position prior | 338 | 85 | 0 | 253 | 0 |
+| Kalman limit 2 | 319 | 82 | 0 | 237 | 0 |
+| Kalman limit 10 | 338 | 85 | 0 | 253 | 0 |
+
+These are receiver outputs, summed across the individual channel replays.
+Limit 2 dropped 19 legacy additions, three with independent channel
+corroboration. The three windows supplied positive repair labels and yielded
+no same-ICAO payload conflicts. They are development data for choosing where
+to collect and label competing candidates across the longer capture.
+
+The existing full-capture Beast exports also gave 36 complete forecast windows
+per channel. At 3–6 s the TC19 Kalman p95 error against each channel's own
+withheld broadcasts was 43.50 m on Rx1 and 38.14 m on Rx2, compared with
+162.17 m and 164.30 m for the legacy forecast. At 0–1 s the nominal 95% TC19
+forecast regions covered 85.80% on Rx1 and 83.93% on Rx2. This test evaluates
+position prediction separately from raw candidate selection.
+
+## Evaluation on new data
+
+1. Use the study above as a repeatable baseline. Add deterministic runs
+   with missing and irregular updates, maneuvers, and expiry/reacquisition.
+   Compare forecast availability, p50/p95 horizontal error, and empirical
+   coverage of prediction regions at the same timestamps. Use separate
+   simulator seeds for tuning and evaluation.
+2. Replay archived DF17 positions as a development check. Withhold the
+   position being predicted and any opposite-parity frame received after
+   the query. Treat later clean fixes or exact second-receiver decodes as
+   observational references. Use entirely separate capture sessions for
+   evaluation after freezing the filter and gate settings.
+3. Run identical raw IQ through PR #55 and the challenger. Match exact
+   payload and time. Count additional correct frames, previous true
+   recoveries lost, false repairs, and processing cost. Use transmitted
+   truth for synthetic RF and exact matches from an independent receiver
+   for real corroboration. Track prediction error alone cannot establish
+   a frame recovery gain.
+
+## References
+
+- Linear state estimation and prediction. [Kalman (1960)](https://doi.org/10.1115/1.3662552).
+- Lateral ADS-B state using position, ground speed, and track in projected
+  meters. [Olive et al., *Filtering Techniques for ADS-B Trajectory Preprocessing*](https://journals.open.tudelft.nl/joas/article/view/7882).
+- ADS-B evaluation of constant-velocity filters and their errors during
+  sharp maneuvers. [Yang, Sun and Rajan (2022)](https://research.tudelft.nl/files/124866001/xuzhou2022sitb_full.pdf).

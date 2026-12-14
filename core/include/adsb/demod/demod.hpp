@@ -86,6 +86,21 @@ enum class Magnitude : std::uint8_t {
 // kExact for it.
 void magnitudes(const std::uint8_t* data, std::size_t n, SampleFormat f, Magnitude m, float* out) noexcept;
 
+struct PositionRepairCandidate {
+  std::uint64_t sample;  // scan position, before candidate-dependent timing refinement
+  std::uint8_t bytes[14];
+  int flipped_bits[2];
+  int phase;
+  double reference_age_s;
+  double east_residual_m;
+  double north_residual_m;
+  double forecast_variance_m2;     // per horizontal axis
+  double measurement_variance_m2;  // per horizontal axis
+  double innovation_squared;
+  float rf_cost;
+  double legacy_penalty;
+};
+
 struct DemodConfig {
   double sample_rate_hz = 2.4e6;
   Magnitude magnitude = Magnitude::kExact;
@@ -99,6 +114,8 @@ struct DemodConfig {
   double gate_ratio = 0.9;
   // After a frame, scanning resumes this long before its end (a following
   // reply may start under its tail); below 56 us, so no frame repeats.
+  // For positive settings below 24 us, scan the last 24 us of a position
+  // repair and require a full CRC before the usual resume point.
   double resume_overlap_us = 16.0;
   // When the half-bit comparison gives no valid frame, try a maximum-
   // likelihood sequence detector that models samples shared between
@@ -132,6 +149,18 @@ struct DemodConfig {
   // usual eight-position search retains priority; repaired frames never
   // update this position reference.
   bool track_position_prior = true;
+  // Experimental veto for extended DF17 repairs. Zero selects the existing
+  // spatial ranking alone. A positive threshold must be calibrated by replay.
+  double kalman_repair_nis_max = 0.0;
+  // Compare eligible same-address extended candidates across phases using
+  // RF cost plus half their squared normalized innovation.
+  bool kalman_repair_rank = false;
+  int kalman_repair_pool = 16;  // extended position pool; expansion requires a positive innovation cutoff
+  bool kalman_repair_fallback = false;  // reserve the Kalman veto for candidates outside the legacy pool
+  // Optional synchronous observer for extended candidates with a valid
+  // Kalman score, before the veto. The caller owns the context.
+  void (*position_repair_observer)(void*, const PositionRepairCandidate&) = nullptr;
+  void* position_repair_context = nullptr;
   // A cached Address/Parity syndrome alone can assign a damaged reply
   // to a different aircraft, so weak-bit flips for those formats are opt-in.
   bool weak_bits_address_parity = false;
@@ -195,6 +224,7 @@ struct DemodFrame {
   std::int8_t corrected_bit = -1;   // bit index fixed by fix_single_bit, or -1
   // Bits flipped by weak_bits (bytes hold the flipped frame), or -1.
   std::int8_t flipped_bits[2] = {-1, -1};
+  bool position_repaired = false;  // came from the extended position-assisted search
   // > 0: the decoded copy was an echo this long after the direct path;
   // sample_pos and signal are the direct path's (step 6).
   float echo_delay_us = 0.0f;

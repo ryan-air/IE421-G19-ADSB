@@ -11,6 +11,7 @@
 // Beast type '1' frames (2-byte code word in readsb's layout, timestamp at
 // F2, as readsb --modeac writes them) and as "*XXXX;" raw lines.
 
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -45,6 +46,11 @@ void usage() {
                "  --weak-pool N         search N least-certain bit positions (2-8; default 8)\n"
                "  --no-probabilistic-bits  use raw bit margins instead of likelihoods and identity priors\n"
                "  --no-track-position-prior  disable clean-track CPR scoring for extended weak-bit search\n"
+               "  --kalman-repair-nis-max N  experimental extended DF17 innovation limit (default 0 = off)\n"
+               "  --kalman-repair-rank  compare eligible extended DF17 candidates by RF and Kalman score\n"
+               "  --kalman-repair-pool N  extended DF17 pool, 16-24; expansion requires an innovation limit\n"
+               "  --kalman-repair-fallback  use the Kalman veto only outside the legacy 16-position search\n"
+               "  --position-repair-trace FILE  create a CSV of eligible candidates and emitted repairs\n"
                "  --no-sequence         no sequence detector when the half-bit reading fails\n"
                "  --phases N            fractional starts tried per sample (default 5)\n"
                "  --magnitude M         exact | lut | ambm (default exact; lut is cu8 only)\n"
@@ -69,6 +75,21 @@ void usage() {
 bool ends_with(const std::string& s, const char* suffix) {
   const std::size_t n = std::strlen(suffix);
   return s.size() >= n && s.compare(s.size() - n, n, suffix) == 0;
+}
+
+void trace_payload(FILE* trace, const std::uint8_t* bytes) {
+  for (int i = 0; i < 14; ++i) std::fprintf(trace, "%02X", static_cast<unsigned>(bytes[i]));
+}
+
+void trace_candidate(void* context, const adsb::demod::PositionRepairCandidate& candidate) {
+  auto* trace = static_cast<FILE*>(context);
+  std::fprintf(trace, "candidate,%llu,", static_cast<unsigned long long>(candidate.sample));
+  trace_payload(trace, candidate.bytes);
+  std::fprintf(trace, ",%d,%d,%d,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g\n",
+               candidate.phase, candidate.flipped_bits[0], candidate.flipped_bits[1], candidate.reference_age_s,
+               candidate.east_residual_m, candidate.north_residual_m, candidate.forecast_variance_m2,
+               candidate.measurement_variance_m2, candidate.innovation_squared, static_cast<double>(candidate.rf_cost),
+               candidate.legacy_penalty);
 }
 
 // The value of "key": in a JSON text (first occurrence; strings unquoted).
@@ -109,7 +130,7 @@ int main(int argc, char** argv) {
     return 0;
   }
   DemodConfig cfg;
-  std::string format_arg, beast_path, raw_path;
+  std::string format_arg, beast_path, raw_path, trace_path;
   bool rate_given = false, quiet = false;
   for (int i = 2; i < argc; ++i) {
     const std::string a = argv[i];
@@ -154,6 +175,18 @@ int main(int argc, char** argv) {
     }
     else if (a == "--no-probabilistic-bits") cfg.probabilistic_bits = false;
     else if (a == "--no-track-position-prior") cfg.track_position_prior = false;
+    else if (a == "--kalman-repair-nis-max") cfg.kalman_repair_nis_max = num();
+    else if (a == "--kalman-repair-rank") cfg.kalman_repair_rank = true;
+    else if (a == "--kalman-repair-fallback") cfg.kalman_repair_fallback = true;
+    else if (a == "--kalman-repair-pool") {
+      const double v = num();
+      if (!(v >= 16.0 && v <= 24.0) || v != std::floor(v)) {
+        std::fprintf(stderr, "adsb-demod: --kalman-repair-pool must be an integer in [16, 24]\n");
+        return 2;
+      }
+      cfg.kalman_repair_pool = static_cast<int>(v);
+    }
+    else if (a == "--position-repair-trace") trace_path = next();
     else if (a == "--no-sequence") cfg.sequence_detector = false;
     else if (a == "--phases") {
       const double v = num();
@@ -241,6 +274,11 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "adsb-demod: --beast - and --raw - would mix binary and text on stdout\n");
     return 2;
   }
+  if (!trace_path.empty() && (trace_path == "-" || trace_path == raw_path || trace_path == beast_path ||
+                              trace_path == data_path)) {
+    std::fprintf(stderr, "adsb-demod: --position-repair-trace requires a separate file path\n");
+    return 2;
+  }
   FILE* in = data_path == "-" ? stdin : std::fopen(data_path.c_str(), "rb");
   if (!in) {
     std::fprintf(stderr, "adsb-demod: cannot open %s\n", data_path.c_str());
@@ -255,6 +293,18 @@ int main(int argc, char** argv) {
   if (!raw_path.empty() && !(raw = open_out(raw_path))) {
     std::fprintf(stderr, "adsb-demod: cannot write %s\n", raw_path.c_str());
     return 1;
+  }
+  FILE* trace = nullptr;
+  if (!trace_path.empty()) {
+    trace = std::fopen(trace_path.c_str(), "wx");
+    if (!trace) {
+      std::fprintf(stderr, "adsb-demod: cannot create %s: %s\n", trace_path.c_str(), std::strerror(errno));
+      return 1;
+    }
+    std::fputs("event,sample,payload,phase,bit1,bit2,reference_age_s,east_m,north_m,forecast_variance_m2,"
+               "measurement_variance_m2,innovation_squared,rf_cost,legacy_penalty\n", trace);
+    cfg.position_repair_observer = trace_candidate;
+    cfg.position_repair_context = trace;
   }
 
   Demodulator demod(cfg);
@@ -271,6 +321,11 @@ int main(int argc, char** argv) {
         std::fputc('*', raw);
         for (int i = 0; i < f.len; ++i) std::fprintf(raw, "%02X", f.bytes[i]);
         std::fputs(";\n", raw);
+      }
+      if (trace && f.position_repaired) {
+        std::fprintf(trace, "emitted,%.12f,", f.sample_pos);
+        trace_payload(trace, f.bytes);
+        std::fprintf(trace, ",,%d,%d,,,,,,,,\n", f.flipped_bits[0], f.flipped_bits[1]);
       }
     }
     if (beast && !beast_buf.empty()) {
@@ -303,6 +358,7 @@ int main(int argc, char** argv) {
   if (raw && std::ferror(raw)) write_failed = true;
   if (beast && beast != stdout && std::fclose(beast) != 0) write_failed = true;
   if (raw && raw != stdout && std::fclose(raw) != 0) write_failed = true;
+  if (trace && std::fclose(trace) != 0) write_failed = true;
   if ((beast == stdout || raw == stdout) && std::fflush(stdout) != 0) write_failed = true;
   if (carry) std::fprintf(stderr, "adsb-demod: warning: %zu trailing bytes are not a whole sample (ignored)\n", carry);
 

@@ -763,6 +763,36 @@ emitted zero frames. In the seed-451 weak scene, the aligned channels added
 Check alignment before combining. Continue to use the individual decodes
 for the baseline feed and run diversity as an optional offline pass.
 
+### Experimental Kalman position and repair studies
+
+```sh
+cmake -S core -B core/build/bench -DADSB_BUILD_BENCH=ON -DADSB_WERROR=ON
+cmake --build core/build/bench --target adsb-position-prior-study adsb-kalman-repair-study adsb-demod
+core/build/bench/bench/adsb-position-prior-study
+core/build/bench/bench/adsb-position-prior-study --beast CLEAN_CLIP.beast --innovations
+core/build/bench/bench/adsb-kalman-repair-study 911
+core/build/bench/bench/adsb-kalman-repair-study 911 --candidates
+core/build/bench/bench/adsb-kalman-repair-study 921 --degrade
+```
+
+The Beast study withholds observations to measure forecast and innovation
+coverage. The IQ study reruns the actual bounded repair search and checks
+exact transmitted bytes and timing. Use `adsb-demod --kalman-repair-nis-max N`
+to compare an experimental cutoff on raw captures. Use a separate replay with
+repairs disabled on the other receiver as the corroborating signal. See the
+[Kalman handoff and capture comparisons](core/bench/POSITION_PRIOR.md).
+The same notes give the commands to stream paired tar or ZIP captures and
+single-channel IQ into the decoder. Use the controlled real-IQ replay to
+attenuate, erase, or overlap known transmissions and score the original bytes
+against the resulting repairs.
+
+For PR #56 validation, replay the legacy and frozen fallback modes on
+identical IQ and report exact companion matches, unresolved additions, and
+baseline losses. Use the capture checksum in the handoff to identify the
+December 9 selection, since two archives used the same basename. Keep
+controlled impairment results separate from natural field estimates, and
+reserve fresh recording sessions for evaluating default promotion.
+
 ### IQ capture clock accuracy
 
 Mode S timing in the generator follows the four half-microsecond preamble

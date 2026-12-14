@@ -632,6 +632,10 @@ TEST(Demod, AVerifiedIdentificationProvidesBitPriorsForWeakRepeats) {
   };
   const auto [plain_good, plain_wrong] = count(without);
   const auto [prior_good, prior_wrong] = count(with);
+  ::testing::Test::RecordProperty("without_prior_correct", static_cast<int>(plain_good));
+  ::testing::Test::RecordProperty("with_prior_correct", static_cast<int>(prior_good));
+  ::testing::Test::RecordProperty("without_prior_wrong", static_cast<int>(plain_wrong));
+  ::testing::Test::RecordProperty("with_prior_wrong", static_cast<int>(prior_wrong));
   EXPECT_GT(prior_good, plain_good);
   EXPECT_EQ(prior_wrong, plain_wrong);
   for (const auto& frame : without) {

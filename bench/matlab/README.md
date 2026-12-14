@@ -7,6 +7,9 @@ different MATLAB or Simulink receiver without changing generation or scoring.
 
 The [receiver analysis](RECEIVER_ANALYSIS.md) attributes the measured gap by
 stage and tests alternate preamble gates and timing retries on the same IQ.
+The [offline A/B diversity study](../../REPRODUCING.md#offline-ab-iq-diversity)
+uses this receiver to cross-check additional frames found by combining two
+aligned IQ channels before decoding.
 
 MathWorks provides a [Communications Toolbox ADS-B receiver example](https://www.mathworks.com/help/comm/ug/airplane-tracking-using-ads-b-signals.html)
 and a [packet-based ADS-B transceiver example](https://www.mathworks.com/help/soc/ug/ADSB.html).

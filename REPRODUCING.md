@@ -781,8 +781,10 @@ exact transmitted bytes and timing. Use `adsb-demod --kalman-repair-nis-max N`
 to compare an experimental cutoff on raw captures. Use a separate replay with
 repairs disabled on the other receiver as the corroborating signal. See the
 [Kalman handoff and capture comparisons](core/bench/POSITION_PRIOR.md).
-The same notes give the commands to stream a paired archive directly into the
-decoder and label real candidates by matching the other receiver's exact bytes.
+The same notes give the commands to stream paired tar or ZIP captures and
+single-channel IQ into the decoder. Use the controlled real-IQ replay to
+attenuate, erase, or overlap known transmissions and score the original bytes
+against the resulting repairs.
 
 ### IQ capture clock accuracy
 

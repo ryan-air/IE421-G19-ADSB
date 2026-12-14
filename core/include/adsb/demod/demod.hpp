@@ -114,6 +114,8 @@ struct DemodConfig {
   double gate_ratio = 0.9;
   // After a frame, scanning resumes this long before its end (a following
   // reply may start under its tail); below 56 us, so no frame repeats.
+  // For positive settings below 24 us, scan the last 24 us of a position
+  // repair and require a full CRC before the usual resume point.
   double resume_overlap_us = 16.0;
   // When the half-bit comparison gives no valid frame, try a maximum-
   // likelihood sequence detector that models samples shared between

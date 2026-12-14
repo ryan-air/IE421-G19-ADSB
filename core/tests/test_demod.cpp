@@ -833,6 +833,58 @@ TEST(Demod, CleanPositionTrackExtendsWeakBitSearchWithoutFalseRecoveries) {
   }));
 }
 
+TEST(Demod, PositionRepairLeavesRoomForCleanOverlappingReply) {
+  constexpr double fs = 2.4e6, samples_per_us = fs / 1e6;
+  constexpr double delay_us = 103.0;
+  constexpr std::uint32_t icao = 0x4B1612;
+  const auto position = [](int k) {
+    return adsb::modes::encode_airborne_position(icao, 30000,
+        adsb::modes::cpr_encode(40.0 + k * 0.000001, -88.0, (k & 1) != 0, false));
+  };
+  std::vector<Burst> bursts{{position(0), 20, 0.3}, {position(1), 180, 0.3}};
+  constexpr int count = 160;
+  for (int k = 2; k < count; ++k) {
+    const double start = 360.0 * k;
+    bursts.push_back({position(k), start, 0.045 + 0.015 * (k % 6), 0.37 * k, 0});
+    bursts.push_back({position_frame(0x7C9999, k), start + delay_us,
+                      0.045 + 0.015 * ((k / 6) % 8), 0.63 * k, 0});
+  }
+  const auto iq = render(bursts, fs, static_cast<std::size_t>(samples_per_us * (count * 360.0 + 300)), 0.01, 29);
+  const auto bytes = as_bytes(iq, SampleFormat::kCf32);
+  DemodConfig cfg;
+  cfg.kalman_repair_nis_max = 10.0;
+  cfg.kalman_repair_pool = 24;
+  cfg.kalman_repair_fallback = true;
+  const auto frames = demod_all(bytes, SampleFormat::kCf32, cfg, 777);
+  const auto whole = demod_all(bytes, SampleFormat::kCf32, cfg);
+  ASSERT_EQ(frames.size(), whole.size());
+  for (std::size_t i = 0; i < frames.size(); ++i) {
+    EXPECT_EQ(hex(frames[i]), hex(whole[i]));
+    EXPECT_DOUBLE_EQ(frames[i].sample_pos, whole[i].sample_pos);
+  }
+  cfg.resume_overlap_us = 0.0;
+  const auto without_overlap = demod_all(bytes, SampleFormat::kCf32, cfg);
+  const auto matches = [](const DemodFrame& frame, const Burst& sent) {
+    return std::abs(frame.sample_pos - sent.start_us * samples_per_us) < 2.0 &&
+        frame.len == sent.frame.len && std::memcmp(frame.bytes, sent.frame.bytes, frame.len) == 0;
+  };
+  bool retained_pair = false;
+  for (std::size_t i = 2; i < bursts.size(); i += 2) {
+    const auto repaired = [&](const DemodFrame& f) { return f.position_repaired && matches(f, bursts[i]); };
+    if (std::none_of(without_overlap.begin(), without_overlap.end(), repaired) ||
+        std::none_of(frames.begin(), frames.end(), repaired)) continue;
+    const auto clean = [&](const DemodFrame& f) {
+      return f.flipped_bits[0] < 0 && f.corrected_bit < 0 && matches(f, bursts[i + 1]);
+    };
+    if (std::none_of(without_overlap.begin(), without_overlap.end(), clean) &&
+        std::any_of(frames.begin(), frames.end(), clean)) {
+      retained_pair = true;
+      break;
+    }
+  }
+  EXPECT_TRUE(retained_pair);
+}
+
 TEST(Demod, AVerifiedIdentificationProvidesBitPriorsForWeakRepeats) {
   constexpr std::uint32_t icao = 0x4B1612;
   const Frame ident = adsb::modes::encode_identification(icao, "UAL1234 ", 0xA3);

@@ -97,9 +97,10 @@ def match_difference(first, second):
 
 
 def summarize_channel(folders, channel, local_clean, remote_clean, writer):
-    offset, anchors, p99 = fit_offset(index(local_clean), index(remote_clean))
+    offset, anchors, p99 = (fit_offset(index(local_clean), index(remote_clean))
+                            if remote_clean is not None else (None, 0, None))
     reference = defaultdict(list)
-    for tick, payload in remote_clean:
+    for tick, payload in remote_clean or ():
         reference[payload[2:8]].append((tick, payload))
     for rows in reference.values():
         rows.sort()
@@ -129,7 +130,7 @@ def summarize_channel(folders, channel, local_clean, remote_clean, writer):
                 sample = float(row['sample'])
                 tick = round(5 * sample)
                 payload = row['payload']
-                truth = label(reference, tick - offset, payload)
+                truth = label(reference, tick - offset, payload) if offset is not None else 'unverified'
                 if row['event'] == 'emitted':
                     selected[truth] += 1
                     if not contains(decoded['ordinary'], tick, payload):
@@ -182,34 +183,48 @@ def main():
     parser.add_argument('replay', type=Path)
     parser.add_argument('--extra', type=Path, action='append', default=[],
                         help='additional decoded modes from the same pair; repeat for multiple replays')
+    parser.add_argument('--reference-beast', type=Path,
+                        help='optional clean external decode of a single-channel recording')
     parser.add_argument('--labels', type=Path, help='write candidate labels and strata inputs to a new CSV')
     args = parser.parse_args()
     primary = json.loads((args.replay / 'manifest.json').read_text())
-    if not {'clean', 'ordinary', 'legacy', 'rank'}.issubset(primary['modes']):
-        parser.error('primary replay needs clean, ordinary, legacy and rank modes')
-    channels = ('rx1', 'rx2')
+    if not {'clean', 'ordinary', 'legacy'}.issubset(primary['modes']):
+        parser.error('primary replay needs clean, ordinary and legacy modes')
+    channels = sorted(primary['channel_bytes'])
+    if args.reference_beast and len(channels) != 1:
+        parser.error('--reference-beast requires a single-channel replay')
+    external = df17(args.reference_beast) if args.reference_beast else None
     clean = {channel: df17(args.replay / f'{channel}-clean.beast') for channel in channels}
-    folders = {mode: args.replay for mode in ('ordinary', 'legacy', 'rank')}
+    folders = {mode: args.replay for mode in primary['modes'] if mode != 'clean'}
     for additional in args.extra:
         extra = json.loads((additional / 'manifest.json').read_text())
-        for key in ('archive', 'raw', 'channel_bytes', 'sample_rate_hz', 'format'):
-            if primary[key] != extra[key]:
+        for key in ('archive', 'raw', 'zip', 'zip_members', 'channel_bytes', 'sample_rate_hz', 'format'):
+            if primary.get(key) != extra.get(key):
                 parser.error(f'replays disagree in {key}')
         for mode in extra['modes']:
             if mode in folders or mode == 'clean':
                 parser.error(f'extra replay repeats {mode}')
             folders[mode] = additional
+    def summarize(writer=None):
+        result = {}
+        for local in channels:
+            companion = clean.get('rx2' if local == 'rx1' else 'rx1')
+            reference = companion if companion is not None else external
+            summary = summarize_channel(folders, local, clean[local], reference, writer)
+            summary['reference'] = ('companion_iq' if companion is not None else
+                                    'external_decode' if external is not None else None)
+            result[local] = summary
+        return result
+
     if args.labels:
         with args.labels.open('x', newline='') as labels:
-            with (args.replay / 'rx1-legacy.csv').open() as trace:
+            with (args.replay / f'{channels[0]}-legacy.csv').open() as trace:
                 fields = next(csv.reader(trace))
             writer = csv.DictWriter(labels, ['channel', 'mode', 'label', 'clean_tc19_age_s', *fields])
             writer.writeheader()
-            result = {local: summarize_channel(folders, local, clean[local], clean[other], writer)
-                      for local, other in (channels, channels[::-1])}
+            result = summarize(writer)
     else:
-        result = {local: summarize_channel(folders, local, clean[local], clean[other], None)
-                  for local, other in (channels, channels[::-1])}
+        result = summarize()
     print(json.dumps(result, indent=2))
 
 

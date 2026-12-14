@@ -376,6 +376,138 @@ The 352 unverified real additions leave the real false-repair change unresolved,
 so the fallback remains the candidate for promotion and the existing default
 continues to serve as the comparison baseline.
 
+### Audit of unmatched companion receptions
+
+`core/scripts/audit-paired-kalman.py` extracts a short raw IQ window from the
+companion receiver at every fallback addition. It runs the normal detector
+and two relaxed detection profiles with bit repair disabled. The decoder
+receives the IQ window only. The scorer compares the resulting payloads
+with the candidate after each decode.
+
+| Capture | Unverified before | Newly exact | Newly conflicting | Known exact controls recovered | Time-shift controls labeled |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| December 8 | 305 | 0 | 0 | 94 / 94 | 0 / 94 |
+| December 9 | 47 | 0 | 0 | 19 / 19 | 0 / 19 |
+
+```sh
+python3 core/scripts/audit-paired-kalman.py \
+  core/build/kalman-dec08-full-v2 core/build/kalman-dec08-fallback-v2 \
+  --decoder core/build/bench/tools/adsb-demod \
+  --output core/build/kalman-dec08-fallback-v2/companion-audit.csv
+```
+
+A companion decode can be unavailable even when the tested channel has
+enough evidence to emit a repair. Weak reception or overlapping RF are
+possible causes. The audit leaves all 352 original outputs unresolved.
+Zero observed conflicts therefore gives no estimate of the error rate
+among those outputs.
+
+For a labeled real-IQ replay, start with bursts independently decoded by
+both receivers, degrade only the target bursts on the tested channel, and
+preserve the earlier track history. Score the legacy and fallback outputs
+against the original bytes at each target timestamp. Include both wrong
+payloads at known targets and deliberately generated empty or overlap cases
+in the evaluation of false emissions. Report the resulting rate for the
+controlled replay separately from coverage of natural additions. For
+future natural additions, record a synchronized third receiver with
+different reception conditions to increase the share with an independent
+same-transmission payload label.
+
+### December 9 selected windows and full November 30 replay
+
+The December 9 selected ZIP contains ten SC16Q11 clips across eight
+104.17 s windows at 2.4 MS/s. The two receiver pairs start at
+10:39:24.164 and 10:48:04.997 on the capture clock. The other six windows
+have one receiver. Each window starts with fresh decoder state. The
+November 30 recording supplies a separate 807.95 s continuous channel.
+Its previously generated readsb decode used `--no-fix` and provides a
+second implementation on the same IQ.
+
+```sh
+python3 core/scripts/paired-kalman-replay.py \
+  --zip 20261209T082030.830621876_video_three_hours_rx1_rx2_and_midway_cam-selected.zip \
+  --decoder core/build/bench/tools/adsb-demod \
+  --mode clean --mode ordinary --mode legacy --mode fallback \
+  --output core/build/kalman-dec09-selected
+python3 core/scripts/paired-kalman-replay.py \
+  --single rx2_20261130_192146.sc16 --decoder core/build/bench/tools/adsb-demod \
+  --mode clean --mode ordinary --mode legacy --mode fallback \
+  --output core/build/kalman-nov30-full
+python3 core/scripts/score-paired-kalman.py core/build/kalman-nov30-full \
+  --reference-beast core/build/real-iq-validation/rx2-verified-full/readsb.beast
+```
+
+Use the same scorer on individual ZIP replay directories. It uses the
+companion's clean output when both receivers are available. On lone
+channels, a separate reference decode can supply corroboration. Without
+one, the output counts still measure retention and all additions remain
+unverified.
+
+```sh
+python3 core/scripts/degrade-kalman-replay.py \
+  core/build/kalman-dec09-selected/* core/build/kalman-nov30-full \
+  --decoder core/build/bench/tools/adsb-demod --output core/build/kalman-real-degraded
+```
+
+The controlled replay uses NumPy and a fixed seed. It selects isolated
+CRC-clean airborne positions after twelve seconds of warmup. In paired
+windows both receivers must decode the original bytes. Targets for each
+aircraft are at least twelve seconds apart. The test attenuates the
+recorded burst and adds noise estimated from the immediately preceding IQ.
+A separate randomly selected set of targets has its burst replaced by
+noise. The CSV scores exact bytes and wrong DF17 emissions within four
+samples of each original start. Unchanged targets are flagged in the CSV
+and excluded from the impairment totals. This measures errors for
+controlled weak bursts and erased starts. Pass `--overlap` and use a
+fresh output directory to superimpose delayed CRC-clean bursts from the
+same recording onto the attenuated targets. That mode records the donor
+payload, delay, and relative amplitude for each overlapping target. Naturally
+overlapping traffic and unresolved field additions require their own evidence.
+
+| Controlled condition | Modified transmissions | Erased starts | Ordinary exact | Legacy exact | Fallback exact | Wrong fallback outputs at tested starts |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Attenuation, all eleven channel recordings | 3,817 | 606 | 1,898 | 2,060 | 2,078 | 0 |
+| Mixed overlap, 10:48:04 pair | 494 | 50 | 155 | 183 | 186 | 0 |
+| Strong overlap pilot, 10:39:24 pair | 487 | 41 | 0 | 0 | 0 | 0 |
+
+The fallback preserved all exact legacy recoveries on the modified
+transmissions. The strong-overlap pilot used donor amplitude ratios
+of 0.7 to 1.5 and never recovered a target in any mode. The mixed test
+used donor ratios of 0.15 to 0.80 and delays of 10 to 100 µs.
+
+| Field replay | Fallback additions vs. legacy | Exact reference matches | Unverified |
+| --- | ---: | ---: | ---: |
+| December 9 two paired windows | 196 | 55 | 141 |
+| December 9 six single-channel windows | 291 | — | 291 |
+| November 30 full channel, readsb reference | 211 | 0 | 211 |
+
+Across the ten December 9 clean channel replays, nominal 95% regions
+from the TC19 filter covered 90.1% of 1,243 subsecond forecasts and 90.3%
+of 3,645 forecasts at ages 3–6 s. Maneuver-dependent covariance raised
+the latter to 92.9% and subsecond coverage to 90.2%. These results support
+further uncertainty calibration for short gaps using held-out sessions.
+
+The companion-only raw audit found no additional labels in either new
+pair. The clean companion decodes corroborated 55 of 196 fallback additions,
+and the audit reproduced all 55 positive controls. Of the 141 additions
+without a companion label, 138 already had a matching candidate with
+normalized innovation at or below 2. Two of the 55 verified outputs had
+no matching candidate at or below that cutoff. This trace check gives little
+reason to tighten the innovation limit to resolve the missing labels.
+
+The 10:51:33 Rx1 window exposed a shared legacy and fallback regression.
+At 52.301381 s into the window, a clean TC29 frame started 102.42 µs
+after an extended position repair. The default resume point was around
+104 µs after the repaired frame's start. The decoder now resumes at 96 µs
+after an extended position repair with the default overlap setting.
+Only full CRC matches may be emitted in the added scan interval. On a
+15 s IQ slice beginning at 40 s, this recovered the missing frame at its
+clean timestamp and preserved the existing 12,219 fallback outputs.
+The full replay of all eleven channel recordings recovered only that
+frame in both repair modes, with zero outputs lost and zero ordinary DF17
+losses. Repeating the mixed-overlap test with the fix gave the same exact
+recovery and wrong-output counts.
+
 ### Data separation
 
 1. Use the study above as a repeatable baseline. Add deterministic runs

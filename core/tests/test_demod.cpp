@@ -378,6 +378,10 @@ TEST(Demod, RejectsBadConfigurations) {
   EXPECT_TRUE(bad([](DemodConfig& c) { c.kalman_repair_nis_max = -1.0; }));
   EXPECT_TRUE(bad([](DemodConfig& c) { c.kalman_repair_nis_max = std::nan(""); }));
   EXPECT_TRUE(bad([](DemodConfig& c) { c.kalman_repair_nis_max = 10.0; c.track_position_prior = false; }));
+  EXPECT_TRUE(bad([](DemodConfig& c) { c.kalman_repair_rank = true; c.track_position_prior = false; }));
+  EXPECT_TRUE(bad([](DemodConfig& c) { c.kalman_repair_pool = 24; }));
+  EXPECT_TRUE(bad([](DemodConfig& c) { c.kalman_repair_pool = 25; c.kalman_repair_nis_max = 10.0; }));
+  EXPECT_TRUE(bad([](DemodConfig& c) { c.kalman_repair_fallback = true; }));
 }
 
 // SC16Q11 (readsb's name): 12-bit ADC values in 16-bit words, full scale
@@ -805,6 +809,26 @@ TEST(Demod, CleanPositionTrackExtendsWeakBitSearchWithoutFalseRecoveries) {
   EXPECT_LT(std::count_if(strict.begin(), strict.end(), [](const auto& f) { return f.position_repaired; }),
             std::count_if(shadow.begin(), shadow.end(), [](const auto& f) { return f.position_repaired; }));
   for (const auto& f : without) EXPECT_TRUE(std::any_of(strict.begin(), strict.end(), [&](const auto& g) {
+    return hex(f) == hex(g) && std::fabs(f.sample_pos - g.sample_pos) < 0.5;
+  }));
+
+  gated.kalman_repair_nis_max = 0.0;
+  gated.kalman_repair_rank = true;
+  gated.position_repair_observer = nullptr;
+  const auto ranked = demod_floats(iq, gated);
+  const auto [ranked_correct, ranked_wrong] = count(ranked);
+  EXPECT_GE(ranked_correct, old_correct);
+  EXPECT_EQ(ranked_wrong, old_wrong);
+  for (const auto& f : without) EXPECT_TRUE(std::any_of(ranked.begin(), ranked.end(), [&](const auto& g) {
+    return hex(f) == hex(g) && std::fabs(f.sample_pos - g.sample_pos) < 0.5;
+  }));
+
+  gated.kalman_repair_rank = false;
+  gated.kalman_repair_nis_max = limit;
+  gated.kalman_repair_pool = 24;
+  gated.kalman_repair_fallback = true;
+  const auto fallback = demod_floats(iq, gated);
+  for (const auto& f : with) EXPECT_TRUE(std::any_of(fallback.begin(), fallback.end(), [&](const auto& g) {
     return hex(f) == hex(g) && std::fabs(f.sample_pos - g.sample_pos) < 0.5;
   }));
 }

@@ -90,6 +90,7 @@ struct PositionRepairCandidate {
   std::uint64_t sample;  // scan position, before candidate-dependent timing refinement
   std::uint8_t bytes[14];
   int flipped_bits[2];
+  int phase;
   double reference_age_s;
   double east_residual_m;
   double north_residual_m;
@@ -97,6 +98,7 @@ struct PositionRepairCandidate {
   double measurement_variance_m2;  // per horizontal axis
   double innovation_squared;
   float rf_cost;
+  double legacy_penalty;
 };
 
 struct DemodConfig {
@@ -148,6 +150,11 @@ struct DemodConfig {
   // Experimental veto for extended DF17 repairs. Zero selects the existing
   // spatial ranking alone. A positive threshold must be calibrated by replay.
   double kalman_repair_nis_max = 0.0;
+  // Compare eligible same-address extended candidates across phases using
+  // RF cost plus half their squared normalized innovation.
+  bool kalman_repair_rank = false;
+  int kalman_repair_pool = 16;  // extended position pool; expansion requires a positive innovation cutoff
+  bool kalman_repair_fallback = false;  // reserve the Kalman veto for candidates outside the legacy pool
   // Optional synchronous observer for extended candidates with a valid
   // Kalman score, before the veto. The caller owns the context.
   void (*position_repair_observer)(void*, const PositionRepairCandidate&) = nullptr;

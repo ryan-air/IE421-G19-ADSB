@@ -6,6 +6,7 @@
 #include <iomanip>
 #include <iostream>
 #include <optional>
+#include <random>
 #include <string_view>
 #include <vector>
 
@@ -80,24 +81,39 @@ Result evaluate(const std::vector<IqMessage>& truth, const Replay& replay) {
 }
 
 void print_result(std::string_view method, double limit, std::uint64_t seed, const std::vector<IqMessage>& truth,
-                  const Result& ordinary, const Result& result, const std::vector<bool>& proposed) {
-  std::size_t opportunities = 0, recovered = 0, previous_lost = 0, candidate_hits = 0;
+                  const Result& ordinary, const Result& legacy, const Result& result, const std::vector<bool>& proposed,
+                  const std::vector<bool>& degraded) {
+  std::size_t opportunities = 0, recovered = 0, previous_lost = 0, legacy_lost = 0, candidate_hits = 0;
+  std::size_t degraded_targets = 0, degraded_delivered = 0, degraded_gained = 0;
   for (std::size_t i = 0; i < truth.size(); ++i) {
     if (ordinary.delivered[i] && !result.delivered[i]) ++previous_lost;
+    if (legacy.delivered[i] && !result.delivered[i]) ++legacy_lost;
+    if (degraded[i]) {
+      ++degraded_targets;
+      if (result.delivered[i]) ++degraded_delivered;
+      if (result.delivered[i] && !ordinary.delivered[i]) ++degraded_gained;
+    }
     if (ordinary.delivered[i] || !airborne_position(truth[i].bytes, truth[i].len)) continue;
     ++opportunities;
     if (result.delivered[i]) ++recovered;
     if (proposed[i]) ++candidate_hits;
   }
   std::cout << seed << ',' << method << ',' << limit << ',' << opportunities << ',' << candidate_hits << ','
-            << recovered << ',' << previous_lost << ',' << result.extended_exact << ',' << result.extended_unmatched
+            << recovered << ',' << previous_lost << ',' << legacy_lost << ',' << result.extended_exact << ',' << result.extended_unmatched
             << ',' << result.unmatched << ',';
   if (result.extended_unmatched == 0 && opportunities != 0)
     std::cout << -std::expm1(std::log(0.05) / static_cast<double>(opportunities));
-  std::cout << '\n';
+  std::cout << ',' << degraded_targets << ',' << degraded_delivered << ',' << degraded_gained << '\n';
 }
 
-void run(std::uint64_t seed, bool print_candidates) {
+struct Impairment {
+  std::uint64_t first;
+  std::uint64_t end;
+  double gain;
+  double added_noise_sigma;
+};
+
+void run(std::uint64_t seed, bool print_candidates, bool degrade) {
   adsb::sim::SynthConfig traffic;
   traffic.seed = seed;
   traffic.duration_s = 12.0;
@@ -111,6 +127,25 @@ void run(std::uint64_t seed, bool print_candidates) {
   const auto plan = adsb::sim::plan_iq(traffic, adsb::sim::generate(traffic), iq);
   auto truth = plan.messages;
   std::stable_sort(truth.begin(), truth.end(), [](const auto& a, const auto& b) { return a.sample_pos < b.sample_pos; });
+
+  std::vector<Impairment> impairments;
+  std::vector<bool> degraded(truth.size());
+  std::mt19937_64 noise(seed);
+  std::normal_distribution<double> gaussian;
+  if (degrade) {
+    for (std::size_t i = 0; i < truth.size(); ++i) {
+      const auto& msg = truth[i];
+      if (msg.arrival_s < 4.0 || msg.collided || msg.snr_db < 16.0 ||
+          !airborne_position(msg.bytes, msg.len) || i % 3 == 0) continue;
+      const double target_db = 6.0 + static_cast<double>(i % 11);
+      const double gain = std::pow(10.0, (target_db - msg.snr_db) / 20.0);
+      const auto start = static_cast<std::uint64_t>(std::max<std::int64_t>(0, msg.first_sample));
+      const auto end = static_cast<std::uint64_t>(msg.last_sample + 1);
+      if (!impairments.empty() && start < impairments.back().end) continue;
+      impairments.push_back({start, end, gain, plan.noise_sigma * std::sqrt(1.0 - gain * gain)});
+      degraded[i] = true;
+    }
+  }
 
   std::vector<PositionRepairCandidate> candidates;
   DemodConfig cfg;
@@ -130,17 +165,43 @@ void run(std::uint64_t seed, bool print_candidates) {
   Replay medium(cfg);
   cfg.kalman_repair_nis_max = 50.0;
   Replay loose(cfg);
+  cfg.kalman_repair_nis_max = 0.0;
+  cfg.kalman_repair_rank = true;
+  Replay rank(cfg);
+  cfg.kalman_repair_nis_max = 10.0;
+  cfg.kalman_repair_pool = 24;
+  Replay wide(cfg);
+  cfg.kalman_repair_rank = false;
+  cfg.kalman_repair_fallback = true;
+  Replay fallback(cfg);
 
   std::vector<float> samples(2 * adsb::sim::kIqChunkSamples);
   std::vector<std::uint8_t> quantized(samples.size());
+  std::size_t next_impairment = 0;
   for (std::uint64_t chunk = 0; chunk * adsb::sim::kIqChunkSamples < plan.total_samples; ++chunk) {
     const auto size = adsb::sim::render_iq_chunk(plan, iq, chunk, samples.data());
+    const auto first = chunk * adsb::sim::kIqChunkSamples;
+    const auto end = first + size;
+    for (; next_impairment < impairments.size(); ++next_impairment) {
+      const auto& impairment = impairments[next_impairment];
+      if (impairment.first >= end) break;
+      for (auto sample = std::max(first, impairment.first); sample < std::min(end, impairment.end); ++sample) {
+        const auto offset = 2 * (sample - first);
+        for (auto component : {offset, offset + 1}) {
+          samples[component] = static_cast<float>(static_cast<double>(samples[component]) * impairment.gain +
+                                                  gaussian(noise) * impairment.added_noise_sigma);
+        }
+      }
+      if (impairment.end > end) break;
+    }
     adsb::sim::quantize_iq(samples.data(), size, iq.format, quantized.data());
-    for (auto* replay : {&ordinary, &legacy, &strict, &medium, &loose}) {
+    for (auto* replay : {&ordinary, &legacy, &strict, &medium, &loose, &rank, &wide, &fallback}) {
       replay->append(replay->demod.feed(quantized.data(), size, adsb::demod::SampleFormat::kCu8));
     }
   }
-  for (auto* replay : {&ordinary, &legacy, &strict, &medium, &loose}) replay->append(replay->demod.flush());
+  for (auto* replay : {&ordinary, &legacy, &strict, &medium, &loose, &rank, &wide, &fallback}) {
+    replay->append(replay->demod.flush());
+  }
 
   std::vector<bool> proposed(truth.size());
   if (print_candidates) {
@@ -161,13 +222,18 @@ void run(std::uint64_t seed, bool print_candidates) {
   if (print_candidates) return;
 
   const auto base = evaluate(truth, ordinary);
+  const auto legacy_result = evaluate(truth, legacy);
   std::cout << "seed,method,nis_limit,position_misses_in_ordinary,exact_candidates_observed,position_misses_recovered,"
-               "ordinary_exact_lost,extended_exact,extended_unmatched,all_unmatched,zero_unmatched_iid_upper95\n";
-  print_result("ordinary", 0.0, seed, truth, base, base, proposed);
-  print_result("legacy", 0.0, seed, truth, base, evaluate(truth, legacy), proposed);
-  print_result("kalman", 2.0, seed, truth, base, evaluate(truth, strict), proposed);
-  print_result("kalman", 10.0, seed, truth, base, evaluate(truth, medium), proposed);
-  print_result("kalman", 50.0, seed, truth, base, evaluate(truth, loose), proposed);
+               "ordinary_exact_lost,legacy_exact_lost,extended_exact,extended_unmatched,all_unmatched,zero_unmatched_iid_upper95,"
+               "degraded_targets,degraded_delivered,degraded_gained\n";
+  print_result("ordinary", 0.0, seed, truth, base, legacy_result, base, proposed, degraded);
+  print_result("legacy", 0.0, seed, truth, base, legacy_result, legacy_result, proposed, degraded);
+  print_result("kalman", 2.0, seed, truth, base, legacy_result, evaluate(truth, strict), proposed, degraded);
+  print_result("kalman", 10.0, seed, truth, base, legacy_result, evaluate(truth, medium), proposed, degraded);
+  print_result("kalman", 50.0, seed, truth, base, legacy_result, evaluate(truth, loose), proposed, degraded);
+  print_result("kalman-rank", 0.0, seed, truth, base, legacy_result, evaluate(truth, rank), proposed, degraded);
+  print_result("kalman-wide", 10.0, seed, truth, base, legacy_result, evaluate(truth, wide), proposed, degraded);
+  print_result("kalman-fallback", 10.0, seed, truth, base, legacy_result, evaluate(truth, fallback), proposed, degraded);
 }
 
 }  // namespace
@@ -175,18 +241,23 @@ void run(std::uint64_t seed, bool print_candidates) {
 int main(int argc, char** argv) {
   std::uint64_t seed = 911;
   bool candidates = false;
+  bool degrade = false;
   if (argc >= 2) {
     const std::string_view value(argv[1]);
     const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), seed);
     if (error != std::errc{} || end != value.data() + value.size()) {
-      std::cerr << "Usage: adsb-kalman-repair-study [SEED [--candidates]]\n";
+      std::cerr << "Usage: adsb-kalman-repair-study [SEED [--candidates] [--degrade]]\n";
       return 2;
     }
   }
-  if (argc == 3 && std::string_view(argv[2]) == "--candidates") candidates = true;
-  else if (argc > 2) {
-    std::cerr << "Usage: adsb-kalman-repair-study [SEED [--candidates]]\n";
-    return 2;
+  for (int i = 2; i < argc; ++i) {
+    const std::string_view option(argv[i]);
+    if (option == "--candidates" && !candidates) candidates = true;
+    else if (option == "--degrade" && !degrade) degrade = true;
+    else {
+      std::cerr << "Usage: adsb-kalman-repair-study [SEED [--candidates] [--degrade]]\n";
+      return 2;
+    }
   }
-  run(seed, candidates);
+  run(seed, candidates, degrade);
 }

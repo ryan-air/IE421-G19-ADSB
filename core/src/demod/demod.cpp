@@ -169,8 +169,13 @@ bool validate(const DemodConfig& c, std::string* why) {
     return fail("identity_prior_ttl_s must be in (0, 1e6]");
   if (!(c.kalman_repair_nis_max >= 0.0 && std::isfinite(c.kalman_repair_nis_max)))
     return fail("kalman_repair_nis_max must be finite and nonnegative");
-  if (c.kalman_repair_nis_max > 0.0 && !c.track_position_prior)
-    return fail("kalman_repair_nis_max requires track_position_prior");
+  if ((c.kalman_repair_nis_max > 0.0 || c.kalman_repair_rank) && !c.track_position_prior)
+    return fail("Kalman repair requires track_position_prior");
+  if (c.kalman_repair_pool < 16 || c.kalman_repair_pool > 24 ||
+      (c.kalman_repair_pool > 16 && c.kalman_repair_nis_max == 0.0))
+    return fail("kalman_repair_pool must be in [16, 24]; expansion requires a positive innovation cutoff");
+  if (c.kalman_repair_fallback && c.kalman_repair_pool == 16)
+    return fail("kalman_repair_fallback requires an expanded pool");
   if (!(c.first_arrival_us >= 0.0 && c.first_arrival_us <= 200.0)) return fail("first_arrival_us must be in [0, 200]");
   if (!(c.first_arrival_match > 0.0 && c.first_arrival_match <= 1.0)) return fail("first_arrival_match must be in (0, 1]");
   if (!(c.duplicate_window_us >= 0.0 && c.duplicate_window_us <= 1e6)) return fail("duplicate_window_us must be in [0, 1e6]");
@@ -579,7 +584,8 @@ struct Demodulator::Impl {
 Demodulator::Demodulator(const DemodConfig& cfg) : cfg_(cfg), impl_(std::make_unique<Impl>()) {
   spu_ = cfg_.sample_rate_hz / 1e6;
   Impl& im = *impl_;
-  if (cfg_.track_position_prior && (cfg_.kalman_repair_nis_max > 0.0 || cfg_.position_repair_observer))
+  if (cfg_.track_position_prior && (cfg_.kalman_repair_nis_max > 0.0 || cfg_.kalman_repair_rank ||
+                                   cfg_.position_repair_observer))
     im.addresses.enable_kalman();
   im.phases = std::clamp(cfg_.phases, 1, 16);
   im.chip_len = static_cast<float>(spu_ / 2);
@@ -1034,8 +1040,8 @@ void Demodulator::scan(bool final) {
       int bits;
       int phase;
       std::uint32_t syn;
-      int bit[16];
-      float flip_cost[16];
+      int bit[24];
+      float flip_cost[24];
       int pool_size;
       int pool_limit;
       const PositionPrior* position;
@@ -1178,7 +1184,7 @@ void Demodulator::scan(bool final) {
             ((tc >= 9 && tc <= 18) || (tc >= 20 && tc <= 22)) &&
             im.addresses.contains(raw_icao, now, im.ttl)
             ? im.addresses.position(raw_icao, now, cfg_.sample_rate_hz) : nullptr;
-        w.pool_limit = w.position ? 16 : cfg_.weak_pool;
+        w.pool_limit = w.position ? std::clamp(cfg_.kalman_repair_pool, 16, 24) : cfg_.weak_pool;
         const std::uint64_t prior_ttl = std::min(im.ttl, static_cast<std::uint64_t>(
             cfg_.identity_prior_ttl_s * cfg_.sample_rate_hz));
         const std::uint8_t* identity = cfg_.probabilistic_bits && df == 17 && tc >= 1 && tc <= 4 &&
@@ -1305,7 +1311,27 @@ void Demodulator::scan(bool final) {
       }
       if (later_fits_better) n_weak = 0;
       const std::uint64_t now = base_ + static_cast<std::uint64_t>(t);
-      for (int k = 0; k < n_weak && best.score == 0; ++k) {
+      const bool rank_legacy = cfg_.kalman_repair_rank && !cfg_.kalman_repair_fallback;
+      float chosen_kalman_cost = std::numeric_limits<float>::infinity();
+      Best fallback;
+      float fallback_cost = std::numeric_limits<float>::infinity();
+      const auto set_weak = [](Best& selected, const Weak& weak_phase, const std::uint8_t* bytes,
+                               std::uint32_t addr, int first, int second, bool extended) {
+        selected.score = 2;
+        selected.phase = weak_phase.phase;
+        selected.signal = weak_phase.signal;
+        std::memcpy(selected.bytes, bytes, sizeof selected.bytes);
+        selected.bits = weak_phase.bits;
+        selected.icao = addr;
+        selected.corrected = -1;
+        selected.flipped[0] = first;
+        selected.flipped[1] = second;
+        selected.position_repaired = extended;
+        selected.margin = 0.0f;
+      };
+      for (int k = 0; k < n_weak; ++k) {
+        if (best.score != 0 && (!best.position_repaired ||
+            (!rank_legacy && !cfg_.position_repair_observer))) break;
         Weak& w = weak[k];
         const std::uint32_t* tab = w.bits == 56 ? im.syn56 : im.syn112;
         const unsigned wdf = w.bytes[0] >> 3;
@@ -1314,38 +1340,37 @@ void Demodulator::scan(bool final) {
         float best_cost = 1e30f;
         bool baseline_found = false;
         bool chosen_extended = false;
+        bool chosen_scored = false;
         int chosen0 = -1, chosen1 = -1;
         std::uint32_t chosen_addr = 0;
         std::uint8_t chosen_bytes[14] = {};
         const int candidates = (cfg_.weak_pool == 2 && cfg_.weak_bits == 1 && !w.position ? 1 : w.pool_size) +
             (cfg_.weak_bits == 2 || w.position ? w.pool_size * (w.pool_size - 1) / 2 : 0);
+        int pair_first = 0, pair_second = 1;
         for (int c = 0; c < candidates; ++c) {
-          int a = 0, b = -1;
-          if (c < w.pool_size) {
-            a = c;
-          } else {
-            int pair = c - w.pool_size;
-            for (a = 0; a < w.pool_size - 1; ++a) {
-              if (pair < w.pool_size - a - 1) break;
-              pair -= w.pool_size - a - 1;
-            }
-            b = a + 1 + pair;
+          const bool pair = c >= w.pool_size;
+          const int a = pair ? pair_first : c;
+          const int b = pair ? pair_second : -1;
+          if (pair && ++pair_second == w.pool_size) {
+            ++pair_first;
+            pair_second = pair_first + 1;
           }
           const int f0 = w.bit[a];
           const int f1 = b >= 0 ? w.bit[b] : -1;
           const bool extended = a >= cfg_.weak_pool || b >= cfg_.weak_pool ||
                                 (b >= 0 && cfg_.weak_bits < 2);
+          const bool fallback_candidate = cfg_.kalman_repair_fallback && (a >= 16 || b >= 16);
           if (extended && (baseline_found || w.position == nullptr)) continue;
           const float cost = w.flip_cost[a] + (b >= 0 ? w.flip_cost[b] : 0.0f);
           if (extended && cost > 12.0f) continue;  // require RF support as well as a plausible track
-          if (cost >= best_cost && (extended || baseline_found) &&
+          if (!fallback_candidate && cost >= best_cost && (extended || baseline_found) &&
               !(extended && cfg_.position_repair_observer)) continue;
+          const std::uint32_t syn = w.syn ^ tab[f0] ^ (f1 >= 0 ? tab[f1] : 0u);
+          if (extended && syn != 0) continue;  // The extended path only considers DF17.
           std::uint8_t fb[14];
           std::memcpy(fb, w.bytes, sizeof fb);
-          std::uint32_t syn = w.syn ^ tab[f0];
           fb[f0 / 8] = static_cast<std::uint8_t>(fb[f0 / 8] ^ (0x80u >> (f0 % 8)));
           if (f1 >= 0) {
-            syn ^= tab[f1];
             fb[f1 / 8] = static_cast<std::uint8_t>(fb[f1 / 8] ^ (0x80u >> (f1 % 8)));
           }
           std::uint32_t addr = syn;
@@ -1358,25 +1383,40 @@ void Demodulator::scan(bool final) {
           }
           if (!ok) continue;
           float ranked_cost = cost;
+          bool scored = false;
           if (extended) {
             if (addr != w.raw_icao) continue;  // The reference belongs to the original address.
             const auto p = w.position->penalty(fb, now, cfg_.sample_rate_hz);
             if (!p) continue;
-            if (cfg_.kalman_repair_nis_max > 0.0 || cfg_.position_repair_observer) {
+            double penalty = *p;
+            const bool apply_veto = cfg_.kalman_repair_nis_max > 0.0 &&
+                                   (!cfg_.kalman_repair_fallback || fallback_candidate);
+            if (apply_veto || rank_legacy || cfg_.position_repair_observer) {
               const auto* prior = im.addresses.kalman(addr);
               const auto reference = w.position->reference(now, cfg_.sample_rate_hz);
               const auto position = reference ? PositionPrior::local_candidate(fb, reference->position) : std::nullopt;
               const auto score = prior && position ? prior->innovation(*position, now, cfg_.sample_rate_hz) : std::nullopt;
               if (cfg_.position_repair_observer && score) {
-                PositionRepairCandidate candidate{now, {}, {f0, f1}, reference->age_s, score->east_m,
+                PositionRepairCandidate candidate{now, {}, {f0, f1}, w.phase, reference->age_s, score->east_m,
                     score->north_m, score->forecast_variance_m2, score->measurement_variance_m2,
-                    score->squared, cost};
+                    score->squared, cost, *p};
                 std::memcpy(candidate.bytes, fb, sizeof fb);
                 cfg_.position_repair_observer(cfg_.position_repair_context, candidate);
               }
-              if (cfg_.kalman_repair_nis_max > 0.0 && (!score || score->squared > cfg_.kalman_repair_nis_max)) continue;
+              if (apply_veto && (!score || score->squared > cfg_.kalman_repair_nis_max)) continue;
+              if ((rank_legacy || fallback_candidate) && score) {
+                penalty = 0.5 * score->squared;
+                scored = true;
+              }
             }
-            ranked_cost += static_cast<float>(*p);
+            ranked_cost += static_cast<float>(penalty);
+            if (fallback_candidate) {
+              if (scored && ranked_cost < fallback_cost && (fallback.score == 0 || addr == fallback.icao)) {
+                set_weak(fallback, w, fb, addr, f0, f1, true);
+                fallback_cost = ranked_cost;
+              }
+              continue;
+            }
           } else if (!baseline_found) {
             // Existing eight-bit search has priority even if an extended
             // candidate was encountered earlier in the enumeration.
@@ -1389,22 +1429,17 @@ void Demodulator::scan(bool final) {
           chosen1 = f1;
           chosen_addr = addr;
           chosen_extended = extended;
+          chosen_scored = scored;
           std::memcpy(chosen_bytes, fb, sizeof fb);
         }
-        if (chosen0 >= 0) {
-          best.score = 2;
-          best.phase = w.phase;
-          best.signal = w.signal;
-          std::memcpy(best.bytes, chosen_bytes, sizeof chosen_bytes);
-          best.bits = w.bits;
-          best.icao = chosen_addr;
-          best.corrected = -1;
-          best.flipped[0] = chosen0;
-          best.flipped[1] = chosen1;
-          best.position_repaired = chosen_extended;
-          best.margin = 0.0f;
+        const bool better_extended = rank_legacy && best.position_repaired && chosen_extended &&
+            chosen_scored && chosen_addr == best.icao && best_cost < chosen_kalman_cost;
+        if (chosen0 >= 0 && (best.score == 0 || better_extended)) {
+          set_weak(best, w, chosen_bytes, chosen_addr, chosen0, chosen1, chosen_extended);
+          chosen_kalman_cost = chosen_scored ? best_cost : -std::numeric_limits<float>::infinity();
         }
       }
+      if (best.score == 0 && fallback.score != 0) best = fallback;
     }
     if (best.score == 0) {
       ++stats_.bad_crc;

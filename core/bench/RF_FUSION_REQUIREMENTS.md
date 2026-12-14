@@ -70,10 +70,12 @@ SC16Q11 capture consumes about 34.6 GB per channel-hour before compression.
   forecast error and coverage, hypothesis rejection, CPU cost, memory and
   latency. Treat unmatched real IQ additions as candidates.
 
-The [replay results](POSITION_PRIOR.md) include a synthetic threshold sweep and
-paired December 8 and December 9 raw IQ tests. The December 8 full raw archive
-supports extended label collection. Keep a separate real RF session for final
-threshold validation and any decision to change the default.
+The [replay results](POSITION_PRIOR.md) include a synthetic threshold sweep,
+controlled IQ degradation, and paired December 8 and December 9 raw IQ tests.
+The paired replay now streams the full December 8 archive and exports
+candidate labels. The wider Kalman-checked search is the candidate for eventual
+default promotion. Track ordinary-frame losses, confirmed recovery gains,
+unverified additions, and conflicting labels across independent sessions.
 
 ## 3. Requirements for additional RF capabilities
 

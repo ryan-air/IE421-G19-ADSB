@@ -772,6 +772,7 @@ core/build/bench/bench/adsb-position-prior-study
 core/build/bench/bench/adsb-position-prior-study --beast CLEAN_CLIP.beast --innovations
 core/build/bench/bench/adsb-kalman-repair-study 911
 core/build/bench/bench/adsb-kalman-repair-study 911 --candidates
+core/build/bench/bench/adsb-kalman-repair-study 921 --degrade
 ```
 
 The Beast study withholds observations to measure forecast and innovation
@@ -780,6 +781,8 @@ exact transmitted bytes and timing. Use `adsb-demod --kalman-repair-nis-max N`
 to compare an experimental cutoff on raw captures. Use a separate replay with
 repairs disabled on the other receiver as the corroborating signal. See the
 [Kalman handoff and capture comparisons](core/bench/POSITION_PRIOR.md).
+The same notes give the commands to stream a paired archive directly into the
+decoder and label real candidates by matching the other receiver's exact bytes.
 
 ### IQ capture clock accuracy
 

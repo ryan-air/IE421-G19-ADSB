@@ -300,6 +300,84 @@ position prediction separately from raw candidate selection.
 
 ## Evaluation on new data
 
+### Paired candidate labeling and promotion experiment
+
+The paired replay runs four decoders over each channel of the same archive:
+clean reference, ordinary weak-bit search, legacy extended repairs, and
+same-address Kalman ranking across the eligible extended phases. The trace
+records candidate and emitted payloads separately. The scorer uses unique
+clean DF17 copies to align clocks and matches each candidate using the
+other channel's clean observations at the same event time. An exact copy
+corroborates the candidate. A unique different payload with the same ICAO
+flags a conflict for inspection. When the other channel lacks either
+observation, the candidate remains unverified.
+
+```sh
+python3 core/scripts/paired-kalman-replay.py \
+  --archive 20261208T211731.461248969_rx1_and_rx2.tar.gz \
+  --decoder core/build/bench/tools/adsb-demod \
+  --output core/build/kalman-dec08-full
+python3 core/scripts/score-paired-kalman.py core/build/kalman-dec08-full \
+  --labels core/build/kalman-dec08-full/labels.csv
+core/build/bench/bench/adsb-kalman-repair-study 921 --degrade
+```
+
+For the wider search comparison, repeat the paired replay in a separate
+output directory with `--mode rank-10 --mode wide`. Pass that directory to
+the scorer with `--extra`. This compares 16 and 24 weak-bit positions at the
+same innovation limit of 10. The RF cost, same-ICAO, CRC, and legacy spatial
+checks apply to both. Run `--mode fallback` in a third directory for the
+legacy-first variant and pass a second `--extra` to include it. The fallback
+uses the legacy 16-position search across the available phases before it
+considers a candidate requiring a bit outside that pool. Only the fallback
+candidate is subject to the Kalman veto. The synthetic `--degrade` mode attenuates isolated
+airborne position transmissions after track warmup and restores background
+noise power, preserving the original payloads as exact labels.
+
+Use the ordinary search's delivered DF17 payloads as a regression check. A
+default needs a measurable exact-recovery or false-repair improvement at the
+agreed error budget, comparable performance on held-out captures, and enough
+throughput for the intended receiver. Keep unverified real outputs visible in
+the evaluation because corroboration is incomplete.
+
+### Default candidate results
+
+The full 19 min 31 s December 8 archive yielded 4,303 legacy candidate
+groups by sample and ICAO. Each group contained one distinct payload. Ranking
+alone produced the legacy output on both channels. A 24-position search
+with limit 10 added 399 outputs, including 94 exact cross-channel matches,
+but lost nine legacy outputs, three corroborated. The legacy-first fallback
+recovered the same additions and kept all legacy outputs in both captures.
+
+| Fallback replay | Additional airborne DF17 outputs | Corroborated | Unverified | Same-ICAO conflicts | Ordinary DF17 lost | Legacy airborne DF17 lost |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| December 8 full paired archive | 399 | 94 | 305 | 0 | 0 | 0 |
+| December 9 paired skyline capture | 66 | 19 | 47 | 0 | 0 | 0 |
+
+The December 8 timing fit used 25,171 unique-payload anchors with a zero
+median offset and a p99 timing residual of one Beast tick. The December 9
+session was previously used for the initial veto comparison and serves as
+a separate-session check for this fallback.
+
+Across 12 synthetic seeds, the fallback recovered 476 exact airborne position
+frames beyond the ordinary search, up from 439 with the legacy prior. It kept
+all exact legacy frames and emitted zero unmatched extended repairs. Of 1,867
+controlled degradation targets, the fallback recovered 77 missed by the ordinary
+search, up from 64 with the legacy prior. Three interleaved runs on the same
+10 s raw clip measured median CPU cost of 25.63 ns/sample for the legacy path
+and 25.34 ns/sample for the fallback. The runs showed no material added CPU cost
+on that clip.
+
+The labeled traces can separate reference age, RF cost, and TC19 freshness.
+For example, on December 8 Rx1, exact subsecond candidates with RF cost below
+6 had p95 normalized innovation of 1.99 with recent TC19 and 3.88 with older
+or missing TC19. The available labels characterize the positive distribution.
+The 352 unverified real additions leave the real false-repair change unresolved,
+so the fallback remains the candidate for promotion and the existing default
+continues to serve as the comparison baseline.
+
+### Data separation
+
 1. Use the study above as a repeatable baseline. Add deterministic runs
    with missing and irregular updates, maneuvers, and expiry/reacquisition.
    Compare forecast availability, p50/p95 horizontal error, and empirical

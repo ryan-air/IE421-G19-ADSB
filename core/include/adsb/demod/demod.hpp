@@ -112,14 +112,19 @@ struct DemodConfig {
   // microsecond. A flipped frame is accepted only for an address already
   // known (a verified DF11/17/18 within address_ttl_s): DF17/18 and DF11
   // need a zero syndrome (DF11 interrogator code 0). Flipped and fixed
-  // frames never make an address known or keep it known. Default 1: on
-  // real IQ (first minute of the professor's capture) +1.2% frames, all
-  // DF11/17/18, none lost.
+  // frames never make an address known or keep it known. One flip with the
+  // earlier two-position pool added 1.2% on one real IQ minute.
   int weak_bits = 1;
   // Number of least-certain bit positions considered for the bounded CRC
   // search (2..8). 8 is the default; 2 reproduces the original weak-bit
   // search. Larger pools recover errors outside the two weakest positions.
   int weak_pool = 8;
+  // Gaussian half-chip bit likelihoods plus a short-lived prior on callsign
+  // bits from a previous clean DF17 identification frame of this address.
+  // If disabled, rank candidates by raw half-chip margins as before.
+  bool probabilistic_bits = true;
+  double identity_prior_probability = 0.95;  // P(callsign bit repeats | same ICAO and type code)
+  double identity_prior_ttl_s = 30.0;         // prior only from a clean recent DF17 identity
   // A cached Address/Parity syndrome alone can assign a damaged reply
   // to a different aircraft, so weak-bit flips for those formats are opt-in.
   bool weak_bits_address_parity = false;

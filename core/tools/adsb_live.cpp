@@ -103,10 +103,11 @@ void on_signal(int) { g_stop.store(true); }
                "                        (a live receiver on stdin, e.g. rtl_sdr -f 1090e6 -s 2.4e6 - | adsb-live\n"
                "                        --iq - --iq-format cu8 --iq-speed 0 --iq-drop)\n"
                "  --iq-fix              correct one wrong bit in DF11/17/18 frames\n"
-               "  --iq-weak-bits N      when a frame fails, flip its N (0-2) least certain bits; DF11/17/18 of\n"
+               "  --iq-weak-bits N      when a frame fails, flip up to N bits (0-2) from the pool; DF11/17/18 of\n"
                "                        known aircraft (default 1, 0 = off)\n"
                "  --iq-weak-bits-ap     also allow weak-bit flips on Address/Parity replies\n"
                "  --iq-weak-pool N      search N least-certain bit positions (2-8; default 8)\n"
+               "  --iq-no-probabilistic-bits  use raw bit margins without identity priors\n"
                "  --iq-first-arrival US echoes: a frame whose direct path failed up to US earlier takes its\n"
                "                        time (default 40; 0 = off)\n"
                "  --iq-duplicate-window US  drop copies of a frame within US (long echoes; default 200, 0 = off)\n"
@@ -316,6 +317,7 @@ int main(int argc, char** argv) {
       }
       iq_cfg.demod.weak_pool = v[0] - '0';
     }
+    else if (a == "--iq-no-probabilistic-bits") iq_cfg.demod.probabilistic_bits = false;
     else if (a == "--iq-first-arrival") iq_cfg.demod.first_arrival_us = std::strtod(val().c_str(), nullptr);
     else if (a == "--iq-duplicate-window") iq_cfg.demod.duplicate_window_us = std::strtod(val().c_str(), nullptr);
     else if (a == "--iq-modeac") iq_cfg.demod.mode_ac = true;

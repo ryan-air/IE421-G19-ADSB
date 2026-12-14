@@ -39,10 +39,11 @@ void usage() {
                "  --beast FILE|-        write frames as Beast binary\n"
                "  --raw FILE|-          write frames as text (*HEX;)\n"
                "  --fix                 correct one wrong bit in DF11/17/18 frames (known aircraft only)\n"
-               "  --weak-bits N         when a frame fails, flip its N (0-2) least certain bits;\n"
+               "  --weak-bits N         when a frame fails, flip up to N bits (0-2) from the pool;\n"
                "                        DF11/17/18 of known aircraft (default 1, 0 = off)\n"
                "  --weak-bits-ap        also allow weak-bit flips on Address/Parity replies\n"
                "  --weak-pool N         search N least-certain bit positions (2-8; default 8)\n"
+               "  --no-probabilistic-bits  use raw bit margins instead of likelihoods and identity priors\n"
                "  --no-sequence         no sequence detector when the half-bit reading fails\n"
                "  --phases N            fractional starts tried per sample (default 5)\n"
                "  --magnitude M         exact | lut | ambm (default exact; lut is cu8 only)\n"
@@ -150,6 +151,7 @@ int main(int argc, char** argv) {
       }
       cfg.weak_pool = static_cast<int>(v);
     }
+    else if (a == "--no-probabilistic-bits") cfg.probabilistic_bits = false;
     else if (a == "--no-sequence") cfg.sequence_detector = false;
     else if (a == "--phases") {
       const double v = num();

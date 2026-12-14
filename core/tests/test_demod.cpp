@@ -19,6 +19,7 @@
 #include "adsb/common/portable_math.hpp"
 #include "adsb/common/rng.hpp"
 #include "adsb/demod/demod.hpp"
+#include "adsb/demod/bit_posterior.hpp"
 #include "adsb/ingest/beast.hpp"
 #include "adsb/modes/crc24.hpp"
 #include "adsb/modes/encoder.hpp"
@@ -192,6 +193,18 @@ TEST(Demod, MagnitudeMethodsAgree) {
   EXPECT_GT(worst_hi, 0.035f);
 }
 
+TEST(Demod, BitPosteriorCombinesRfEvidenceAndVerifiedPrior) {
+  const float weak_one = channel_bit_log_odds(1.1f, 1.0f, 1.0f, 0.25f);
+  const float weak_zero = channel_bit_log_odds(1.0f, 1.1f, 1.0f, 0.25f);
+  EXPECT_NEAR(weak_one, 0.4f, 1e-6f);
+  EXPECT_NEAR(weak_zero, -0.4f, 1e-6f);
+  EXPECT_NEAR(bit_probability_one(0.0f), 0.5f, 1e-6f);
+  const float posterior = bit_log_odds_with_prior(weak_zero, true, 0.95f);
+  EXPECT_GT(bit_probability_one(posterior), 0.9f);
+  EXPECT_LT(bit_flip_cost(false, posterior), 0.0f);  // previous bit 1 wins
+  EXPECT_LT(bit_probability_one(bit_log_odds_with_prior(-10.0f, true, 0.95f)), 0.01f);
+}
+
 TEST(Demod, ParsesFormatNames) {
   SampleFormat f{};
   EXPECT_TRUE(parse_format("cu8", f) && f == SampleFormat::kCu8);
@@ -232,6 +245,9 @@ TEST(Demod, RejectsBadConfigurations) {
   EXPECT_TRUE(bad([](DemodConfig& c) { c.weak_bits = 3; }));
   EXPECT_TRUE(bad([](DemodConfig& c) { c.weak_pool = 1; }));
   EXPECT_TRUE(bad([](DemodConfig& c) { c.weak_pool = 9; }));
+  EXPECT_TRUE(bad([](DemodConfig& c) { c.identity_prior_probability = 0.5; }));
+  EXPECT_TRUE(bad([](DemodConfig& c) { c.identity_prior_probability = 1.0; }));
+  EXPECT_TRUE(bad([](DemodConfig& c) { c.identity_prior_ttl_s = 0; }));
 }
 
 // SC16Q11 (readsb's name): 12-bit ADC values in 16-bit words, full scale
@@ -591,6 +607,46 @@ TEST(Demod, WiderConfidencePoolRecoversKnownFramesWithoutChangingTheBaseline) {
   EXPECT_GE(two.decoded, wider.decoded);
   EXPECT_EQ(two.wrong, wider.wrong);
   EXPECT_EQ(two.bad_bit, 0u);
+}
+
+TEST(Demod, AVerifiedIdentificationProvidesBitPriorsForWeakRepeats) {
+  constexpr std::uint32_t icao = 0x4B1612;
+  const Frame ident = adsb::modes::encode_identification(icao, "UAL1234 ", 0xA3);
+  const Frame position = position_frame(icao);
+  std::vector<Burst> bursts{{ident, 20.0, 0.3}};
+  for (int k = 0; k < 250; ++k) {
+    bursts.push_back({k % 5 == 0 ? position : ident, 300.0 + 300.0 * k,
+                      0.05, 0.37 * k, 0});
+  }
+  const auto iq = render(bursts, 2.4e6, static_cast<std::size_t>(2.4 * (300.0 * 250 + 600)), 0.01, 19);
+  DemodConfig plain;
+  plain.probabilistic_bits = false;
+  const auto without = demod_floats(iq, plain);
+  const auto with = demod_floats(iq, DemodConfig{});
+  auto count = [&](const auto& frames) {
+    std::size_t good = 0, wrong = 0;
+    for (const auto& frame : frames) {
+      (hex(frame) == hex(ident) || hex(frame) == hex(position) ? good : wrong)++;
+    }
+    return std::pair{good, wrong};
+  };
+  const auto [plain_good, plain_wrong] = count(without);
+  const auto [prior_good, prior_wrong] = count(with);
+  EXPECT_GT(prior_good, plain_good);
+  EXPECT_EQ(prior_wrong, plain_wrong);
+  for (const auto& frame : without) {
+    EXPECT_TRUE(std::any_of(with.begin(), with.end(), [&](const DemodFrame& candidate) {
+      return hex(candidate) == hex(frame) && std::fabs(candidate.sample_pos - frame.sample_pos) < 0.5;
+    }));
+  }
+  DemodConfig expired;
+  expired.identity_prior_ttl_s = 0.0001;  // shorter than the 300 us inter-frame spacing
+  const auto stale = demod_floats(iq, expired);
+  ASSERT_EQ(stale.size(), without.size());
+  for (std::size_t i = 0; i < stale.size(); ++i) {
+    EXPECT_EQ(hex(stale[i]), hex(without[i]));
+    EXPECT_NEAR(stale[i].sample_pos, without[i].sample_pos, 0.01);
+  }
 }
 
 // A flipped frame never keeps an address known: after a strong DF11, only

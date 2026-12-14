@@ -706,6 +706,63 @@ scripts/check-ab.sh build/release
 | Two IQ receivers (NF 20 dB): 744 copies matched exactly, union 1,138 frames, 16% more than the better line (979); line B's +20 ppm recovered as +20.000 ppm | core/README.md *A/B line arbitration* | Machine-independent |
 | About 25 ns per frame | same | Laptop. **Benchmark host** |
 
+### Offline A/B IQ diversity
+
+The A/B arbiter combines frames after decoding. This study also combines
+two aligned sample streams before decoding, then adds new DF17 frames to
+the union of the individual decodes. Each channel is centered and scaled
+by its block median magnitude. The default combines those normalized
+magnitudes by root-mean-square. The fused SigMF file carries magnitude.
+Use the original complex channels for carrier estimation and cancellation.
+
+From the repository root, with NumPy and two 2.4 MS/s SC16Q11 clips that
+start on the same sample and have the same length:
+
+```bash
+out=core/build/iq-diversity
+mkdir -p "$out"
+python3 core/scripts/iq-diversity.py combine RX1.sc16q11 RX2.sc16q11 \
+  --format sc16q11 --rate 2400000 -o "$out/fused"
+core/build/release/tools/adsb-demod RX1.sc16q11 --format sc16q11 --rate 2400000 \
+  --weak-bits 0 --beast "$out/rx1.beast"
+core/build/release/tools/adsb-demod RX2.sc16q11 --format sc16q11 --rate 2400000 \
+  --weak-bits 0 --beast "$out/rx2.beast"
+core/build/release/tools/adsb-demod "$out/fused.sigmf-meta" --weak-bits 0 --beast "$out/fused.beast"
+```
+
+For an independent decode of the fused magnitude in MATLAB:
+
+```matlab
+addpath('bench/matlab');
+r = preambleStudyReceiver('soft', true, 1, 'sequence-and-repair', true, true);
+decodeSigmf('core/build/iq-diversity/fused.sigmf-meta', 'core/build/iq-diversity/fused.matlab.beast', r);
+```
+
+```bash
+python3 core/scripts/iq-diversity.py supplement "$out/rx1.beast" "$out/rx2.beast" \
+  "$out/fused.beast" --confirm "$out/fused.matlab.beast" -o "$out/supplemented.beast"
+```
+
+The supplement command compares exact DF17 payloads within 20 Beast ticks
+(four input samples). It retains the independent A/B union, preferring Rx1
+for duplicates, and appends new events from the fused decode. Omitting
+`--confirm` includes fused candidates from the primary decoder alone.
+
+On three 10-second windows near the start, middle, and end of the December 8
+dual-channel capture, the independent C++ union contained 4,315 DF17
+replies. Energy combining added 400 candidates. C++ and MATLAB agreed on
+375 candidates on the fused waveform. Of these, 212 were absent from all
+four individual C++ and MATLAB channel decodes. The two decoders share the
+same recording, so this is cross-decoder agreement on real IQ.
+
+On synthetic weak and multipath scenes with two IQ seeds each, energy
+combining raised truth matches from 968 to 1,330 of 6,910. All outputs in
+both comparisons matched truth. The three-second independent-noise control
+emitted zero frames. In the seed-451 weak scene, the aligned channels added
+95 truth matches. A one- or two-sample relative delay removed that gain.
+Check alignment before combining. Continue to use the individual decodes
+for the baseline feed and run diversity as an optional offline pass.
+
 ### IQ capture clock accuracy
 
 Mode S timing in the generator follows the four half-microsecond preamble

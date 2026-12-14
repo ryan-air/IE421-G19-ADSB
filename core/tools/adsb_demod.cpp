@@ -44,6 +44,7 @@ void usage() {
                "  --weak-bits-ap        also allow weak-bit flips on Address/Parity replies\n"
                "  --weak-pool N         search N least-certain bit positions (2-8; default 8)\n"
                "  --no-probabilistic-bits  use raw bit margins instead of likelihoods and identity priors\n"
+               "  --no-track-position-prior  disable clean-track CPR scoring for extended weak-bit search\n"
                "  --no-sequence         no sequence detector when the half-bit reading fails\n"
                "  --phases N            fractional starts tried per sample (default 5)\n"
                "  --magnitude M         exact | lut | ambm (default exact; lut is cu8 only)\n"
@@ -152,6 +153,7 @@ int main(int argc, char** argv) {
       cfg.weak_pool = static_cast<int>(v);
     }
     else if (a == "--no-probabilistic-bits") cfg.probabilistic_bits = false;
+    else if (a == "--no-track-position-prior") cfg.track_position_prior = false;
     else if (a == "--no-sequence") cfg.sequence_detector = false;
     else if (a == "--phases") {
       const double v = num();

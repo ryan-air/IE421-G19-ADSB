@@ -125,6 +125,11 @@ struct DemodConfig {
   bool probabilistic_bits = true;
   double identity_prior_probability = 0.95;  // P(callsign bit repeats | same ICAO and type code)
   double identity_prior_ttl_s = 30.0;         // prior only from a clean recent DF17 identity
+  // A recent position established by CRC-clean airborne DF17 frames can
+  // validate candidates involving one of 16 least-certain bits. The usual
+  // eight-position search retains priority; repaired frames never update
+  // this position reference.
+  bool track_position_prior = true;
   // A cached Address/Parity syndrome alone can assign a damaged reply
   // to a different aircraft, so weak-bit flips for those formats are opt-in.
   bool weak_bits_address_parity = false;

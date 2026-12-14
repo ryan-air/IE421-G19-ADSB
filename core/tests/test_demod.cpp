@@ -20,6 +20,7 @@
 #include "adsb/common/rng.hpp"
 #include "adsb/demod/demod.hpp"
 #include "adsb/demod/bit_posterior.hpp"
+#include "adsb/demod/position_prior.hpp"
 #include "adsb/ingest/beast.hpp"
 #include "adsb/modes/crc24.hpp"
 #include "adsb/modes/encoder.hpp"
@@ -203,6 +204,25 @@ TEST(Demod, BitPosteriorCombinesRfEvidenceAndVerifiedPrior) {
   EXPECT_GT(bit_probability_one(posterior), 0.9f);
   EXPECT_LT(bit_flip_cost(false, posterior), 0.0f);  // previous bit 1 wins
   EXPECT_LT(bit_probability_one(bit_log_odds_with_prior(-10.0f, true, 0.95f)), 0.01f);
+}
+
+TEST(Demod, PositionPriorNeedsCleanPairAndExpires) {
+  PositionPrior prior;
+  const std::uint32_t icao = 0xA13B5C;
+  const auto frame = [&](double lat, double lon, bool odd) {
+    return adsb::modes::encode_airborne_position(icao, 30000,
+        adsb::modes::cpr_encode(lat, lon, odd, false));
+  };
+  const Frame even = frame(40.0, -88.0, false);
+  const Frame odd = frame(40.0, -88.0, true);
+  prior.observe(even.bytes, 1000, 1000.0);
+  EXPECT_FALSE(prior.recent(1500, 1000.0));
+  prior.observe(odd.bytes, 1500, 1000.0);
+  ASSERT_TRUE(prior.recent(2000, 1000.0));
+  EXPECT_TRUE(prior.penalty(frame(40.01, -88.0, false).bytes, 2000, 1000.0).has_value());
+  EXPECT_FALSE(prior.penalty(frame(41.0, -88.0, false).bytes, 2000, 1000.0).has_value());
+  EXPECT_FALSE(prior.recent(12000, 1000.0));
+  EXPECT_FALSE(prior.penalty(even.bytes, 12000, 1000.0).has_value());
 }
 
 TEST(Demod, ParsesFormatNames) {
@@ -516,6 +536,7 @@ FlipRun flip_run(int weak_bits, bool known, bool address_parity = true, int weak
   c.weak_bits = weak_bits;
   c.weak_pool = weak_pool;
   c.weak_bits_address_parity = address_parity;
+  c.track_position_prior = false;  // isolate the weak-bit pool from track-assisted two-bit repairs
   DemodStats st;
   const auto frames = demod_floats(render(bursts, 2.4e6, static_cast<std::size_t>(2.4 * (300.0 * 300 + 600)), 0.01, 9), c, &st);
   FlipRun r;
@@ -607,6 +628,52 @@ TEST(Demod, WiderConfidencePoolRecoversKnownFramesWithoutChangingTheBaseline) {
   EXPECT_GE(two.decoded, wider.decoded);
   EXPECT_EQ(two.wrong, wider.wrong);
   EXPECT_EQ(two.bad_bit, 0u);
+}
+
+// A clean odd/even pair anchors the position. Noisy subsequent position
+// replies are compared to ground-truth frames, not merely to CRC validity.
+TEST(Demod, CleanPositionTrackExtendsWeakBitSearchWithoutFalseRecoveries) {
+  constexpr std::uint32_t icao = 0x4B1612;
+  const auto frame = [&](int k) {
+    return adsb::modes::encode_airborne_position(icao, 30000,
+        adsb::modes::cpr_encode(40.0 + k * 0.000001, -88.0, (k & 1) != 0, false));
+  };
+  std::vector<Burst> bursts{{frame(0), 20, 0.3}, {frame(1), 180, 0.3}};
+  for (int k = 2; k < 302; ++k) {
+    const Frame f = frame(k);
+    bursts.push_back({f, 300.0 * k, 0.05, 0.37 * k, 0});
+  }
+  const auto iq = render(bursts, 2.4e6, static_cast<std::size_t>(2.4 * (300.0 * 302 + 200)), 0.01, 29);
+  DemodConfig baseline;
+  baseline.track_position_prior = false;
+  const auto without = demod_floats(iq, baseline);
+  const auto with = demod_floats(iq, DemodConfig{});
+  const auto count = [&](const auto& frames) {
+    std::size_t correct = 0, wrong = 0;
+    for (const auto& f : frames) {
+      const bool exact = std::any_of(bursts.begin(), bursts.end(), [&](const Burst& sent) {
+        return hex(f) == hex(sent.frame) && std::fabs(f.sample_pos - sent.start_us * 2.4) <= 4.0;
+      });
+      (exact ? correct : wrong)++;
+    }
+    return std::pair{correct, wrong};
+  };
+  const auto [old_correct, old_wrong] = count(without);
+  const auto [new_correct, new_wrong] = count(with);
+  ::testing::Test::RecordProperty("without_track_correct", static_cast<int>(old_correct));
+  ::testing::Test::RecordProperty("with_track_correct", static_cast<int>(new_correct));
+  ::testing::Test::RecordProperty("without_track_wrong", static_cast<int>(old_wrong));
+  ::testing::Test::RecordProperty("with_track_wrong", static_cast<int>(new_wrong));
+  const auto two_bit = std::count_if(with.begin(), with.end(), [](const DemodFrame& f) {
+    return f.flipped_bits[1] >= 0;
+  });
+  ::testing::Test::RecordProperty("track_two_bit_repairs", static_cast<int>(two_bit));
+  EXPECT_GT(new_correct, old_correct);
+  EXPECT_GT(two_bit, 0);
+  EXPECT_EQ(new_wrong, old_wrong);
+  for (const auto& f : without) EXPECT_TRUE(std::any_of(with.begin(), with.end(), [&](const auto& g) {
+    return hex(f) == hex(g) && std::fabs(f.sample_pos - g.sample_pos) < 0.5;
+  }));
 }
 
 TEST(Demod, AVerifiedIdentificationProvidesBitPriorsForWeakRepeats) {

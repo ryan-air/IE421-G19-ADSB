@@ -108,6 +108,7 @@ void on_signal(int) { g_stop.store(true); }
                "  --iq-weak-bits-ap     also allow weak-bit flips on Address/Parity replies\n"
                "  --iq-weak-pool N      search N least-certain bit positions (2-8; default 8)\n"
                "  --iq-no-probabilistic-bits  use raw bit margins without identity priors\n"
+               "  --iq-no-track-position-prior  disable clean-track CPR scoring for extended weak-bit search\n"
                "  --iq-first-arrival US echoes: a frame whose direct path failed up to US earlier takes its\n"
                "                        time (default 40; 0 = off)\n"
                "  --iq-duplicate-window US  drop copies of a frame within US (long echoes; default 200, 0 = off)\n"
@@ -318,6 +319,7 @@ int main(int argc, char** argv) {
       iq_cfg.demod.weak_pool = v[0] - '0';
     }
     else if (a == "--iq-no-probabilistic-bits") iq_cfg.demod.probabilistic_bits = false;
+    else if (a == "--iq-no-track-position-prior") iq_cfg.demod.track_position_prior = false;
     else if (a == "--iq-first-arrival") iq_cfg.demod.first_arrival_us = std::strtod(val().c_str(), nullptr);
     else if (a == "--iq-duplicate-window") iq_cfg.demod.duplicate_window_us = std::strtod(val().c_str(), nullptr);
     else if (a == "--iq-modeac") iq_cfg.demod.mode_ac = true;

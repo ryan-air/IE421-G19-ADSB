@@ -19,6 +19,8 @@
 #include "adsb/common/portable_math.hpp"
 #include "adsb/common/rng.hpp"
 #include "adsb/demod/demod.hpp"
+#include "adsb/demod/bit_posterior.hpp"
+#include "adsb/demod/position_prior.hpp"
 #include "adsb/ingest/beast.hpp"
 #include "adsb/modes/crc24.hpp"
 #include "adsb/modes/encoder.hpp"
@@ -192,6 +194,53 @@ TEST(Demod, MagnitudeMethodsAgree) {
   EXPECT_GT(worst_hi, 0.035f);
 }
 
+TEST(Demod, BitPosteriorCombinesRfEvidenceAndVerifiedPrior) {
+  const float weak_one = channel_bit_log_odds(1.1f, 1.0f, 1.0f, 0.25f);
+  const float weak_zero = channel_bit_log_odds(1.0f, 1.1f, 1.0f, 0.25f);
+  EXPECT_NEAR(weak_one, 0.4f, 1e-6f);
+  EXPECT_NEAR(weak_zero, -0.4f, 1e-6f);
+  EXPECT_NEAR(bit_probability_one(0.0f), 0.5f, 1e-6f);
+  const float posterior = bit_log_odds_with_prior(weak_zero, true, 0.95f);
+  EXPECT_GT(bit_probability_one(posterior), 0.9f);
+  EXPECT_LT(bit_flip_cost(false, posterior), 0.0f);  // previous bit 1 wins
+  EXPECT_LT(bit_probability_one(bit_log_odds_with_prior(-10.0f, true, 0.95f)), 0.01f);
+}
+
+TEST(Demod, PositionPriorNeedsCleanPairAndExpires) {
+  PositionPrior prior;
+  const std::uint32_t icao = 0xA13B5C;
+  const auto frame = [&](double lat, double lon, bool odd) {
+    return adsb::modes::encode_airborne_position(icao, 30000,
+        adsb::modes::cpr_encode(lat, lon, odd, false));
+  };
+  const Frame even = frame(40.0, -88.0, false);
+  const Frame odd = frame(40.0, -88.0, true);
+  prior.observe(even.bytes, 1000, 1000.0);
+  EXPECT_FALSE(prior.recent(1500, 1000.0));
+  prior.observe(odd.bytes, 1500, 1000.0);
+  ASSERT_TRUE(prior.recent(2000, 1000.0));
+  EXPECT_TRUE(prior.penalty(frame(40.01, -88.0, false).bytes, 2000, 1000.0).has_value());
+  EXPECT_FALSE(prior.penalty(frame(41.0, -88.0, false).bytes, 2000, 1000.0).has_value());
+  EXPECT_FALSE(prior.recent(12000, 1000.0));
+  EXPECT_FALSE(prior.penalty(even.bytes, 12000, 1000.0).has_value());
+}
+
+TEST(Demod, PositionPriorPredictsMotionFromCleanFixes) {
+  PositionPrior prior;
+  const auto frame = [](double lat, bool odd) {
+    return adsb::modes::encode_airborne_position(0xA13B5C, 30000,
+        adsb::modes::cpr_encode(lat, -88.0, odd, false));
+  };
+  prior.observe(frame(40.0, false).bytes, 1000, 1000.0);
+  prior.observe(frame(40.0, true).bytes, 1500, 1000.0);
+  prior.observe(frame(40.002, false).bytes, 2500, 1000.0);  // about 430 kt north
+  const auto moving = prior.penalty(frame(40.012, true).bytes, 7500, 1000.0);
+  const auto stationary = prior.penalty(frame(40.002, true).bytes, 7500, 1000.0);
+  ASSERT_TRUE(moving.has_value());
+  ASSERT_TRUE(stationary.has_value());
+  EXPECT_LT(*moving, *stationary);
+}
+
 TEST(Demod, ParsesFormatNames) {
   SampleFormat f{};
   EXPECT_TRUE(parse_format("cu8", f) && f == SampleFormat::kCu8);
@@ -230,6 +279,11 @@ TEST(Demod, RejectsBadConfigurations) {
   EXPECT_TRUE(bad([](DemodConfig& c) { c.duplicate_window_us = -1; }));
   EXPECT_TRUE(bad([](DemodConfig& c) { c.weak_bits = -1; }));
   EXPECT_TRUE(bad([](DemodConfig& c) { c.weak_bits = 3; }));
+  EXPECT_TRUE(bad([](DemodConfig& c) { c.weak_pool = 1; }));
+  EXPECT_TRUE(bad([](DemodConfig& c) { c.weak_pool = 9; }));
+  EXPECT_TRUE(bad([](DemodConfig& c) { c.identity_prior_probability = 0.5; }));
+  EXPECT_TRUE(bad([](DemodConfig& c) { c.identity_prior_probability = 1.0; }));
+  EXPECT_TRUE(bad([](DemodConfig& c) { c.identity_prior_ttl_s = 0; }));
 }
 
 // SC16Q11 (readsb's name): 12-bit ADC values in 16-bit words, full scale
@@ -475,7 +529,7 @@ struct FlipRun {
   std::size_t bad_bit = 0;    // flipped bits in the format field or DF11's last 7
   std::vector<std::pair<std::string, double>> frames;  // hex, start (samples)
 };
-FlipRun flip_run(int weak_bits, bool known, bool address_parity = true) {
+FlipRun flip_run(int weak_bits, bool known, bool address_parity = true, int weak_pool = 2) {
   std::uint32_t icao = 0x4B1612;
   std::vector<Burst> bursts;
   std::set<std::string> sent;
@@ -496,7 +550,9 @@ FlipRun flip_run(int weak_bits, bool known, bool address_parity = true) {
   }
   DemodConfig c;
   c.weak_bits = weak_bits;
+  c.weak_pool = weak_pool;
   c.weak_bits_address_parity = address_parity;
+  c.track_position_prior = false;  // isolate the weak-bit pool from track-assisted two-bit repairs
   DemodStats st;
   const auto frames = demod_floats(render(bursts, 2.4e6, static_cast<std::size_t>(2.4 * (300.0 * 300 + 600)), 0.01, 9), c, &st);
   FlipRun r;
@@ -555,8 +611,9 @@ TEST(Demod, WeakBitFlipsRecoverLowSnrFramesOfAKnownAircraft) {
 // The default (Address/Parity flips off) still flips DF11/17/18 frames, and
 // recovers no Address/Parity reply beyond the plain reading.
 TEST(Demod, WeakBitFlipsByDefaultOnlyForSelfCheckingFormats) {
-  const FlipRun off = flip_run(0, true, false), dflt = flip_run(1, true, false);
+  const FlipRun off = flip_run(0, true, false, 8), dflt = flip_run(1, true, false, 8);
   ASSERT_EQ(DemodConfig{}.weak_bits, 1);
+  ASSERT_EQ(DemodConfig{}.weak_pool, 8);
   ASSERT_FALSE(DemodConfig{}.weak_bits_address_parity);
   EXPECT_GT(dflt.flipped, 5u);
   EXPECT_GT(dflt.df11, 0u);
@@ -566,6 +623,117 @@ TEST(Demod, WeakBitFlipsByDefaultOnlyForSelfCheckingFormats) {
   EXPECT_EQ(dflt.ap, off.ap);
   EXPECT_EQ(dflt.wrong, off.wrong);
   EXPECT_EQ(dflt.marked, dflt.flipped);
+}
+
+TEST(Demod, WiderConfidencePoolRecoversKnownFramesWithoutChangingTheBaseline) {
+  const FlipRun baseline = flip_run(1, true, false, 2);
+  const FlipRun wider = flip_run(1, true, false, 8);
+  EXPECT_GT(wider.decoded, baseline.decoded);
+  EXPECT_EQ(wider.wrong, baseline.wrong);
+  EXPECT_EQ(wider.ap, baseline.ap);
+  EXPECT_EQ(wider.marked, wider.flipped);
+  EXPECT_EQ(wider.bad_bit, 0u);
+  for (const auto& [hex, pos] : baseline.frames) {
+    EXPECT_TRUE(std::any_of(wider.frames.begin(), wider.frames.end(), [&](const auto& frame) {
+      return frame.first == hex && std::fabs(frame.second - pos) < 0.5;
+    }));
+  }
+  const FlipRun unknown = flip_run(2, false, false, 8);
+  EXPECT_EQ(unknown.flipped, 0u);
+  const FlipRun two = flip_run(2, true, false, 8);
+  EXPECT_GE(two.decoded, wider.decoded);
+  EXPECT_EQ(two.wrong, wider.wrong);
+  EXPECT_EQ(two.bad_bit, 0u);
+}
+
+// A clean odd/even pair anchors the position. Noisy subsequent position
+// replies are compared to ground-truth frames, not merely to CRC validity.
+TEST(Demod, CleanPositionTrackExtendsWeakBitSearchWithoutFalseRecoveries) {
+  constexpr std::uint32_t icao = 0x4B1612;
+  const auto frame = [&](int k) {
+    return adsb::modes::encode_airborne_position(icao, 30000,
+        adsb::modes::cpr_encode(40.0 + k * 0.000001, -88.0, (k & 1) != 0, false));
+  };
+  std::vector<Burst> bursts{{frame(0), 20, 0.3}, {frame(1), 180, 0.3}};
+  for (int k = 2; k < 302; ++k) {
+    const Frame f = frame(k);
+    bursts.push_back({f, 300.0 * k, 0.05, 0.37 * k, 0});
+  }
+  const auto iq = render(bursts, 2.4e6, static_cast<std::size_t>(2.4 * (300.0 * 302 + 200)), 0.01, 29);
+  DemodConfig baseline;
+  baseline.track_position_prior = false;
+  const auto without = demod_floats(iq, baseline);
+  const auto with = demod_floats(iq, DemodConfig{});
+  const auto count = [&](const auto& frames) {
+    std::size_t correct = 0, wrong = 0;
+    for (const auto& f : frames) {
+      const bool exact = std::any_of(bursts.begin(), bursts.end(), [&](const Burst& sent) {
+        return hex(f) == hex(sent.frame) && std::fabs(f.sample_pos - sent.start_us * 2.4) <= 4.0;
+      });
+      (exact ? correct : wrong)++;
+    }
+    return std::pair{correct, wrong};
+  };
+  const auto [old_correct, old_wrong] = count(without);
+  const auto [new_correct, new_wrong] = count(with);
+  ::testing::Test::RecordProperty("without_track_correct", static_cast<int>(old_correct));
+  ::testing::Test::RecordProperty("with_track_correct", static_cast<int>(new_correct));
+  ::testing::Test::RecordProperty("without_track_wrong", static_cast<int>(old_wrong));
+  ::testing::Test::RecordProperty("with_track_wrong", static_cast<int>(new_wrong));
+  const auto two_bit = std::count_if(with.begin(), with.end(), [](const DemodFrame& f) {
+    return f.flipped_bits[1] >= 0;
+  });
+  ::testing::Test::RecordProperty("track_two_bit_repairs", static_cast<int>(two_bit));
+  EXPECT_GT(new_correct, old_correct);
+  EXPECT_GT(two_bit, 0);
+  EXPECT_EQ(new_wrong, old_wrong);
+  for (const auto& f : without) EXPECT_TRUE(std::any_of(with.begin(), with.end(), [&](const auto& g) {
+    return hex(f) == hex(g) && std::fabs(f.sample_pos - g.sample_pos) < 0.5;
+  }));
+}
+
+TEST(Demod, AVerifiedIdentificationProvidesBitPriorsForWeakRepeats) {
+  constexpr std::uint32_t icao = 0x4B1612;
+  const Frame ident = adsb::modes::encode_identification(icao, "UAL1234 ", 0xA3);
+  const Frame position = position_frame(icao);
+  std::vector<Burst> bursts{{ident, 20.0, 0.3}};
+  for (int k = 0; k < 250; ++k) {
+    bursts.push_back({k % 5 == 0 ? position : ident, 300.0 + 300.0 * k,
+                      0.05, 0.37 * k, 0});
+  }
+  const auto iq = render(bursts, 2.4e6, static_cast<std::size_t>(2.4 * (300.0 * 250 + 600)), 0.01, 19);
+  DemodConfig plain;
+  plain.probabilistic_bits = false;
+  const auto without = demod_floats(iq, plain);
+  const auto with = demod_floats(iq, DemodConfig{});
+  auto count = [&](const auto& frames) {
+    std::size_t good = 0, wrong = 0;
+    for (const auto& frame : frames) {
+      (hex(frame) == hex(ident) || hex(frame) == hex(position) ? good : wrong)++;
+    }
+    return std::pair{good, wrong};
+  };
+  const auto [plain_good, plain_wrong] = count(without);
+  const auto [prior_good, prior_wrong] = count(with);
+  ::testing::Test::RecordProperty("without_prior_correct", static_cast<int>(plain_good));
+  ::testing::Test::RecordProperty("with_prior_correct", static_cast<int>(prior_good));
+  ::testing::Test::RecordProperty("without_prior_wrong", static_cast<int>(plain_wrong));
+  ::testing::Test::RecordProperty("with_prior_wrong", static_cast<int>(prior_wrong));
+  EXPECT_GT(prior_good, plain_good);
+  EXPECT_EQ(prior_wrong, plain_wrong);
+  for (const auto& frame : without) {
+    EXPECT_TRUE(std::any_of(with.begin(), with.end(), [&](const DemodFrame& candidate) {
+      return hex(candidate) == hex(frame) && std::fabs(candidate.sample_pos - frame.sample_pos) < 0.5;
+    }));
+  }
+  DemodConfig expired;
+  expired.identity_prior_ttl_s = 0.0001;  // shorter than the 300 us inter-frame spacing
+  const auto stale = demod_floats(iq, expired);
+  ASSERT_EQ(stale.size(), without.size());
+  for (std::size_t i = 0; i < stale.size(); ++i) {
+    EXPECT_EQ(hex(stale[i]), hex(without[i]));
+    EXPECT_NEAR(stale[i].sample_pos, without[i].sample_pos, 0.01);
+  }
 }
 
 // A flipped frame never keeps an address known: after a strong DF11, only
@@ -1037,7 +1205,12 @@ TEST(DemodScenario, WeakSignalOutputIsPinned) {
   DemodStats sd;
   const auto with_flips = demod_all(sc.cu8, SampleFormat::kCu8, DemodConfig{}, 0, &sd);
   EXPECT_GT(sd.weak_flipped, 0u);
-  EXPECT_EQ(pin_of(with_flips, sd) + " " + std::to_string(sd.weak_flipped), "1a1f09e5cfd5c984 49 1");
+  EXPECT_EQ(pin_of(with_flips, sd) + " " + std::to_string(sd.weak_flipped), "1013d51f05be88c7 50 2");
+  DemodConfig original;
+  original.weak_pool = 2;
+  DemodStats so;
+  const auto original_frames = demod_all(sc.cu8, SampleFormat::kCu8, original, 0, &so);
+  EXPECT_EQ(pin_of(original_frames, so) + " " + std::to_string(so.weak_flipped), "1a1f09e5cfd5c984 49 1");
 }
 
 // ---------------------------------------------------------------------------

@@ -1,4 +1,6 @@
 #include "adsb/demod/demod.hpp"
+#include "adsb/demod/bit_posterior.hpp"
+#include "adsb/demod/position_prior.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -159,6 +161,11 @@ bool validate(const DemodConfig& c, std::string* why) {
   if (!(c.resume_overlap_us >= 0.0 && c.resume_overlap_us <= 56.0)) return fail("resume_overlap_us must be in [0, 56]");
   if (!(c.address_ttl_s > 0.0 && c.address_ttl_s <= 1e6)) return fail("address_ttl_s must be in (0, 1e6]");
   if (c.weak_bits < 0 || c.weak_bits > 2) return fail("weak_bits must be in [0, 2]");
+  if (c.weak_pool < 2 || c.weak_pool > 8) return fail("weak_pool must be in [2, 8]");
+  if (!(c.identity_prior_probability > 0.5 && c.identity_prior_probability < 1.0))
+    return fail("identity_prior_probability must be in (0.5, 1)");
+  if (!(c.identity_prior_ttl_s > 0.0 && c.identity_prior_ttl_s <= 1e6))
+    return fail("identity_prior_ttl_s must be in (0, 1e6]");
   if (!(c.first_arrival_us >= 0.0 && c.first_arrival_us <= 200.0)) return fail("first_arrival_us must be in [0, 200]");
   if (!(c.first_arrival_match > 0.0 && c.first_arrival_match <= 1.0)) return fail("first_arrival_match must be in (0, 1]");
   if (!(c.duplicate_window_us >= 0.0 && c.duplicate_window_us <= 1e6)) return fail("duplicate_window_us must be in [0, 1e6]");
@@ -224,7 +231,10 @@ class AddressTable {
         return;
       }
       if (!e.used) {
-        e = {icao, now, true};
+        e = Entry{};
+        e.icao = icao;
+        e.seen = now;
+        e.used = true;
         return;
       }
       if (e.seen < oldest) {
@@ -232,7 +242,10 @@ class AddressTable {
         victim = (h + i) & (kSize - 1);
       }
     }
-    t_[victim] = {icao, now, true};
+    t_[victim] = Entry{};
+    t_[victim].icao = icao;
+    t_[victim].seen = now;
+    t_[victim].used = true;
   }
 
   [[nodiscard]] bool contains(std::uint32_t icao, std::uint64_t now, std::uint64_t ttl) const noexcept {
@@ -245,11 +258,63 @@ class AddressTable {
     return false;
   }
 
+  void remember_identity(std::uint32_t icao, const std::uint8_t* frame, std::uint64_t now) noexcept {
+    const std::size_t h = hash(icao);
+    for (std::size_t i = 0; i < kProbe; ++i) {
+      Entry& e = t_[(h + i) & (kSize - 1)];
+      if (!e.used) return;
+      if (e.icao != icao) continue;
+      std::memcpy(e.identity, frame + 4, sizeof e.identity);  // ME bits 32..87
+      e.identity_seen = now;
+      e.has_identity = true;
+      return;
+    }
+  }
+
+  [[nodiscard]] const std::uint8_t* identity(std::uint32_t icao, std::uint8_t type_code,
+                                              std::uint64_t now, std::uint64_t ttl) const noexcept {
+    const std::size_t h = hash(icao);
+    for (std::size_t i = 0; i < kProbe; ++i) {
+      const Entry& e = t_[(h + i) & (kSize - 1)];
+      if (!e.used) return nullptr;
+      if (e.icao != icao) continue;
+      if (e.has_identity && now >= e.identity_seen && now - e.identity_seen <= ttl &&
+          e.identity[0] >> 3 == type_code) return e.identity;
+      return nullptr;
+    }
+    return nullptr;
+  }
+
+  void remember_position(std::uint32_t icao, const std::uint8_t* frame, std::uint64_t now,
+                         double sample_rate_hz) noexcept {
+    const std::size_t h = hash(icao);
+    for (std::size_t i = 0; i < kProbe; ++i) {
+      Entry& e = t_[(h + i) & (kSize - 1)];
+      if (!e.used) return;
+      if (e.icao == icao) { e.position.observe(frame, now, sample_rate_hz); return; }
+    }
+  }
+
+  [[nodiscard]] const PositionPrior* position(std::uint32_t icao, std::uint64_t now,
+                                               double sample_rate_hz) const noexcept {
+    const std::size_t h = hash(icao);
+    for (std::size_t i = 0; i < kProbe; ++i) {
+      const Entry& e = t_[(h + i) & (kSize - 1)];
+      if (!e.used) return nullptr;
+      if (e.icao == icao) return e.position.recent(now, sample_rate_hz) ? &e.position : nullptr;
+    }
+    return nullptr;
+  }
+
  private:
   struct Entry {
     std::uint32_t icao = 0;
     std::uint64_t seen = 0;
     bool used = false;
+    std::uint8_t identity[7] = {};
+    std::uint64_t identity_seen = 0;
+    bool has_identity = false;
+    PositionPrior position;
   };
   static std::size_t hash(std::uint32_t icao) noexcept {
     return static_cast<std::size_t>((icao * 0x9E3779B1u) >> 20) & (kSize - 1);
@@ -934,7 +999,11 @@ void Demodulator::scan(bool final) {
       int bits;
       int phase;
       std::uint32_t syn;
-      int bit[2];
+      int bit[16];
+      float flip_cost[16];
+      int pool_size;
+      int pool_limit;
+      const PositionPrior* position;
       float quality;
       float signal;
     };
@@ -1050,7 +1119,7 @@ void Demodulator::scan(bool final) {
       }
       if (score == 0 && read_all && cfg_.weak_bits > 0 &&
           (df == 11 || df == 17 || df == 18 || cfg_.weak_bits_address_parity)) {
-        // The two least certain bits after the format field. In DF11 the
+        // The least certain bits after the format field. In DF11 the
         // last 7 parity bits also carry the interrogator code: left out.
         const int flip_end = df == 11 ? bits - 7 : bits;
         Weak& w = weak[n_weak++];
@@ -1060,19 +1129,51 @@ void Demodulator::scan(bool final) {
         w.syn = modes::crc24_syndrome(bytes, static_cast<std::size_t>(bits / 8));
         w.quality = signal - quiet;
         w.signal = signal;
-        float m0 = 1e30f, m1 = 1e30f;
-        w.bit[0] = w.bit[1] = -1;
+        w.pool_size = 0;
+        const float pulse_level = signal * chip_len;
+        float chip_variance = 0.0f;
+        for (float q : quiet_chips) chip_variance += (q - quiet) * (q - quiet);
+        chip_variance = chip_variance / 12.0f + 0.0225f * pulse_level * pulse_level;
+        const std::uint32_t raw_icao = std::uint32_t{bytes[1]} << 16 | std::uint32_t{bytes[2]} << 8 | bytes[3];
+        const std::uint64_t now = base_ + static_cast<std::uint64_t>(t);
+        const std::uint8_t tc = bytes[4] >> 3;
+        w.position = cfg_.track_position_prior && df == 17 &&
+            ((tc >= 9 && tc <= 18) || (tc >= 20 && tc <= 22)) &&
+            im.addresses.contains(raw_icao, now, im.ttl)
+            ? im.addresses.position(raw_icao, now, cfg_.sample_rate_hz) : nullptr;
+        w.pool_limit = w.position ? 16 : cfg_.weak_pool;
+        const std::uint64_t prior_ttl = std::min(im.ttl, static_cast<std::uint64_t>(
+            cfg_.identity_prior_ttl_s * cfg_.sample_rate_hz));
+        const std::uint8_t* identity = cfg_.probabilistic_bits && df == 17 && tc >= 1 && tc <= 4 &&
+            im.addresses.contains(raw_icao, now, im.ttl)
+            ? im.addresses.identity(raw_icao, tc, now, prior_ttl) : nullptr;
         for (int i = 5; i < flip_end; ++i) {
           const float d = std::fabs(cv[kPreambleChips + 2 * i] - cv[kPreambleChips + 2 * i + 1]);
-          if (d < m0) {
-            m1 = m0;
-            w.bit[1] = w.bit[0];
-            m0 = d;
-            w.bit[0] = i;
-          } else if (d < m1) {
-            m1 = d;
-            w.bit[1] = i;
+          float cost = d;
+          if (cfg_.probabilistic_bits) {
+            const bool hard_bit = (bytes[i / 8] & (0x80u >> (i % 8))) != 0;
+            float log_odds = channel_bit_log_odds(cv[kPreambleChips + 2 * i],
+                cv[kPreambleChips + 2 * i + 1], pulse_level, chip_variance);
+            // Only the callsign (ME bits 40..87) receives a temporal prior.
+            // CPR, velocity, parity, type code and address bits remain RF-only.
+            if (identity != nullptr && i >= 40 && i < 88) {
+              const int j = i - 32;
+              const bool previous = (identity[j / 8] & (0x80u >> (j % 8))) != 0;
+              log_odds = bit_log_odds_with_prior(log_odds, previous,
+                  static_cast<float>(cfg_.identity_prior_probability));
+            }
+            cost = bit_flip_cost(hard_bit, log_odds);
           }
+          int j = 0;
+          while (j < w.pool_size && w.flip_cost[j] <= cost) ++j;
+          if (j >= w.pool_limit) continue;
+          if (w.pool_size < w.pool_limit) ++w.pool_size;
+          for (int h = w.pool_size - 1; h > j; --h) {
+            w.flip_cost[h] = w.flip_cost[h - 1];
+            w.bit[h] = w.bit[h - 1];
+          }
+          w.flip_cost[j] = cost;
+          w.bit[j] = i;
         }
       }
       // Remember the most promising phase that failed, for step 3b.
@@ -1142,7 +1243,7 @@ void Demodulator::scan(bool final) {
       }
     }
     // Weak-bit flips: the failed phases, clearest preamble first; the
-    // weakest bit alone, then the second weakest, then both. Accepted only
+    // ranked bits alone, then pairs from the confidence pool. Accepted only
     // for a known address (see DemodConfig::weak_bits).
     if (best.score == 0 && n_weak > 0) {
       for (int a = 1; a < n_weak; ++a) {
@@ -1171,11 +1272,35 @@ void Demodulator::scan(bool final) {
         Weak& w = weak[k];
         const std::uint32_t* tab = w.bits == 56 ? im.syn56 : im.syn112;
         const unsigned wdf = w.bytes[0] >> 3;
-        const int tries = cfg_.weak_bits == 1 ? 1 : 3;
-        for (int c = 0; c < tries; ++c) {
-          const int f0 = c == 1 ? w.bit[1] : w.bit[0];
-          const int f1 = c == 2 ? w.bit[1] : -1;
-          if (f0 < 0 || (c == 2 && f1 < 0)) continue;
+        // Search in ascending margin cost. With a two-bit pool, retain the
+        // original priority: weakest single, second single, then the pair.
+        float best_cost = 1e30f;
+        bool baseline_found = false;
+        int chosen0 = -1, chosen1 = -1;
+        std::uint32_t chosen_addr = 0;
+        std::uint8_t chosen_bytes[14] = {};
+        const int candidates = (cfg_.weak_pool == 2 && cfg_.weak_bits == 1 && !w.position ? 1 : w.pool_size) +
+            (cfg_.weak_bits == 2 || w.position ? w.pool_size * (w.pool_size - 1) / 2 : 0);
+        for (int c = 0; c < candidates; ++c) {
+          int a = 0, b = -1;
+          if (c < w.pool_size) {
+            a = c;
+          } else {
+            int pair = c - w.pool_size;
+            for (a = 0; a < w.pool_size - 1; ++a) {
+              if (pair < w.pool_size - a - 1) break;
+              pair -= w.pool_size - a - 1;
+            }
+            b = a + 1 + pair;
+          }
+          const int f0 = w.bit[a];
+          const int f1 = b >= 0 ? w.bit[b] : -1;
+          const bool extended = a >= cfg_.weak_pool || b >= cfg_.weak_pool ||
+                                (b >= 0 && cfg_.weak_bits < 2);
+          if (extended && (baseline_found || w.position == nullptr)) continue;
+          const float cost = w.flip_cost[a] + (b >= 0 ? w.flip_cost[b] : 0.0f);
+          if (extended && cost > 12.0f) continue;  // require RF support as well as a plausible track
+          if (cost >= best_cost && (extended || baseline_found)) continue;
           std::uint8_t fb[14];
           std::memcpy(fb, w.bytes, sizeof fb);
           std::uint32_t syn = w.syn ^ tab[f0];
@@ -1193,17 +1318,35 @@ void Demodulator::scan(bool final) {
             ok = im.addresses.contains(syn, now, im.ttl);
           }
           if (!ok) continue;
+          float ranked_cost = cost;
+          if (extended) {
+            const auto p = w.position->penalty(fb, now, cfg_.sample_rate_hz);
+            if (!p) continue;
+            ranked_cost += static_cast<float>(*p);
+          } else if (!baseline_found) {
+            // Existing eight-bit search has priority even if an extended
+            // candidate was encountered earlier in the enumeration.
+            baseline_found = true;
+            best_cost = 1e30f;
+          }
+          if (ranked_cost >= best_cost) continue;
+          best_cost = ranked_cost;
+          chosen0 = f0;
+          chosen1 = f1;
+          chosen_addr = addr;
+          std::memcpy(chosen_bytes, fb, sizeof fb);
+        }
+        if (chosen0 >= 0) {
           best.score = 2;
           best.phase = w.phase;
           best.signal = w.signal;
-          std::memcpy(best.bytes, fb, sizeof fb);
+          std::memcpy(best.bytes, chosen_bytes, sizeof chosen_bytes);
           best.bits = w.bits;
-          best.icao = addr;
+          best.icao = chosen_addr;
           best.corrected = -1;
-          best.flipped[0] = f0;
-          best.flipped[1] = f1;
+          best.flipped[0] = chosen0;
+          best.flipped[1] = chosen1;
           best.margin = 0.0f;
-          break;
         }
       }
     }
@@ -1531,7 +1674,16 @@ void Demodulator::scan(bool final) {
     }
     // A verified DF11/17/18 address makes Address/Parity replies from it
     // acceptable; a repaired or flipped frame (score 2) never does.
-    if (best.score >= 3) im.addresses.add(best.icao, base_ + static_cast<std::uint64_t>(t));
+    if (best.score >= 3) {
+      const std::uint64_t now = base_ + static_cast<std::uint64_t>(t);
+      im.addresses.add(best.icao, now);
+      if (best.score == 4 && best.bytes[0] >> 3 == 17) {
+        const std::uint8_t tc = best.bytes[4] >> 3;
+        if (tc >= 1 && tc <= 4) im.addresses.remember_identity(best.icao, best.bytes, now);
+        if (cfg_.track_position_prior && ((tc >= 9 && tc <= 18) || (tc >= 20 && tc <= 22)))
+          im.addresses.remember_position(best.icao, best.bytes, now, cfg_.sample_rate_hz);
+      }
+    }
     // Resume shortly before the message's end: the next reply's preamble
     // may overlap its last microseconds (a busy channel). Less than the
     // shortest message, so the same message is never found twice.

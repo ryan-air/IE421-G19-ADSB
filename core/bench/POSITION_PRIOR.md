@@ -10,13 +10,19 @@ alongside them.
 
 ## Maintainer handoff
 
+PR #56 is ready for review as an opt-in offline experiment. The CRC-only
+overlap scan applies to the existing receiver path by default. The wider
+Kalman search can be exercised with `--kalman-repair-fallback
+--kalman-repair-pool 24 --kalman-repair-nis-max 10`. Keep these settings
+frozen for the next independent-session evaluation.
+
 | Area | Current status |
 | --- | --- |
 | Causal prediction | Implemented in [`KalmanPositionPrior`](../include/adsb/demod/kalman_position_prior.hpp). It uses elapsed receiver sample time, CRC-clean CPR positions, and optional clean TC19 ground velocity. |
 | Forecast uncertainty | The outage study compares position-only and TC19 filters plus a maneuver-aware covariance variant. Short gaps still show undercoverage in multiple captures. |
 | Candidate scoring | The demodulator can apply a fixed-CV Kalman innovation veto to the existing bounded position repair. Same-ICAO checks and a clean local CPR reference constrain the candidate. The feature is opt-in for offline decoding. |
-| Evidence and validation | Synthetic IQ and real paired replays compare exact payload recovery and losses. The December 8 raw archive gives a longer source of same-transmission corroboration. The November 19 Beast archive measures agreement with withheld broadcast positions. |
-| Deployment criterion | Label conflicting candidates with controlled IQ or an independently decoded channel, choose a threshold against a prespecified false-repair target, and validate on separate sessions before considering a default change. |
+| Evidence and validation | In paired field replays, 219 of 896 additional outputs have exact companion matches and 677 remain unverified. The latest four windows corroborated 51 of 235 additions and preserved baseline output. Known-payload overlap tests in the same batch recovered 18 more exact payloads than legacy and observed zero wrong fallback payloads at the tested starts. |
+| Default promotion | Prespecify a field false-repair budget, freeze the decoder, and evaluate independently labeled natural outputs from fresh sessions. Inspect verification coverage by RF and overlap condition and require zero correct baseline losses. Event logging for eligible attempts with no emission is needed to measure the per-attempt rate. |
 
 ## Run the predictor comparison
 
@@ -507,6 +513,116 @@ The full replay of all eleven channel recordings recovered only that
 frame in both repair modes, with zero outputs lost and zero ordinary DF17
 losses. Repeating the mixed-overlap test with the fix gave the same exact
 recovery and wrong-output counts.
+
+### False-repair experiment review
+
+The December 14 research report proposes a held-out test of the expanded
+legacy-first search. Use all additional airborne DF17 outputs as the target
+population. Report the wrong fraction among adjudicated outputs as a
+diagnostic, and report unresolved outcomes separately. With `W` confirmed
+wrong, `U` unresolved, and `N` total additions, the assumption-free
+interval for the observed set is `[W/N, (W+U)/N]`, conditional on accurate
+labels. This interval describes missing labels in the sample. A confidence
+interval for future traffic requires a separate sampling model.
+
+Across the paired development replays, 168 of 661 additions have exact
+companion copies and 493 remain unverified. No same-ICAO conflicts were
+observed. The observed-set interval is therefore 0–74.6%. The six
+single-channel December windows and the November 30 software cross-check
+are separate evidence sources.
+
+| Paired development trace | Exact | Unverified | Corroboration |
+| --- | ---: | ---: | ---: |
+| RF flip cost below 6 | 64 | 171 | 27.2% |
+| RF flip cost at least 6 | 104 | 322 | 24.4% |
+
+This pilot joins each audited emission to a candidate on the tested
+receiver clock using exact bytes, the same flip indices, and a four-sample
+window. It selects the closest candidate and breaks ties by lower RF cost.
+The December 8 capture supplied 399 of the 661 outputs, and the December 9
+windows share a parent session. The pooled coverage split describes these
+replays and gives little support for a verification model based on RF cost
+alone.
+
+1. Freeze the decoder, settings, event definition, and error budget before
+   final evaluation. Group clips by original capture session and keep the
+   inspected recordings in development. On identical IQ compare ordinary,
+   legacy, and fallback outputs by exact bytes and aligned time. Track
+   baseline losses separately from wrong additions.
+2. Add event logging for eligible legacy failures that yield no candidate
+   or emission. The current trace records scored candidates and emitted
+   repairs, so it cannot provide the eligible-opportunity denominator.
+   Link candidates to events and record veto reasons, RF difficulty, and
+   the reference source. Preserve the full output population for audit
+   sampling.
+3. Sample natural fallback outputs across RF and overlap strata before
+   adjudication. Use a synchronized independent RF frontend with different
+   reception conditions to improve coverage and require an aligned
+   reference payload to declare an error. Retain unresolved cases even
+   after sampling. Known-bit replay is a separate stress test. Include
+   moderate overlaps that still produce fallback emissions, since the
+   strong-overlap pilot produced zero target recoveries.
+4. Choose the inference rule before opening the final holdout. For an
+   illustrative 0.1% budget, zero wrong outputs in 2,995 independent
+   representative labeled emissions gives a one-sided 95% exact upper
+   bound below the budget. Repeated aircraft and sessions reduce the
+   information in a row count. An all-zero cluster bootstrap cannot provide
+   a useful upper bound. Treat design-effect adjustments and models for
+   missing labels as sensitivity analyses.
+
+### December 9 early paired validation
+
+The newer selected ZIP contains four consecutive RX1/RX2 pairs, each
+104.17 s at 2.4 MS/s. Its SHA-256 is
+`e045dd162033a11c29f3e12e7e25d6f0575ce6cf4097f19c81eba0398870f5b0`.
+It has the same basename as the earlier selection and different members.
+All eight members passed the archive integrity check. Two initial read
+failures were recovered by validating and replaying the affected members.
+
+The replay used the overlap-fixed release decoder with the frozen
+legacy-first fallback settings of 24 weak-bit positions and innovation
+limit 10. It ran the clean, ordinary, legacy, and fallback modes on identical
+IQ and reset tracking state at each window boundary. These are unseen
+windows from the same December 9 recording session as earlier development.
+
+| Capture-clock start | Added airborne DF17 outputs | Exact companion matches | Unverified |
+| --- | ---: | ---: | ---: |
+| 08:22:14.997 | 64 | 17 | 47 |
+| 08:23:59.164 | 47 | 10 | 37 |
+| 08:25:43.331 | 61 | 15 | 46 |
+| 08:27:27.497 | 63 | 9 | 54 |
+| Total | 235 | 51 | 184 |
+
+There were zero ordinary DF17 losses, zero legacy airborne DF17 losses,
+and zero same-ICAO payload conflicts. The companion raw-IQ audit with
+repair disabled recovered all 51 positive controls, labeled none of the
+51 time-shift controls, and resolved none of the 184 unverified outputs.
+A diagnostic search of the companion clean decodes within ±1 ms found no
+extra exact matches. Excluding the first 12 s of each window left 48 exact
+matches among 215 additions. The companion confirmed 16 of 117 RX1
+additions and 35 of 118 RX2 additions. Corroboration for the entire new
+batch was 21.7% versus 25.4% in the earlier paired traces, bringing the
+cumulative count to 219 exact matches among 896 additions.
+
+```sh
+python3 core/scripts/paired-kalman-replay.py \
+  --zip 20261209T082030.830621876_video_three_hours_rx1_rx2_and_midway_cam-selected.zip \
+  --decoder core/build/release/tools/adsb-demod \
+  --mode clean --mode ordinary --mode legacy --mode fallback \
+  --output core/build/kalman-dec09-early-pairs
+```
+
+Score and audit each child window with the paired scorer and companion
+audit above. The controlled replay on all eight channels used
+`degrade-kalman-replay.py --overlap` with seed 5812. It tested 1,783
+overlapped bursts and 177 erased starts. Ordinary, legacy, and fallback
+recovered 502, 580, and 598 exact payloads respectively. The fallback kept
+all legacy exact recoveries and emitted zero wrong payloads at the tested
+starts.
+
+The natural replay still leaves the deployment false-repair rate
+unidentified. The existing trace also lacks the denominator for wrong
+outputs per eligible attempt.
 
 ### Data separation
 

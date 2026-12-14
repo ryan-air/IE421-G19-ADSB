@@ -786,6 +786,13 @@ single-channel IQ into the decoder. Use the controlled real-IQ replay to
 attenuate, erase, or overlap known transmissions and score the original bytes
 against the resulting repairs.
 
+For PR #56 validation, replay the legacy and frozen fallback modes on
+identical IQ and report exact companion matches, unresolved additions, and
+baseline losses. Use the capture checksum in the handoff to identify the
+December 9 selection, since two archives used the same basename. Keep
+controlled impairment results separate from natural field estimates, and
+reserve fresh recording sessions for evaluating default promotion.
+
 ### IQ capture clock accuracy
 
 Mode S timing in the generator follows the four half-microsecond preamble

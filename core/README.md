@@ -329,9 +329,10 @@ Results: jumps in that hour 307 → 4 on 3 aircraft (the rest follow a 30 s sile
 uses a causal horizontal position and velocity filter as an additional veto for
 extended airborne DF17 repairs. It learns from CRC-clean CPR and TC19 ground
 velocity. `N=0` selects the existing spatial path. The ordinary weak-bit search
-keeps priority. The paired December 8 replay corroborated 85 additions for both
-the existing prior and limit 10, while limit 2 retained 82. A production cutoff
-awaits labeled wrong candidates and a held-out false-repair evaluation. See the
+keeps priority. PR #56 covers the opt-in legacy-first fallback and the default
+CRC-only overlap scan. Across paired field replays, 219 of 896 fallback
+additions have exact companion matches. The 677 unresolved outputs leave
+the field false-repair rate open for default promotion. See the
 [implementation status, capture results, and replay commands](bench/POSITION_PRIOR.md).
 
 `adsb-demod --position-repair-trace FILE` creates a candidate and emitted-repair

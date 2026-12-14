@@ -25,7 +25,9 @@ class PositionPrior {
         !msg.has(modes::kFieldCpr) || msg.cpr_surface || !airborne_tc(msg.tc)) return;
     if (has_position_ && now <= position_time_) return;
 
-    const auto age = [&](std::uint64_t t) { return now >= t ? (now - t) / sample_rate_hz : 1e9; };
+    const auto age = [&](std::uint64_t t) {
+      return now >= t ? static_cast<double>(now - t) / sample_rate_hz : 1e9;
+    };
     const modes::CprFrame other = msg.cpr.odd ? even_ : odd_;
     const bool other_valid = msg.cpr.odd ? have_even_ : have_odd_;
     const std::uint64_t other_time = msg.cpr.odd ? even_time_ : odd_time_;
@@ -62,7 +64,7 @@ class PositionPrior {
 
   [[nodiscard]] bool recent(std::uint64_t now, double sample_rate_hz) const noexcept {
     return has_position_ && now >= position_time_ &&
-           (now - position_time_) / sample_rate_hz <= 10.0;
+           static_cast<double>(now - position_time_) / sample_rate_hz <= 10.0;
   }
 
   // Negative log spatial likelihood up to a constant, for a CRC-valid
@@ -75,7 +77,7 @@ class PositionPrior {
     modes::DecodedMsg msg;
     if (modes::decode(frame, 14, msg) != modes::DecodeStatus::kOk ||
         !msg.has(modes::kFieldCpr) || msg.cpr_surface || !airborne_tc(msg.tc)) return std::nullopt;
-    const double age = (now - position_time_) / sample_rate_hz;
+    const double age = static_cast<double>(now - position_time_) / sample_rate_hz;
     const modes::LatLon expected = predict(now, sample_rate_hz);
     const modes::LatLon observed = modes::cpr_local_airborne(msg.cpr, expected);
     const double d = distance_nm(expected, observed);
@@ -98,7 +100,7 @@ class PositionPrior {
   modes::LatLon predict(std::uint64_t now, double sample_rate_hz) const noexcept {
     modes::LatLon p = position_;
     if (have_velocity_) {
-      const double dt = (now - position_time_) / sample_rate_hz;
+      const double dt = static_cast<double>(now - position_time_) / sample_rate_hz;
       p.lat += north_nm_s_ * dt / 60.0;
       const double c = std::cos(position_.lat * kRadians);
       if (std::fabs(c) > 0.05) p.lon = std::remainder(p.lon + east_nm_s_ * dt / (60.0 * c), 360.0);

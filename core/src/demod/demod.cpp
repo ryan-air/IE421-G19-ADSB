@@ -159,6 +159,7 @@ bool validate(const DemodConfig& c, std::string* why) {
   if (!(c.resume_overlap_us >= 0.0 && c.resume_overlap_us <= 56.0)) return fail("resume_overlap_us must be in [0, 56]");
   if (!(c.address_ttl_s > 0.0 && c.address_ttl_s <= 1e6)) return fail("address_ttl_s must be in (0, 1e6]");
   if (c.weak_bits < 0 || c.weak_bits > 2) return fail("weak_bits must be in [0, 2]");
+  if (c.weak_pool < 2 || c.weak_pool > 8) return fail("weak_pool must be in [2, 8]");
   if (!(c.first_arrival_us >= 0.0 && c.first_arrival_us <= 200.0)) return fail("first_arrival_us must be in [0, 200]");
   if (!(c.first_arrival_match > 0.0 && c.first_arrival_match <= 1.0)) return fail("first_arrival_match must be in (0, 1]");
   if (!(c.duplicate_window_us >= 0.0 && c.duplicate_window_us <= 1e6)) return fail("duplicate_window_us must be in [0, 1e6]");
@@ -934,7 +935,9 @@ void Demodulator::scan(bool final) {
       int bits;
       int phase;
       std::uint32_t syn;
-      int bit[2];
+      int bit[8];
+      float bit_margin[8];
+      int pool_size;
       float quality;
       float signal;
     };
@@ -1050,7 +1053,7 @@ void Demodulator::scan(bool final) {
       }
       if (score == 0 && read_all && cfg_.weak_bits > 0 &&
           (df == 11 || df == 17 || df == 18 || cfg_.weak_bits_address_parity)) {
-        // The two least certain bits after the format field. In DF11 the
+        // The least certain bits after the format field. In DF11 the
         // last 7 parity bits also carry the interrogator code: left out.
         const int flip_end = df == 11 ? bits - 7 : bits;
         Weak& w = weak[n_weak++];
@@ -1060,19 +1063,19 @@ void Demodulator::scan(bool final) {
         w.syn = modes::crc24_syndrome(bytes, static_cast<std::size_t>(bits / 8));
         w.quality = signal - quiet;
         w.signal = signal;
-        float m0 = 1e30f, m1 = 1e30f;
-        w.bit[0] = w.bit[1] = -1;
+        w.pool_size = 0;
         for (int i = 5; i < flip_end; ++i) {
           const float d = std::fabs(cv[kPreambleChips + 2 * i] - cv[kPreambleChips + 2 * i + 1]);
-          if (d < m0) {
-            m1 = m0;
-            w.bit[1] = w.bit[0];
-            m0 = d;
-            w.bit[0] = i;
-          } else if (d < m1) {
-            m1 = d;
-            w.bit[1] = i;
+          int j = 0;
+          while (j < w.pool_size && w.bit_margin[j] <= d) ++j;
+          if (j >= cfg_.weak_pool) continue;
+          if (w.pool_size < cfg_.weak_pool) ++w.pool_size;
+          for (int h = w.pool_size - 1; h > j; --h) {
+            w.bit_margin[h] = w.bit_margin[h - 1];
+            w.bit[h] = w.bit[h - 1];
           }
+          w.bit_margin[j] = d;
+          w.bit[j] = i;
         }
       }
       // Remember the most promising phase that failed, for step 3b.
@@ -1142,7 +1145,7 @@ void Demodulator::scan(bool final) {
       }
     }
     // Weak-bit flips: the failed phases, clearest preamble first; the
-    // weakest bit alone, then the second weakest, then both. Accepted only
+    // ranked bits alone, then pairs from the confidence pool. Accepted only
     // for a known address (see DemodConfig::weak_bits).
     if (best.score == 0 && n_weak > 0) {
       for (int a = 1; a < n_weak; ++a) {
@@ -1171,11 +1174,30 @@ void Demodulator::scan(bool final) {
         Weak& w = weak[k];
         const std::uint32_t* tab = w.bits == 56 ? im.syn56 : im.syn112;
         const unsigned wdf = w.bytes[0] >> 3;
-        const int tries = cfg_.weak_bits == 1 ? 1 : 3;
-        for (int c = 0; c < tries; ++c) {
-          const int f0 = c == 1 ? w.bit[1] : w.bit[0];
-          const int f1 = c == 2 ? w.bit[1] : -1;
-          if (f0 < 0 || (c == 2 && f1 < 0)) continue;
+        // Search in ascending margin cost. With a two-bit pool, retain the
+        // original priority: weakest single, second single, then the pair.
+        float best_cost = 1e30f;
+        int chosen0 = -1, chosen1 = -1;
+        std::uint32_t chosen_addr = 0;
+        std::uint8_t chosen_bytes[14] = {};
+        const int candidates = (cfg_.weak_pool == 2 && cfg_.weak_bits == 1 ? 1 : w.pool_size) +
+            (cfg_.weak_bits == 2 ? w.pool_size * (w.pool_size - 1) / 2 : 0);
+        for (int c = 0; c < candidates; ++c) {
+          int a = 0, b = -1;
+          if (c < w.pool_size) {
+            a = c;
+          } else {
+            int pair = c - w.pool_size;
+            for (a = 0; a < w.pool_size - 1; ++a) {
+              if (pair < w.pool_size - a - 1) break;
+              pair -= w.pool_size - a - 1;
+            }
+            b = a + 1 + pair;
+          }
+          const int f0 = w.bit[a];
+          const int f1 = b >= 0 ? w.bit[b] : -1;
+          const float cost = w.bit_margin[a] + (b >= 0 ? w.bit_margin[b] : 0.0f);
+          if (cost >= best_cost) continue;
           std::uint8_t fb[14];
           std::memcpy(fb, w.bytes, sizeof fb);
           std::uint32_t syn = w.syn ^ tab[f0];
@@ -1193,17 +1215,23 @@ void Demodulator::scan(bool final) {
             ok = im.addresses.contains(syn, now, im.ttl);
           }
           if (!ok) continue;
+          best_cost = cost;
+          chosen0 = f0;
+          chosen1 = f1;
+          chosen_addr = addr;
+          std::memcpy(chosen_bytes, fb, sizeof fb);
+        }
+        if (chosen0 >= 0) {
           best.score = 2;
           best.phase = w.phase;
           best.signal = w.signal;
-          std::memcpy(best.bytes, fb, sizeof fb);
+          std::memcpy(best.bytes, chosen_bytes, sizeof chosen_bytes);
           best.bits = w.bits;
-          best.icao = addr;
+          best.icao = chosen_addr;
           best.corrected = -1;
-          best.flipped[0] = f0;
-          best.flipped[1] = f1;
+          best.flipped[0] = chosen0;
+          best.flipped[1] = chosen1;
           best.margin = 0.0f;
-          break;
         }
       }
     }

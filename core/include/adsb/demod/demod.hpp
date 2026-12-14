@@ -116,6 +116,10 @@ struct DemodConfig {
   // real IQ (first minute of the professor's capture) +1.2% frames, all
   // DF11/17/18, none lost.
   int weak_bits = 1;
+  // Number of least-certain bit positions considered for the bounded CRC
+  // search (2..8). 8 is the default; 2 reproduces the original weak-bit
+  // search. Larger pools recover errors outside the two weakest positions.
+  int weak_pool = 8;
   // A cached Address/Parity syndrome alone can assign a damaged reply
   // to a different aircraft, so weak-bit flips for those formats are opt-in.
   bool weak_bits_address_parity = false;

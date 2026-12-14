@@ -230,6 +230,8 @@ TEST(Demod, RejectsBadConfigurations) {
   EXPECT_TRUE(bad([](DemodConfig& c) { c.duplicate_window_us = -1; }));
   EXPECT_TRUE(bad([](DemodConfig& c) { c.weak_bits = -1; }));
   EXPECT_TRUE(bad([](DemodConfig& c) { c.weak_bits = 3; }));
+  EXPECT_TRUE(bad([](DemodConfig& c) { c.weak_pool = 1; }));
+  EXPECT_TRUE(bad([](DemodConfig& c) { c.weak_pool = 9; }));
 }
 
 // SC16Q11 (readsb's name): 12-bit ADC values in 16-bit words, full scale
@@ -475,7 +477,7 @@ struct FlipRun {
   std::size_t bad_bit = 0;    // flipped bits in the format field or DF11's last 7
   std::vector<std::pair<std::string, double>> frames;  // hex, start (samples)
 };
-FlipRun flip_run(int weak_bits, bool known, bool address_parity = true) {
+FlipRun flip_run(int weak_bits, bool known, bool address_parity = true, int weak_pool = 2) {
   std::uint32_t icao = 0x4B1612;
   std::vector<Burst> bursts;
   std::set<std::string> sent;
@@ -496,6 +498,7 @@ FlipRun flip_run(int weak_bits, bool known, bool address_parity = true) {
   }
   DemodConfig c;
   c.weak_bits = weak_bits;
+  c.weak_pool = weak_pool;
   c.weak_bits_address_parity = address_parity;
   DemodStats st;
   const auto frames = demod_floats(render(bursts, 2.4e6, static_cast<std::size_t>(2.4 * (300.0 * 300 + 600)), 0.01, 9), c, &st);
@@ -555,8 +558,9 @@ TEST(Demod, WeakBitFlipsRecoverLowSnrFramesOfAKnownAircraft) {
 // The default (Address/Parity flips off) still flips DF11/17/18 frames, and
 // recovers no Address/Parity reply beyond the plain reading.
 TEST(Demod, WeakBitFlipsByDefaultOnlyForSelfCheckingFormats) {
-  const FlipRun off = flip_run(0, true, false), dflt = flip_run(1, true, false);
+  const FlipRun off = flip_run(0, true, false, 8), dflt = flip_run(1, true, false, 8);
   ASSERT_EQ(DemodConfig{}.weak_bits, 1);
+  ASSERT_EQ(DemodConfig{}.weak_pool, 8);
   ASSERT_FALSE(DemodConfig{}.weak_bits_address_parity);
   EXPECT_GT(dflt.flipped, 5u);
   EXPECT_GT(dflt.df11, 0u);
@@ -566,6 +570,27 @@ TEST(Demod, WeakBitFlipsByDefaultOnlyForSelfCheckingFormats) {
   EXPECT_EQ(dflt.ap, off.ap);
   EXPECT_EQ(dflt.wrong, off.wrong);
   EXPECT_EQ(dflt.marked, dflt.flipped);
+}
+
+TEST(Demod, WiderConfidencePoolRecoversKnownFramesWithoutChangingTheBaseline) {
+  const FlipRun baseline = flip_run(1, true, false, 2);
+  const FlipRun wider = flip_run(1, true, false, 8);
+  EXPECT_GT(wider.decoded, baseline.decoded);
+  EXPECT_EQ(wider.wrong, baseline.wrong);
+  EXPECT_EQ(wider.ap, baseline.ap);
+  EXPECT_EQ(wider.marked, wider.flipped);
+  EXPECT_EQ(wider.bad_bit, 0u);
+  for (const auto& [hex, pos] : baseline.frames) {
+    EXPECT_TRUE(std::any_of(wider.frames.begin(), wider.frames.end(), [&](const auto& frame) {
+      return frame.first == hex && std::fabs(frame.second - pos) < 0.5;
+    }));
+  }
+  const FlipRun unknown = flip_run(2, false, false, 8);
+  EXPECT_EQ(unknown.flipped, 0u);
+  const FlipRun two = flip_run(2, true, false, 8);
+  EXPECT_GE(two.decoded, wider.decoded);
+  EXPECT_EQ(two.wrong, wider.wrong);
+  EXPECT_EQ(two.bad_bit, 0u);
 }
 
 // A flipped frame never keeps an address known: after a strong DF11, only
@@ -1037,7 +1062,12 @@ TEST(DemodScenario, WeakSignalOutputIsPinned) {
   DemodStats sd;
   const auto with_flips = demod_all(sc.cu8, SampleFormat::kCu8, DemodConfig{}, 0, &sd);
   EXPECT_GT(sd.weak_flipped, 0u);
-  EXPECT_EQ(pin_of(with_flips, sd) + " " + std::to_string(sd.weak_flipped), "1a1f09e5cfd5c984 49 1");
+  EXPECT_EQ(pin_of(with_flips, sd) + " " + std::to_string(sd.weak_flipped), "1013d51f05be88c7 50 2");
+  DemodConfig original;
+  original.weak_pool = 2;
+  DemodStats so;
+  const auto original_frames = demod_all(sc.cu8, SampleFormat::kCu8, original, 0, &so);
+  EXPECT_EQ(pin_of(original_frames, so) + " " + std::to_string(so.weak_flipped), "1a1f09e5cfd5c984 49 1");
 }
 
 // ---------------------------------------------------------------------------

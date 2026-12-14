@@ -106,6 +106,7 @@ void on_signal(int) { g_stop.store(true); }
                "  --iq-weak-bits N      when a frame fails, flip its N (0-2) least certain bits; DF11/17/18 of\n"
                "                        known aircraft (default 1, 0 = off)\n"
                "  --iq-weak-bits-ap     also allow weak-bit flips on Address/Parity replies\n"
+               "  --iq-weak-pool N      search N least-certain bit positions (2-8; default 8)\n"
                "  --iq-first-arrival US echoes: a frame whose direct path failed up to US earlier takes its\n"
                "                        time (default 40; 0 = off)\n"
                "  --iq-duplicate-window US  drop copies of a frame within US (long echoes; default 200, 0 = off)\n"
@@ -307,6 +308,14 @@ int main(int argc, char** argv) {
       iq_cfg.demod.weak_bits = v[0] - '0';
     }
     else if (a == "--iq-weak-bits-ap") iq_cfg.demod.weak_bits_address_parity = true;
+    else if (a == "--iq-weak-pool") {
+      const std::string v = val();
+      if (v.size() != 1 || v[0] < '2' || v[0] > '8') {
+        std::fprintf(stderr, "adsb-live: --iq-weak-pool must be an integer in [2, 8]\n");
+        return 2;
+      }
+      iq_cfg.demod.weak_pool = v[0] - '0';
+    }
     else if (a == "--iq-first-arrival") iq_cfg.demod.first_arrival_us = std::strtod(val().c_str(), nullptr);
     else if (a == "--iq-duplicate-window") iq_cfg.demod.duplicate_window_us = std::strtod(val().c_str(), nullptr);
     else if (a == "--iq-modeac") iq_cfg.demod.mode_ac = true;

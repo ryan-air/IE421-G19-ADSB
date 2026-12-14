@@ -42,6 +42,7 @@ void usage() {
                "  --weak-bits N         when a frame fails, flip its N (0-2) least certain bits;\n"
                "                        DF11/17/18 of known aircraft (default 1, 0 = off)\n"
                "  --weak-bits-ap        also allow weak-bit flips on Address/Parity replies\n"
+               "  --weak-pool N         search N least-certain bit positions (2-8; default 8)\n"
                "  --no-sequence         no sequence detector when the half-bit reading fails\n"
                "  --phases N            fractional starts tried per sample (default 5)\n"
                "  --magnitude M         exact | lut | ambm (default exact; lut is cu8 only)\n"
@@ -141,6 +142,14 @@ int main(int argc, char** argv) {
       cfg.weak_bits = static_cast<int>(v);
     }
     else if (a == "--weak-bits-ap") cfg.weak_bits_address_parity = true;
+    else if (a == "--weak-pool") {
+      const double v = num();
+      if (!(v >= 2 && v <= 8) || v != std::floor(v)) {
+        std::fprintf(stderr, "adsb-demod: --weak-pool must be an integer in [2, 8]\n");
+        return 2;
+      }
+      cfg.weak_pool = static_cast<int>(v);
+    }
     else if (a == "--no-sequence") cfg.sequence_detector = false;
     else if (a == "--phases") {
       const double v = num();

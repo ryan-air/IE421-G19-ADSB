@@ -225,6 +225,22 @@ TEST(Demod, PositionPriorNeedsCleanPairAndExpires) {
   EXPECT_FALSE(prior.penalty(even.bytes, 12000, 1000.0).has_value());
 }
 
+TEST(Demod, PositionPriorPredictsMotionFromCleanFixes) {
+  PositionPrior prior;
+  const auto frame = [](double lat, bool odd) {
+    return adsb::modes::encode_airborne_position(0xA13B5C, 30000,
+        adsb::modes::cpr_encode(lat, -88.0, odd, false));
+  };
+  prior.observe(frame(40.0, false).bytes, 1000, 1000.0);
+  prior.observe(frame(40.0, true).bytes, 1500, 1000.0);
+  prior.observe(frame(40.002, false).bytes, 2500, 1000.0);  // about 430 kt north
+  const auto moving = prior.penalty(frame(40.012, true).bytes, 7500, 1000.0);
+  const auto stationary = prior.penalty(frame(40.002, true).bytes, 7500, 1000.0);
+  ASSERT_TRUE(moving.has_value());
+  ASSERT_TRUE(stationary.has_value());
+  EXPECT_LT(*moving, *stationary);
+}
+
 TEST(Demod, ParsesFormatNames) {
   SampleFormat f{};
   EXPECT_TRUE(parse_format("cu8", f) && f == SampleFormat::kCu8);

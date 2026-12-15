@@ -362,6 +362,12 @@ Browser stand-in with latency (gateway/README.md): `node gateway/bin/adsb-ws-cli
 
 ---
 
+## Spring 2025 Group 05 demo
+
+The [Group 05 launch and verification guide](bench/group05/README.md) retrieves
+the pinned Box source, stages its original Cesium GUI outside the checkout,
+and connects it to the gateway for replay or paced IQ.
+
 ## Before/after benchmark against the Fall 2025 system
 
 Runs the Fall 2025 pipeline as delivered (from the git tag `fall2025-final`, extracted by `bench/legacy/extract-fall2025.sh` into `bench/legacy/fall2025/`), then the new pipeline, on the same synthetic traffic through readsb v3.16.21, in Docker (bench/legacy/README.md):

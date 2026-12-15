@@ -1,0 +1,5 @@
+seed,misses,legacy_gains,open_gains,finite_gains,open_only_exact,finite_only_exact,finite_lost_legacy,open_extended_unmatched,finite_extended_unmatched,open_all_unmatched,finite_all_unmatched,identical_outputs
+42121,828,56,60,60,0,0,0,0,0,28,28,1
+42122,865,48,55,55,0,0,0,0,0,38,38,1
+42123,785,37,41,41,0,0,0,0,0,20,20,1
+42124,665,55,60,60,0,0,0,0,0,24,24,1

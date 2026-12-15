@@ -1,0 +1,9 @@
+seed,method,nis_limit,position_misses_in_ordinary,exact_candidates_observed,position_misses_recovered,ordinary_exact_lost,legacy_exact_lost,extended_exact,extended_unmatched,all_unmatched,zero_unmatched_iid_upper95,degraded_targets,degraded_delivered,degraded_gained
+42103,ordinary,0,598,44,0,0,44,0,0,26,0.00499706,323,162,0
+42103,legacy,0,598,44,44,0,0,56,0,26,0.00499706,323,179,17
+42103,kalman,2,598,44,41,0,3,53,0,26,0.00499706,323,179,17
+42103,kalman,10,598,44,44,0,0,56,0,26,0.00499706,323,179,17
+42103,kalman,50,598,44,44,0,0,56,0,26,0.00499706,323,179,17
+42103,kalman-rank,0,598,44,44,0,0,56,0,26,0.00499706,323,179,17
+42103,kalman-wide,10,598,44,49,0,0,62,0,26,0.00499706,323,180,18
+42103,kalman-fallback,10,598,44,49,0,0,61,0,26,0.00499706,323,180,18

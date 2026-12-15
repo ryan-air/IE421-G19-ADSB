@@ -75,10 +75,27 @@ GUI and gateway:
   --publish 127.0.0.1:41900
 ```
 
-An optional own `CESIUM_ION_TOKEN` restores Group 05's original satellite
-imagery. Without a token the demo uses Cesium's bundled Natural Earth
-imagery. The external source helper downloads the original cargo model as
-the fallback for aircraft without a type designator on the track feed.
+The demo defaults to [Esri World Imagery](https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer)
+with attribution. An optional `CESIUM_ION_TOKEN` uses the original Cesium ion
+imagery. Stage with `GROUP05_OFFLINE_IMAGERY=1` for bundled Natural Earth.
+The stage uses Group 05's original cargo model as its generic marker. Set
+`GROUP05_TYPE_LOOKUP=/path/to/types.json` at staging time to use a local
+JSON object of uppercase ICAO address to type designator, such as
+`{"A0481C":"B738"}`. Keep registry data outside this checkout. The pinned
+[tar1090 registry](../../REPRODUCING.md#atsc-receiver-calibration) provides
+those fields. Group 05's existing table maps known designators to its
+original categories. Unmapped types can fall back to broadcast light or
+rotary-wing categories, or remain Unknown.
+
+For the recorded demo, open
+`http://127.0.0.1:8001/?replay=1&conflict=1` while replay runs. The checkbox
+adds a clearly labeled pair of synthetic head-on aircraft to demonstrate
+the conflict panel. Synthetic and recorded aircraft are compared separately.
+The staged CPA check includes head-on traffic, evaluates up to the selected
+prediction horizon, applies the distance threshold, and converts metres to
+nautical miles for display. It checks pairs across the demo's track set
+and displays a heuristic score. This small replay visualization has no
+operational collision-warning validation.
 
 To replay coherent output, reproduce the fixture in PR #59 and import its
 `combined.beast` through the same decoder/state path:
@@ -108,11 +125,9 @@ only to the Group 09 gateway.
   kinematics suppress the cone and conflict inputs for that track. The
   original renderer plots both pressure and GNSS altitude as height after
   converting feet to metres. Preserve the source reference for interpretation.
-- The aircraft filter uses the broadcast ADS-B emitter category from the
-  TrackUpdate. This supports light, small, large, heavy and rotary-wing
-  filtering without a registry. Unclassified emitters can be selected as
-  Unknown. Exact model, jet/propeller and military classification need
-  additional type data.
+- The aircraft filter uses the exact type lookup where available, then the
+  two unambiguous Group 05 label fallbacks described above. Unknown is
+  separately selectable.
 - The existing feed client applies snapshots and track deletes, and the
   adapter removes expired or evicted entities and cones. Feed status is
   displayed in the GUI. Group 05's optional anomaly service and simulation
@@ -126,6 +141,11 @@ only to the Group 09 gateway.
   The 222-event coherent fixture from PR #59 also replayed and showed four
   simultaneous positioned aircraft at the browser check. No physical
   receiver was used.
+- A 20-second real RX2 excerpt already recorded on the Pluto+ yielded
+  7,921 Beast messages for 88 addresses, all loaded in a disposable Group
+  24 PostgreSQL database. Chromium displayed positioned aircraft from
+  that excerpt with satellite tiles and the original type filters. The
+  separate controlled head-on pair verified the conflict panel.
 
 With the gateway and GUI still running and no active publisher, reproduce
 the optional Chromium check and capture a screenshot:

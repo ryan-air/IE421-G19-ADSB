@@ -50,23 +50,29 @@ try {
     for (let j=0;j<3;j++) assert.ok(Math.abs(row.expected[j]-row.rendered[j])<0.001);
   }
   if (mode === 'replay') {
-    await page.waitForFunction(() => new Set(aircraftStates.map(a => a.emitterClass)).size >= 2
-      && aircraftStates.some(a => a.emitterClass !== 'Unknown'));
+    await page.waitForFunction(() => new Set(aircraftStates.map(classOf)).size >= 2
+      && aircraftStates.some(a => classOf(a) !== 'Unknown'));
     const filterResult = await page.evaluate(() => {
-      const chosen = aircraftStates.find(a => a.emitterClass !== 'Unknown').emitterClass;
+      const chosen = classOf(aircraftStates.find(a => classOf(a) !== 'Unknown'));
       const select = (value) => {
         for (const option of typeFilterSelect.options) option.selected = option.value === value;
         typeFilterSelect.dispatchEvent(new Event('change'));
         return [...aircraftEntities].filter(([, entity]) => entity.show).map(([hex]) => hex).sort();
       };
       const visible = select(chosen);
-      const expected = aircraftStates.filter(a => a.emitterClass === chosen).map(a => a.hex).sort();
+      const expected = aircraftStates.filter(a => classOf(a) === chosen).map(a => a.hex).sort();
       return {chosen, visible, expected, restored: select('Show All').length, total: aircraftEntities.size};
     });
     assert.deepEqual(filterResult.visible, filterResult.expected);
     assert.ok(filterResult.visible.length > 0 && filterResult.visible.length < filterResult.total);
     assert.equal(filterResult.restored, filterResult.total);
     console.log(JSON.stringify({filterResult}));
+    const demo = page.locator('#group05-controlled-conflict');
+    await demo.check();
+    await page.waitForFunction(() => document.querySelector('#collisionBox').textContent.includes('DEMO 101'));
+    assert.match(await page.locator('#collisionBox').innerText(), /0\.00 NM/);
+    await demo.uncheck();
+    await page.waitForFunction(() => !aircraftEntities.has('demo-1') && !aircraftEntities.has('demo-2'));
   }
   await page.waitForTimeout(700);
   await page.screenshot({path:evidence});

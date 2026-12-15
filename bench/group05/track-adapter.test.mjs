@@ -6,6 +6,25 @@ import vm from 'node:vm';
 const window = {};
 vm.runInNewContext(readFileSync(new URL('./track-adapter.js', import.meta.url), 'utf8'), {window});
 const convert = window.group05Tracks.toGroup05;
+
+test('closest approach includes head-on aircraft and respects the horizon', () => {
+  const cpa = window.group05Tracks.closestApproach;
+  const r = {x: 1000, y: 0, z: 0};
+  const v = {x: -100, y: 0, z: 0};
+  assert.equal(cpa(r, v, 60).t, 10);
+  assert.equal(cpa(r, v, 60).d, 0);
+  assert.equal(cpa(r, v, 5).d, 500);
+  assert.equal(cpa(r, {x: 1, y: 0, z: 0}, 60), null);
+});
+
+test('exact designator lookup does not apply to non-ICAO addresses', () => {
+  window.group05Types = {'A0123F': 'A320'};
+  const u = frame();
+  assert.equal(convert(aircraft, u).icaoType, 'A320');
+  u[54] |= 4;
+  assert.equal(convert(aircraft, u).icaoType, undefined);
+  delete window.group05Types;
+});
 const aircraft = {
   hex: 'A0123F', lat: 41.88, lon: -87.63, altitude: 8750,
   flight: 'UAL42', heading_ref: 'magnetic', vertical_rate: null, nic: 8,

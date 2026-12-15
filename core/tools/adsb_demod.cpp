@@ -51,6 +51,7 @@ void usage() {
                "  --kalman-repair-pool N  extended DF17 pool, 16-24; expansion requires an innovation limit\n"
                "  --kalman-repair-fallback  use the Kalman veto only outside the legacy 16-position search\n"
                "  --position-repair-trace FILE  create a CSV of eligible candidates and emitted repairs\n"
+               "  --timing-retry        try finer timing on failed preambles (CRC-clean DF17/18 only)\n"
                "  --no-sequence         no sequence detector when the half-bit reading fails\n"
                "  --phases N            fractional starts tried per sample (default 5)\n"
                "  --magnitude M         exact | lut | ambm (default exact; lut is cu8 only)\n"
@@ -187,6 +188,7 @@ int main(int argc, char** argv) {
       cfg.kalman_repair_pool = static_cast<int>(v);
     }
     else if (a == "--position-repair-trace") trace_path = next();
+    else if (a == "--timing-retry") cfg.timing_retry = true;
     else if (a == "--no-sequence") cfg.sequence_detector = false;
     else if (a == "--phases") {
       const double v = num();
@@ -373,6 +375,10 @@ int main(int argc, char** argv) {
                    static_cast<unsigned long long>(s.corrected), static_cast<unsigned long long>(s.fix_unknown));
     }
     if (cfg.weak_bits > 0) std::fprintf(stderr, " (%llu by weak-bit flips)", static_cast<unsigned long long>(s.weak_flipped));
+    if (cfg.timing_retry) {
+      std::fprintf(stderr, " (%llu by timing retry, %llu preambles retried)",
+                   static_cast<unsigned long long>(s.timing_recovered), static_cast<unsigned long long>(s.timing_retries));
+    }
     std::fprintf(stderr, "\n  echoes: %llu frames moved to their direct path, %llu duplicates dropped",
                  static_cast<unsigned long long>(s.retimed), static_cast<unsigned long long>(s.duplicates));
     std::fprintf(stderr, "\n  by format:");

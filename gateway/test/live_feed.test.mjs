@@ -1,9 +1,9 @@
-// The map pages' live feed (ads/live-feed.js), run as a browser would run it:
+// The Group 05 live feed (gateway/public/live-feed.js), run as a browser would run it:
 // the script in a vm context with a window, location and the platform
 // WebSocket, against a real Gateway fed by a NetPublisher.
 
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -17,8 +17,7 @@ import { NetPublisher, waitFor } from './net_fixture.mjs';
 import { Rng, S1, trackDelete, trackUpdate } from './helpers.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const adsDir = join(here, '..', '..', 'ads');
-const liveFeedJs = readFileSync(join(adsDir, 'live-feed.js'), 'utf8');
+const liveFeedJs = readFileSync(join(here, '..', 'public', 'live-feed.js'), 'utf8');
 const protocolUrl = pathToFileURL(join(here, '..', 'public', 'gateway_protocol.mjs')).href;
 const tableDigest = (tracks) => bookDigest(new Map([...tracks].map(([k, v]) => [k, Buffer.from(v)])));
 
@@ -33,14 +32,14 @@ function traffic(n, { seed, ts0 = 1, icaos = 60 }) {
 }
 
 // A page: the script evaluated in its own context, the way a <script> tag runs it.
-function page(env, { search = '', protocol = protocolUrl, renderMs } = {}) {
+function page(env, { search = '', protocol = protocolUrl, renderMs, websocketUrl, Socket = WebSocket } = {}) {
   const port = env.port;
   const p = { renders: [], statuses: [], unavailable: false };
   const window = {};
   const context = vm.createContext({
     window,
     location: { protocol: 'http:', host: `127.0.0.1:${port}`, search },
-    WebSocket,
+    WebSocket: Socket,
     URLSearchParams,
     performance,
     setTimeout,
@@ -54,6 +53,7 @@ function page(env, { search = '', protocol = protocolUrl, renderMs } = {}) {
   }).runInContext(context);
   p.feed = window.startLiveFeed({
     protocolUrl: protocol,
+    websocketUrl,
     renderMs,
     onRender: (aircraft, feed) => p.renders.push({ aircraft, asOfSeq: feed.asOfSeq, at: performance.now() }),
     onStatus: (ok, text) => p.statuses.push(text),
@@ -68,13 +68,10 @@ function page(env, { search = '', protocol = protocolUrl, renderMs } = {}) {
 
 async function setup(listenPort = 0) {
   const pub = await new NetPublisher(S1, {}).open();
-  const base = mkdtempSync(join(tmpdir(), 'gw-live-'));
-  const mapDir = join(base, 'map');
-  mkdirSync(mapDir);
   const start = async (port) => {
     const gw = new Gateway({
       listen: { host: '127.0.0.1', port },
-      mapDir,
+      aircraftTypesPath: null,
       clockHelper: null,
       statusMs: 50,
       feedOptions: { feed: { host: '127.0.0.1', port: 0 }, retransmit: pub.retransmit, snapshot: pub.snapshot, pollMs: 1 },
@@ -89,7 +86,6 @@ async function setup(listenPort = 0) {
     for (const p of env.pages) p.feed.stop();
     await env.gw.stop().catch(() => {});
     pub.close();
-    rmSync(base, { recursive: true, force: true });
   };
   return env;
 }
@@ -225,7 +221,7 @@ test('the end of the session is reported', async () => {
   }
 });
 
-test('without a gateway (the Fall 2025 server) the feed reports it is unavailable', async () => {
+test('a missing protocol module reports an unavailable feed', async () => {
   const env = await setup();
   try {
     const p = page(env, { protocol: pathToFileURL(join(tmpdir(), 'no-such-module.mjs')).href });
@@ -238,17 +234,19 @@ test('without a gateway (the Fall 2025 server) the feed reports it is unavailabl
   }
 });
 
-test('both map pages load the live feed before their own script, and use it', () => {
-  for (const [html, js, start] of [
-    ['index.html', 'app.js', 'startLiveFeed2D'],
-    ['3d.html', 'cesium-app.js', 'startLiveFeed3D'],
-  ]) {
-    const h = readFileSync(join(adsDir, html), 'utf8');
-    const feedAt = h.indexOf('<script src="live-feed.js"></script>');
-    assert.ok(feedAt >= 0, `${html} loads live-feed.js`);
-    assert.ok(feedAt < h.indexOf(js), `${html}: live-feed.js before ${js}`);
-    const src = readFileSync(join(adsDir, js), 'utf8');
-    assert.match(src, new RegExp(`window\\.startLiveFeed\\(`), `${js} starts the feed`);
-    assert.match(src, new RegExp(`${start}\\(\\);`), `${js} calls ${start}`);
+test('Group 05 connects to the configured gateway even when served from a different port', async () => {
+  const connections = [];
+  class Socket {
+    constructor(url) { connections.push(url); }
+    close() {}
+  }
+  const env = { port: 8001, pages: [] };
+  const websocketUrl = 'ws://127.0.0.1:8180/gateway/ws';
+  const client = page(env, { websocketUrl, Socket });
+  try {
+    await waitFor(() => connections.length > 0, 2000, 'configured gateway');
+    assert.deepEqual(connections, [websocketUrl]);
+  } finally {
+    client.feed.stop();
   }
 });

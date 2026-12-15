@@ -3,6 +3,7 @@
 import {cp, mkdir, readFile, realpath, symlink, writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {join, resolve} from 'node:path';
+import {workbenchPanel} from './workbench-panel.mjs';
 
 const [source, destination, socket = 'ws://127.0.0.1:8080/gateway/ws'] = process.argv.slice(2);
 if (!source || !destination) throw new Error('usage: prepare.mjs GROUP05_SOURCE NEW_STAGE [GATEWAY_WS_URL]');
@@ -142,13 +143,12 @@ index = replaceOnce(index, '<script src="config-fetch.js"></script>',
   `<label style="position:absolute;bottom:65px;left:10px;background:#151515;color:white;padding:6px;z-index:2">
       <input id="group05-controlled-conflict" type="checkbox"> Show controlled conflict (synthetic aircraft)
     </label>
+    ${workbenchPanel(process.env.GROUP05_IQ_WORKBENCH)}
     <script src="live-feed.js"></script>
     <script src="gateway-address.js"></script>
     <script src="track-adapter.js"></script>
     <script src="config-fetch.js"></script>`);
 const server = replaceOnce(await load('server.js'), 'app.listen(PORT, () => {', "app.listen(PORT, '127.0.0.1', () => {");
-const feed = await readFile(new URL('../../ads/live-feed.js', import.meta.url), 'utf8');
-const adjustedFeed = replaceOnce(feed, 'new WebSocket(`', 'new WebSocket(opts.websocketUrl ?? `');
 const modelDir = await realpath(join(source, 'public/models'));
 const dependencies = await realpath(join(source, 'node_modules'));
 const stage = resolve(destination);
@@ -164,7 +164,7 @@ await cp(new URL('../../gateway/public/gateway_protocol.mjs', import.meta.url),
 await writeFile(join(stage, 'server.js'), server);
 await writeFile(join(stage, 'public/index.html'), index);
 await writeFile(join(stage, 'public/atc_collision_tracker.js'), renderer);
-await writeFile(join(stage, 'public/live-feed.js'), adjustedFeed);
+await cp(new URL('../../gateway/public/live-feed.js', import.meta.url), join(stage, 'public/live-feed.js'));
 await writeFile(join(stage, 'public/gateway-address.js'),
   'window.group05Gateway = ' + JSON.stringify(url.href) + ';\nwindow.group05Types = ' + JSON.stringify(types) + ';\n');
 const hash = createHash('sha256').update(await load('public/atc_collision_tracker.js')).digest('hex');

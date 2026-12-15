@@ -4,7 +4,8 @@ Build and test the Group 09 ADS-B analytics tools on your machine. The normal of
 
 - [Current analytics plan](README_UPDATES.md#current-analytics-plan) and [professor feedback tracker](PROFESSOR_FEEDBACK.md)
 - [Synthetic IQ and real capture procedures](REPRODUCING.md#synthetic-iq-demodulator-iq-live-ab-arbitration-carrier-frequency)
-- [MATLAB setup and comparisons](bench/matlab/README.md) and the [current browser map](ads/README.md)
+- [IQ Workbench user guide](bench/iq-gui/USER_GUIDE.md) for a tools-only build, a first browser experiment and optional dashboard replay
+- [MATLAB setup and comparisons](bench/matlab/README.md) and the [Group 05 dashboard](bench/group05/README.md#launch)
 
 **Before you change anything, read [TEAM.md](TEAM.md):** who owns which role, what is left, and how changes reach `main` (a branch and a pull request that all three other teammates review; a reviewer merges, never the author).
 
@@ -30,7 +31,7 @@ Implemented, tested, and running in CI (details in [core/README.md](core/README.
 | Feed wire spec v0 + C++/JS/Python code generator | `protocol/` |
 | TLA+ model of gap recovery, checked with TLC | `spec/` |
 | Feed publisher, retransmit and snapshot servers, subscriber library (Workstream E, kernel UDP) | `core/include/adsb/feed/`, tools `adsb-publish`, `adsb-feed-cli`, `core/scripts/check-feed.sh` |
-| WebSocket gateway (Node): feed → browsers, serves the Fall 2025 map from memory | `gateway/`, `gateway/scripts/check-gateway.sh` |
+| WebSocket gateway (Node) for the Group 05 dashboard | `gateway/`, `gateway/scripts/check-gateway.sh` |
 | Host capability check / host tuning | `core/scripts/check-host.sh`, `core/scripts/tune-host.sh` |
 
 **What is left, and who owns it:** see [TEAM.md](TEAM.md). The feed spec v0 also needs the team's review (§5 of `protocol/feed_spec.md`).
@@ -41,7 +42,7 @@ Implemented, tested, and running in CI (details in [core/README.md](core/README.
 
 You need **CMake ≥ 3.24**, a **C++20 compiler**, and **git**. Ninja is optional but faster. The test and benchmark frameworks (GoogleTest, Google Benchmark) download automatically on first configure, so you need internet access the first time.
 
-MATLAB with Communications Toolbox is optional and supports the [MathWorks receiver comparison](bench/matlab/README.md). The regular C++ build and tests run without it.
+The [IQ Workbench](bench/iq-gui/README.md) uses Python 3.9+ and the C++ tools. Base MATLAB is optional for [waveform generation](bench/matlab/WAVEFORM_GENERATOR.md). The stock [MathWorks receiver comparison](bench/matlab/README.md#first-comparison) also uses Communications Toolbox and example helpers. The regular C++ build and tests run independently.
 
 ### Receiver data
 
@@ -199,17 +200,16 @@ demodulators on a saved 2.4 MS/s IQ capture. Follow the
 
 Both print a `book digest` line at the end, and they must be identical. To publish a live receiver instead of a recording, add `--publish 239.19.0.1:41900 --publish-interface ADDR` to `adsb-live`. Useful options: `--drop-rate 0.01 --drop-burst 3` (on either side) injects loss, `--ring 2048` shrinks the retransmit window so subscribers fall back to snapshots, and `--batch-us 50` batches messages per datagram. Use `--interface 127.0.0.1` on one machine. Across machines, use the wired interface's address, since Wi-Fi drops multicast. `scripts/check-feed.sh build/release` runs the full loss, late-join and restart test (CI runs it too).
 
-### The map, fed by the gateway
+### The Group 05 dashboard and gateway
 
-`gateway/` subscribes to the feed and pushes it to browsers over WebSockets. It serves the map from `ads/` with no database; the page takes the live feed over the WebSocket. It needs Node 22 and has no dependencies. From the repository root:
+Follow the [Spring 2025 Group 05 launch guide](bench/group05/README.md#launch)
+for live or recorded traffic. The dashboard opens at
+[127.0.0.1:8001](http://127.0.0.1:8001/). The gateway supplies WebSocket
+tracks and [diagnostics](http://127.0.0.1:8080/gateway/stats) on port 8080.
+See the [gateway guide](gateway/README.md#tests) for protocol and integration tests.
 
-```bash
-core/build/release/tools/adsb-synth -o /tmp/demo.adsbrec --aircraft 150 --duration 900 --receiver 41.88,-87.63
-node gateway/bin/adsb-gateway.mjs --feed 127.0.0.1:41900 &
-core/build/release/tools/adsb-publish /tmp/demo.adsbrec --feed 127.0.0.1:41900 --bind 127.0.0.1 --speed 1 --busy-wait
-```
-
-Then open http://127.0.0.1:8080/. Tests: `cd gateway && node --test test/*.test.mjs`, and `gateway/scripts/check-gateway.sh core/build/release` for the integration test against the C++ publisher. Details, protocol and numbers: [gateway/README.md](gateway/README.md).
+To use a separate synthetic replay feed and the optional IQ Workbench
+panel, follow the [dashboard walkthrough](bench/iq-gui/USER_GUIDE.md#open-the-workbench-in-group-05).
 
 ### Fall 2025 baseline (the "before" numbers)
 

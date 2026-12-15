@@ -2,7 +2,7 @@
   "name": "adsb-gateway",
   "version": "0.1.0",
   "private": true,
-  "description": "WebSocket gateway: subscribes to the ADS-B track feed (with gap recovery) and pushes it to browsers; serves the Fall 2025 map from memory.",
+  "description": "WebSocket gateway: subscribes to the ADS-B track feed (with gap recovery) and pushes it to the Group 05 dashboard.",
   "type": "module",
   "engines": { "node": ">=22" },
   "bin": {

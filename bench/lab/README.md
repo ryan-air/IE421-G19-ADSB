@@ -88,7 +88,7 @@ bench/lab/run.sh --steps carrier --iq rx2_20261130_192146.sc16 \
 bench/lab/run.sh --steps carrier --receiver LAT,LON,ALT_M
 ```
 
-- **What it does:** records 10 minutes (`--sdr-seconds`) at 2.4 MS/s, then runs `adsb-carrier` and `carrier-study.py --rx-drift 10 --types ads/aircraft-types-by-hex.json`. The receiver's ppm is estimated from the aircraft, and its drift is removed.
+- **What it does:** records 10 minutes (`--sdr-seconds`) at 2.4 MS/s, then runs `adsb-carrier` and `carrier-study.py --rx-drift 10 --types data/aircraft-types-by-hex.json`. The receiver's ppm is estimated from the aircraft, and its drift is removed.
 - **`--receiver`:** the antenna's latitude, longitude and height above sea level in metres. Every message's Doppler is computed from it.
 - **Gain (`--sdr-gain`, default 30 dB):** the log reports the share of frames with clipped samples. Above 5% it warns: lower the gain, since clipping bends the phase of strong aircraft. Close to the antenna, too much gain matters more than too little.
 - **An existing recording:** `--iq FILE` analyses it instead of recording: SigMF, or a raw file (`--iq-format`, default cu8; `--iq-rate`, default 2.4 MS/s).

@@ -14,6 +14,8 @@
 #     rendered message
 #   * a mounted transmit antenna changes the samples and annotated power
 #     independently of the payload, arrival time and Doppler
+#   * enabling the ground ray's Doppler changes the IQ without moving
+#     packet arrivals and exposes the independently shifted path in SigMF
 #   * readsb decodes the cu8 (UC8) and cs16 (SC16) files: clean messages at
 #     15-30 dB SNR at >= 97% (stronger ones clip at the default gain), no
 #     false DF17 and few other false decodes, every timestamp within one sample of the truth (readsb's
@@ -161,6 +163,85 @@ for row in ridge["annotations"]:
     assert abs(a["adsb:power_dbm"] - row["adsb:power_dbm"] - row["adsb:terrain_loss_db"]) < 0.011
 EOF
 then ok "ridge adds deterministic path loss; flat terrain preserves IQ"; else bad "terrain model"; fi
+
+echo "== ground-bounce Doppler"
+scene=(--aircraft 60 --duration 2 --seed 7 --max-range 20 --antenna-height 900 --ground-reflection 0.6 --format cs16)
+"$SYNTH" -o "$WORK/shared-doppler" "${scene[@]}" >/dev/null
+"$SYNTH" -o "$WORK/ground-doppler" "${scene[@]}" --ground-bounce-doppler >/dev/null
+if ! cmp -s "$WORK/shared-doppler.sigmf-data" "$WORK/ground-doppler.sigmf-data" &&
+    python3 - "$WORK/shared-doppler.sigmf-meta" "$WORK/ground-doppler.sigmf-meta" <<'EOF'
+import json, sys
+with open(sys.argv[1]) as f:
+    shared = json.load(f)
+with open(sys.argv[2]) as f:
+    ground = json.load(f)
+assert ground["global"]["adsb:channel"]["ground_bounce_doppler"]
+before, after = shared["annotations"], ground["annotations"]
+assert len(before) == len(after) > 0
+assert any(abs(path["doppler_hz"] - frame["adsb:doppler_hz"]) > 1
+           for frame in after for path in frame["adsb:path_truth"] if path["kind"] == "ground")
+for a, b in zip(before, after):
+    for key in ("adsb:hex", "adsb:sample_pos", "adsb:power_dbm", "adsb:observed_hz"):
+        assert a[key] == b[key]
+    paths = b["adsb:path_truth"]
+    assert len(paths) == b["adsb:paths"]
+    assert paths[0] == {"kind": "direct", "delay_s": 0, "doppler_hz": b["adsb:doppler_hz"]}
+EOF
+then ok "each ground ray can have its own Doppler"; else bad "ground-bounce Doppler"; fi
+
+echo "== scheduled collisions and refraction"
+schedule="$HERE/../../bench/iq-scenarios/collision-and-horizon.csv"
+scene=(--scenario "$schedule" --duration 2 --tail 1 --format cs16 --full-scale -43
+       --tx-jitter-sd 0 --ground-bounce-doppler --ground-reflection 0.35 --reflector 40.06,-88.25,250,18)
+"$SYNTH" -o "$WORK/scheduled" "${scene[@]}" >/dev/null
+"$SYNTH" -o "$WORK/refracted" "${scene[@]}" --k-factor 3 >/dev/null
+if python3 - "$WORK/scheduled.sigmf-meta" "$WORK/refracted.sigmf-meta" <<'EOF'
+import json
+import sys
+
+def load(path):
+    with open(path) as f:
+        return json.load(f)
+
+normal, refracted = map(load, sys.argv[1:])
+assert normal["global"]["adsb:traffic_source"] == "schedule"
+assert "tx_offset_sd_hz" not in normal["global"]["adsb:generator"]
+assert len(normal["global"]["adsb:transmitters"]) == 4
+assert normal["global"]["adsb:stats"]["beyond_horizon"] == 1
+assert refracted["global"]["adsb:stats"]["beyond_horizon"] == 0
+messages = normal["annotations"]
+assert len(messages) == 9
+assert [i for i, a in enumerate(messages) if a["adsb:collided"]] == [4, 5, 6, 7]
+assert messages[0]["adsb:doppler_hz"] < -300 and messages[1]["adsb:doppler_hz"] > 400
+assert messages[0]["adsb:tx_offset_hz"] == 120008
+assert messages[-1]["adsb:tx_offset_hz"] == 120112
+for earlier, later, arrival_gap in [(4, 5, 20), (6, 7, 70)]:
+    gap_us = (messages[later]["adsb:sample_pos"] - messages[earlier]["adsb:sample_pos"]) / 2.4
+    assert abs(gap_us - arrival_gap) < 0.5
+    assert 8 < abs(messages[earlier]["adsb:interferer_db"]) < 10
+assert messages[2]["adsb:sample_pos"] == refracted["annotations"][2]["adsb:sample_pos"]
+assert refracted["annotations"][2]["adsb:power_dbm"] - messages[2]["adsb:power_dbm"] > 20
+assert not any(p["kind"] == "ground" for p in messages[2]["adsb:path_truth"])
+assert any(p["kind"] == "ground" for p in refracted["annotations"][2]["adsb:path_truth"])
+EOF
+then ok "scheduled arrival gaps, drift and refraction agree with scenario truth"; else bad "scheduled scenario truth"; fi
+
+# Fail before opening the output if a caller accidentally edits the DF17 CRC.
+sed 's/AF1D1C$/AF1D10/' "$schedule" >"$WORK/bad-crc.csv"
+if "$SYNTH" -o "$WORK/invalid" --scenario "$WORK/bad-crc.csv" >"$WORK/invalid.log" 2>&1 ||
+    ! grep -q 'valid CRC' "$WORK/invalid.log" || [[ -e "$WORK/invalid.sigmf-data" || -e "$WORK/invalid.sigmf-meta" ]]; then
+  bad "invalid scenario is rejected before output"
+else
+  ok "invalid scenario is rejected before output"
+fi
+
+decode "$WORK/refracted.sigmf-data" SC16 "$WORK/refracted.beast"
+if python3 "$SCORE" "$WORK/refracted.sigmf-meta" "$WORK/refracted.beast" --df 17 \
+    --require "clean>=30:1" --require "false17<=0" --require "timing<=1.0" >"$WORK/refracted.score"; then
+  ok "readsb decodes the isolated scheduled replies"
+else
+  bad "readsb scheduled replies"; cat "$WORK/refracted.score"
+fi
 
 echo "== readsb decodes the files"
 # readsb's own false decodes (DF11/16/20/21 whose parity noise satisfies,

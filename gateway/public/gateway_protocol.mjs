@@ -109,7 +109,7 @@ const I16_NULL = -32768;
 const U8_NULL = 0xff;
 
 // One TrackUpdate in the JSON shape the Fall 2025 map expects from
-// /api/aircraft (ads/server.js): null for unknown fields. Feed v1 adds
+// /api/aircraft (archive/fall-2025/ads/server.js): null for unknown fields. Feed v1 adds
 // heading, airspeed (with their references and source), nic, adsb_version,
 // nac_p, sil and nuc_p, which the Fall 2025 API did not have.
 export function toAircraft(u, seenSec = null) {

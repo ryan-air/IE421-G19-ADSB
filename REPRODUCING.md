@@ -342,15 +342,12 @@ gateway/scripts/check-gateway.sh core/build/release
 
 ### Live map
 
-From the repository root (README.md *Quick start*):
-
-```bash
-core/build/release/tools/adsb-synth -o /tmp/demo.adsbrec --aircraft 150 --duration 900 --receiver 41.88,-87.63
-node gateway/bin/adsb-gateway.mjs --feed 127.0.0.1:41900 &
-core/build/release/tools/adsb-publish /tmp/demo.adsbrec --feed 127.0.0.1:41900 --bind 127.0.0.1 --speed 1 --busy-wait
-```
-
-Open http://127.0.0.1:8080/ (2D map) or http://127.0.0.1:8080/3d.html (3D globe). Counters: http://127.0.0.1:8080/gateway/stats. Map tiles come from Esri, so the browser needs internet access. Unicast loopback is used because macOS loopback multicast stalls; on Linux the default group `239.19.0.1:41900` works too.
+Use the [Spring 2025 Group 05 launch guide](bench/group05/README.md#launch)
+for the dashboard on port 8001. The gateway exposes
+[statistics](http://127.0.0.1:8080/gateway/stats) and the WebSocket
+`ws://127.0.0.1:8080/gateway/ws`. The optional
+[IQ Workbench replay](bench/iq-gui/USER_GUIDE.md#open-the-workbench-in-group-05)
+uses a separate local gateway on port 8180.
 
 Browser stand-in with latency (gateway/README.md): `node gateway/bin/adsb-ws-client.mjs` (`--slow-ms N` for a slow client, `--window N` for flow control).
 
@@ -358,7 +355,7 @@ Browser stand-in with latency (gateway/README.md): `node gateway/bin/adsb-ws-cli
 |---|---|---|
 | Publish → gateway book p50 40 µs; publish → Node WebSocket client p50 95 µs, p99 about 2 ms (200 aircraft, 10×) | gateway/README.md *Measured* | Laptop, load 5–12, medians varied 10× between runs. **Benchmark host** |
 | Slow client (3 ms per frame): > 1 s behind without flow control (max 18.6 s), p50 19–25 ms with window 8 | gateway/README.md | Laptop |
-| Map: 150 aircraft, markers 0 m from the latest position, one render 8 ms; 3D globe about 4 ms per update | gateway/README.md | Laptop, built-in browser pane. Render-to-pixels time is not measured |
+| Archived Fall 2025 map benchmark, 150 aircraft, markers 0 m from the latest position, one render 8 ms; 3D globe about 4 ms per update | gateway/README.md | Laptop, built-in browser pane. Render-to-pixels time is not measured |
 
 ---
 
@@ -1065,7 +1062,7 @@ On a real recording (core/README.md; keep the gain below clipping). 10 minutes a
 ```bash
 rtl_sdr -f 1090000000 -s 2400000 -g 30 -n 1440000000 capture.cu8
 core/build/release/tools/adsb-carrier capture.cu8 --format cu8 --rate 2.4e6 --receiver LAT,LON,ALT_M --out messages.csv
-python3 core/scripts/carrier-study.py messages.csv --rx-drift 10 --types ads/aircraft-types-by-hex.json --aircraft-out aircraft.csv
+python3 core/scripts/carrier-study.py messages.csv --rx-drift 10 --types data/aircraft-types-by-hex.json --aircraft-out aircraft.csv
 ```
 
 #### ATSC receiver calibration

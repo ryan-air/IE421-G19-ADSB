@@ -76,6 +76,24 @@ double ground_distance(double lat1, double lon1, double lat2, double lon2) {
   return 2.0 * kMeanEarthRadius * pm::atan2(std::sqrt(h), std::sqrt(1.0 - h));
 }
 
+// Derivative of the spherical ground distance above. Project local WGS-84
+// motion towards the receiver, converting angular rates to the same sphere.
+double ground_range_rate(const Site& site, const Emitter& e) {
+  double st, ct, sr, cr, sd, cd;
+  pm::sincos(e.lat * kDeg, st, ct);
+  pm::sincos(site.lat * kDeg, sr, cr);
+  pm::sincos((site.lon - e.lon) * kDeg, sd, cd);
+  const double east = cr * sd;
+  const double north = ct * sr - st * cr * cd;
+  const double heading_norm = std::sqrt(east * east + north * north);
+  if (heading_norm < 1e-12) return 0.0;
+  const double w = 1.0 - kWgs84E2 * st * st;
+  const double prime_vertical = kWgs84A / std::sqrt(w);
+  const double meridian = prime_vertical * (1.0 - kWgs84E2) / w;
+  return -kMeanEarthRadius / heading_norm *
+         (east * e.vel_east_mps / (prime_vertical + e.alt_m) + north * e.vel_north_mps / (meridian + e.alt_m));
+}
+
 // Vertical half-wave dipole: 2.15 dBi at the horizon, null overhead.
 double antenna_gain_db(AntennaPattern p, double elevation_rad) {
   if (p == AntennaPattern::kOmni) return 0.0;
@@ -256,11 +274,12 @@ struct Fmt {
 // ground hides the reflection point.
 struct Bounce {
   double delta_m;      // reflected minus direct path length
+  double delta_rate_mps = 0.0;
   double divergence;   // spreading of the ray bundle off a convex surface
   double grazing_rad;
   double tx_distance_m;  // ground distance from the aircraft to the specular point
 };
-bool spherical_bounce(double h_r, double h_t, double d, double re, Bounce& out) {
+bool spherical_bounce(double h_r, double h_t, double d, double re, double d_rate, double h_t_rate, Bounce& out) {
   if (d < 1.0) return false;
   auto g = [&](double x) {
     const double y = d - x;
@@ -282,6 +301,21 @@ bool spherical_bounce(double h_r, double h_t, double d, double re, Bounce& out) 
   const double r1 = std::sqrt(d * d + (ht - hr) * (ht - hr));
   const double r2 = std::sqrt(d * d + (ht + hr) * (ht + hr));
   out.delta_m = 4.0 * hr * ht / (r1 + r2);
+  if (d_rate != 0.0 || h_t_rate != 0.0) {
+    // Implicitly differentiate g(d1) = 0 with d2 = d - d1. The
+    // specular point moves even though the reflecting surface is fixed.
+    const double curvature = d1 * d2 / re;
+    const double d1_rate = ((hr + curvature) * d_rate - d1 * h_t_rate) / (hr + ht + 2.0 * curvature);
+    const double d2_rate = d_rate - d1_rate;
+    const double hr_rate = -d1 * d1_rate / re;
+    const double ht_rate = h_t_rate - d2 * d2_rate / re;
+    const double r1_rate = (d * d_rate + (ht - hr) * (ht_rate - hr_rate)) / r1;
+    const double r2_rate = (d * d_rate + (ht + hr) * (ht_rate + hr_rate)) / r2;
+    // Differentiate the stable path-difference expression, rather than
+    // subtracting the rates of two nearly equal long paths.
+    out.delta_rate_mps =
+        (4.0 * (hr_rate * ht + hr * ht_rate) - out.delta_m * (r1_rate + r2_rate)) / (r1 + r2);
+  }
   out.divergence = 1.0 / std::sqrt(1.0 + 2.0 * d1 * d2 / (re * (hr + ht)));
   out.grazing_rad = pm::atan2(hr + ht, d);
   out.tx_distance_m = d2;
@@ -534,14 +568,19 @@ LinkResult compute_link(const Site& site, const Emitter& e, const IqConfig& cfg)
   // specular point, path difference and divergence factor. None beyond the
   // horizon (the ground hides the reflection point). Suppress this smooth
   // surface approximation when terrain blocks even the direct ray.
-  Bounce b;
-  if ((!terrain || !terrain->obstructed) && cfg.ground_reflection > 0 && d <= r.horizon_m &&
-      spherical_bounce(h_r, h_t, d, re, b)) {
-    const double rx_gain_delta = antenna_gain_db(cfg.antenna, -b.grazing_rad) - r.antenna_gain_db;
-    const double tx_gain_delta = tx_antenna_gain_db(cfg, h_t, 0.0, b.tx_distance_m, re) - r.tx_antenna_gain_db;
-    const double g = std::sqrt(pm::db_to_power(rx_gain_delta + tx_gain_delta));
-    r.paths[r.n_paths++] = {b.delta_m / kC, clear_amp * cfg.ground_reflection * b.divergence * g,
-                            delay_phase(b.delta_m), r.baseband_hz};
+  if ((!terrain || !terrain->obstructed) && cfg.ground_reflection > 0 && d <= r.horizon_m) {
+    const bool own_doppler = cfg.doppler && cfg.ground_bounce_doppler;
+    const double d_rate = own_doppler ? ground_range_rate(site, e) : 0.0;
+    const double h_t_rate = own_doppler && e.alt_m - site.ground_alt_m > 0.5 ? e.vel_up_mps : 0.0;
+    Bounce b;
+    if (spherical_bounce(h_r, h_t, d, re, d_rate, h_t_rate, b)) {
+      const double rx_gain_delta = antenna_gain_db(cfg.antenna, -b.grazing_rad) - r.antenna_gain_db;
+      const double tx_gain_delta = tx_antenna_gain_db(cfg, h_t, 0.0, b.tx_distance_m, re) - r.tx_antenna_gain_db;
+      const double g = std::sqrt(pm::db_to_power(rx_gain_delta + tx_gain_delta));
+      r.paths[r.n_paths++] = {b.delta_m / kC, clear_amp * cfg.ground_reflection * b.divergence * g,
+                              delay_phase(b.delta_m), baseband(r.range_rate_mps + b.delta_rate_mps)};
+      r.has_ground_reflection = true;
+    }
   }
 
   for (const Reflector& refl : cfg.reflectors) {
@@ -572,7 +611,8 @@ LinkResult compute_link(const Site& site, const Emitter& e, const IqConfig& cfg)
   return r;
 }
 
-IqPlan plan_iq(const SynthConfig& synth, const SynthOutput& traffic, const IqConfig& cfg) {
+IqPlan plan_iq(const SynthConfig& synth, const SynthOutput& traffic, const IqConfig& cfg,
+               std::span<const IqTransmitter> fixed_transmitters) {
   IqPlan plan;
   const SampleClock clock(cfg);
   plan.noise_dbm = -174.0 + pm::power_to_db(cfg.sample_rate_hz) + cfg.noise_figure_db;
@@ -585,17 +625,23 @@ IqPlan plan_iq(const SynthConfig& synth, const SynthOutput& traffic, const IqCon
   Site site{synth.receiver_lat, synth.receiver_lon, static_cast<double>(synth.receiver_alt_m),
             cfg.antenna_height_m};
 
+  if (fixed_transmitters.empty()) {
+    for (const AircraftInfo& a : traffic.aircraft) {
+      Rng r(mix(cfg.seed, 0x7700000000ULL + a.icao));
+      IqTransmitter t;
+      t.icao = a.icao;
+      t.category = a.category;
+      t.power_dbm = r.uniform(cfg.tx_power_min_dbm, std::max(cfg.tx_power_min_dbm, cfg.tx_power_max_dbm));
+      t.offset_hz = std::clamp(gaussian(r) * cfg.tx_offset_sd_hz, -1e6, 1e6);
+      t.drift_hz_per_s = gaussian(r) * cfg.tx_drift_sd_hz_per_s;
+      plan.transmitters.push_back(t);
+    }
+  } else {
+    plan.transmitters.assign(fixed_transmitters.begin(), fixed_transmitters.end());
+  }
   std::unordered_map<std::uint32_t, std::size_t> by_icao;
-  for (const AircraftInfo& a : traffic.aircraft) {
-    Rng r(mix(cfg.seed, 0x7700000000ULL + a.icao));
-    IqTransmitter t;
-    t.icao = a.icao;
-    t.category = a.category;
-    t.power_dbm = r.uniform(cfg.tx_power_min_dbm, std::max(cfg.tx_power_min_dbm, cfg.tx_power_max_dbm));
-    t.offset_hz = std::clamp(gaussian(r) * cfg.tx_offset_sd_hz, -1e6, 1e6);
-    t.drift_hz_per_s = gaussian(r) * cfg.tx_drift_sd_hz_per_s;
-    by_icao.emplace(a.icao, plan.transmitters.size());
-    plan.transmitters.push_back(t);
+  for (std::size_t i = 0; i < plan.transmitters.size(); ++i) {
+    by_icao.emplace(plan.transmitters[i].icao, i);
   }
 
   const double edge = std::max(cfg.rise_us, cfg.fall_us) * 1e-6;
@@ -842,7 +888,7 @@ std::uint64_t quantize_iq(const float* iq, std::size_t n, IqFormat format, std::
   return clipped;
 }
 
-std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPlan& plan) {
+std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPlan& plan, bool scheduled) {
   Fmt j;
   j.s.reserve(512 + plan.messages.size() * 700);
   j.add("{\n  \"global\": {\n");
@@ -857,6 +903,7 @@ std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPl
         "Generated; never transmit it over the air.\",\n",
         synth.aircraft, synth.duration_s);
   j.add("    \"core:extensions\": [{\"name\": \"adsb\", \"version\": \"0.1.0\", \"optional\": true}],\n");
+  if (scheduled) j.add("    \"adsb:traffic_source\": \"schedule\",\n");
   j.add("    \"adsb:receiver\": {\"lat\": %.7f, \"lon\": %.7f, \"ground_alt_m\": %d, \"antenna_height_m\": %.2f, "
         "\"antenna\": \"%s\", \"cable_loss_db\": %.2f, \"noise_figure_db\": %.2f, \"full_scale_dbm\": %.2f, ",
         synth.receiver_lat, synth.receiver_lon, synth.receiver_alt_m, cfg.antenna_height_m,
@@ -879,7 +926,9 @@ std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPl
     j.add("%s{\"lat\": %.7f, \"lon\": %.7f, \"alt_m\": %.2f, \"loss_db\": %.2f}", i ? ", " : "", r.lat, r.lon,
           r.alt_m, r.loss_db);
   }
-  j.add("]},\n");
+  j.add("]");
+  if (cfg.ground_bounce_doppler) j.add(", \"ground_bounce_doppler\": true");
+  j.add("},\n");
   if (cfg.tx_antenna != TxAntenna::kOmni) {
     j.add("    \"adsb:tx_antenna\": {\"mount\": \"%s\", \"shadow_db\": %.3f},\n",
           cfg.tx_antenna == TxAntenna::kTop ? "top" : "bottom", cfg.tx_shadow_db);
@@ -892,12 +941,17 @@ std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPl
           static_cast<unsigned long long>(plan.stats.terrain_covered),
           static_cast<unsigned long long>(plan.stats.terrain_attenuated));
   }
-  j.add("    \"adsb:generator\": {\"seed\": %llu, \"traffic_seed\": %llu, \"oversample\": %d, \"rise_us\": %.3f, "
-        "\"fall_us\": %.3f, \"tx_offset_sd_hz\": %.3f, \"tx_drift_sd_hz_per_s\": %.4f, \"tx_jitter_sd_hz\": %.3f, "
+  j.add("    \"adsb:generator\": {\"seed\": %llu, ", static_cast<unsigned long long>(cfg.seed));
+  if (!scheduled) {
+    j.add("\"traffic_seed\": %llu, ", static_cast<unsigned long long>(synth.seed));
+  }
+  j.add("\"oversample\": %d, \"rise_us\": %.3f, \"fall_us\": %.3f, ", cfg.oversample, cfg.rise_us, cfg.fall_us);
+  if (!scheduled) {
+    j.add("\"tx_offset_sd_hz\": %.3f, \"tx_drift_sd_hz_per_s\": %.4f, ", cfg.tx_offset_sd_hz, cfg.tx_drift_sd_hz_per_s);
+  }
+  j.add("\"tx_jitter_sd_hz\": %.3f, "
         "\"min_snr_db\": %.2f, \"tail_s\": %.3f, \"start_rx_ns\": %llu},\n",
-        static_cast<unsigned long long>(cfg.seed), static_cast<unsigned long long>(synth.seed), cfg.oversample,
-        cfg.rise_us, cfg.fall_us, cfg.tx_offset_sd_hz, cfg.tx_drift_sd_hz_per_s, cfg.tx_jitter_sd_hz,
-        cfg.min_snr_db, cfg.tail_s, static_cast<unsigned long long>(synth.start_rx_ns));
+        cfg.tx_jitter_sd_hz, cfg.min_snr_db, cfg.tail_s, static_cast<unsigned long long>(synth.start_rx_ns));
   j.add("    \"adsb:stats\": {\"transmissions\": %llu, \"rendered\": %llu, \"too_weak\": %llu, "
         "\"beyond_horizon\": %llu, \"collided\": %llu, \"samples\": %llu},\n",
         static_cast<unsigned long long>(plan.stats.transmissions),
@@ -963,6 +1017,18 @@ std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPl
     if (cfg.terrain) {
       if (m.link.terrain_loss_db) j.add("\"adsb:terrain_loss_db\": %.3f, ", *m.link.terrain_loss_db);
       else j.add("\"adsb:terrain_loss_db\": null, ");
+    }
+    if (cfg.ground_bounce_doppler) {
+      j.add("\"adsb:path_truth\": [");
+      for (int p = 0; p < m.link.n_paths; ++p) {
+        const IqPath& path = m.link.paths[p];
+        const char* kind = p == 0 ? "direct" : (p == 1 && m.link.has_ground_reflection ? "ground" : "reflector");
+        // The transmitter offset and receiver LO terms are common to all rays.
+        const double doppler = m.link.doppler_hz + (path.freq_hz - m.link.paths[0].freq_hz);
+        j.add("%s{\"kind\": \"%s\", \"delay_s\": %.12f, \"doppler_hz\": %.3f}",
+              p == 0 ? "" : ", ", kind, path.delay_s, doppler);
+      }
+      j.add("], ");
     }
     if (m.collided) j.add("\"adsb:interferer_db\": %.2f, ", m.interferer_db);
     else j.add("\"adsb:interferer_db\": null, ");

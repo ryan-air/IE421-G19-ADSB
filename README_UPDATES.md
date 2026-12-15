@@ -11,11 +11,13 @@ The project studies how many valid aircraft signals can be recovered from real n
 | 1 | Weak-signal recovery on held-out IQ | Compare the baseline receiver, bounded soft-bit repair, the experimental Kalman gate, and SIC with the same truth and candidate definitions. Report recovery, exact cross-receiver matches, unresolved candidates, wrong payloads and baseline losses. [Real IQ and Kalman methods](REPRODUCING.md#real-iq-demodulator-comparison) |
 | 2 | Dual-channel recovery and direction | The December 8 paired capture and aligned magnitude combining establish the baseline. Validate sample alignment, relative channel delay, phase, gain, antenna spacing and orientation before testing coherent beamforming and angle of arrival. [A/B experiments](REPRODUCING.md#december-8-paired-capture) |
 | 3 | Scenario generator and calibrated frequency analytics | Keep a seeded, truth-labeled fleet generator and calibrate realistic corridors, offsets, stability, overlaps and propagation from recordings. Use a pinned independent decoder and the optional MATLAB receiver. [Generator](#224-iq-scenario-generator-workstream-a) · [Frequency study](#225-transponder-frequency-stability-study) |
-| 4 | Skyline association and presentation | Use a small matching IQ/video interval. Verify camera time and pose against independent visual aircraft passes, then display tracks and RF parameters in the previous group's **Spring 2025 UI**. Locate the exact UI revision before integrating. [Skyline pilot](REPRODUCING.md#december-9-skyline-pilot) · [UI baseline](ads/README.md#spring-2025-demo-baseline) |
+| 4 | Skyline association and presentation | Use a small matching IQ/video interval. Verify camera time and pose against independent visual aircraft passes, then display tracks and RF parameters in the previous group's **Spring 2025 UI**. The staged Group 05 viewer uses the pinned Spring source. [Skyline pilot](REPRODUCING.md#december-9-skyline-pilot) · [UI baseline](bench/group05/README.md#launch) |
 
 On synthetic inputs, report exact payload and time matches, false outputs, distinct aircraft, and timestamp error by SNR and overlap. On recorded IQ, give each decoder and channel its own counts and state what evidence verifies a candidate. A shared frame is corroboration. Candidates seen only by one path need separate reporting. Use the [professor feedback tracker](PROFESSOR_FEEDBACK.md) for experiments, references and open questions, [TEAM.md](TEAM.md) for owners, and [SETUP.md](SETUP.md) for commands.
 
 ## Earlier engineering plan
+
+The Fall 2025 UI described in this historical plan is [archived](archive/fall-2025/README.md). Use the [Spring 2025 Group 05 dashboard](bench/group05/README.md#launch) for current work.
 
 Sections 1–21 retain the original design and numbered workstreams for reference. Their latency targets, timelines and release gates describe the earlier pipeline program. See [the current analytics plan](#current-analytics-plan) for Group 09 priorities and [the reproduction guide](REPRODUCING.md) for measurement details.
 
@@ -47,7 +49,7 @@ Sections 1–21 retain the original design and numbered workstreams for referenc
 
 ## 1. Where We Are Starting From
 
-The Fall 2025 system ([ads-b-receiver/adsb_streamer_optimized.py](ads-b-receiver/adsb_streamer_optimized.py), [ads/server.js](ads/server.js)) works like this:
+The Fall 2025 system ([ads-b-receiver/adsb_streamer_optimized.py](ads-b-receiver/adsb_streamer_optimized.py), [ads/server.js](archive/fall-2025/ads/server.js)) works like this:
 
 ```
 RTL-SDR ─▶ dump1090 ──SBS-1 text (TCP 30003)──▶ Python streamer ──batch CSV COPY──▶ Supabase Postgres
@@ -79,7 +81,7 @@ This latency budget describes the Fall 2025 Pi/RTL-SDR setup and explains why th
 
 Optimizing only the µs-scale segment would improve something that is under 0.1% of the real path. So this project takes ownership of the whole path, from the first sample of a preamble to the moment its update reaches the wire.
 
-The existing Kalman filter ([ads/kalman-filter.js](ads/kalman-filter.js)), probability cones, collision detection, and Leaflet/Cesium frontend are reused as **subscribers** of the new feed.
+The existing Kalman filter ([ads/kalman-filter.js](archive/fall-2025/ads/kalman-filter.js)), probability cones, collision detection, and Leaflet/Cesium frontend are reused as **subscribers** of the new feed.
 
 ---
 
@@ -428,7 +430,7 @@ This requires Intel RDT or AMD PQoS (check `/sys/fs/resctrl` and the `cat_l3` / 
 ### 13.2 Minimal fusion pipeline
 1. **Camera:** a Pi HQ Camera or a USB camera with telephoto lens, pointed at the **CMI approach path**, where aircraft are large enough in the image.
 2. **Timing:** sensor timestamps from libcamera / V4L2. chrony on every host, with offset logged.
-3. **Extrapolation:** a constant-velocity Kalman filter in ENU coordinates (a port of [kalman-filter.js](ads/kalman-filter.js)) predicts each track's position at the exact frame time, consuming the **conflated feed**.
+3. **Extrapolation:** a constant-velocity Kalman filter in ENU coordinates (a port of [kalman-filter.js](archive/fall-2025/ads/kalman-filter.js)) predicts each track's position at the exact frame time, consuming the **conflated feed**.
 4. **Projection:** geodetic → ECEF → ENU → camera frame → pixel, with the covariance projected to a pixel uncertainty ellipse. Intrinsics come from a checkerboard. Extrinsics come from `solvePnP` using matched ADS-B aircraft as calibration targets.
 5. **ROI detection:** run only inside each track's 3σ ellipse, plus a **1 Hz full-frame scan** to find aircraft that are not broadcasting.
 6. **Matching:** Hungarian assignment on Mahalanobis distance with χ² gating. A detection unmatched for N frames is published as `UnidentifiedObject` and highlighted in the GUI.

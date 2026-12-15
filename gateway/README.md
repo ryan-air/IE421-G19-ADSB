@@ -1,32 +1,35 @@
 # WebSocket gateway
 
-The gateway subscribes to the track feed, keeps the track table in memory and pushes tracks to browsers over WebSockets. It serves the [current map](../ads/README.md) and can display tracks produced from recorded or generated data. The required Spring 2025 demo UI has separate [baseline provenance and integration status](../ads/README.md#spring-2025-demo-baseline).
-
-```
-adsb-publish / adsb-live --publish ──multicast──▶ adsb-gateway ──WebSocket──▶ browsers (ads/ map)
-        ▲ retransmit (UDP) / snapshot (TCP) ◀────────┘      └──HTTP──▶ /api/aircraft, trails, statistics (Fall 2025 API)
-```
-
-Node 22, no dependencies (`npm install` is not needed).
+The gateway receives live or replayed tracks, keeps them in memory and
+publishes updates to the [Spring 2025 Group 05 dashboard](../bench/group05/README.md#launch).
+The dashboard runs on port 8001. Port 8080 provides data and diagnostics.
+The [Fall 2025 UI](../archive/fall-2025/README.md) is archived.
 
 ## Quick start
 
+For the dashboard, use the [Group 05 launch guide](../bench/group05/README.md#launch).
+To include synthetic experiments, use the [IQ Workbench walkthrough](../bench/iq-gui/USER_GUIDE.md#open-the-workbench-in-group-05).
+It uses a separate gateway on port 8180.
+
+To run only the gateway with Node 22+, start it from the repository root.
+
 ```bash
-cd core && cmake --preset release && cmake --build --preset release && cd ..
-core/build/release/tools/adsb-synth -o /tmp/demo.adsbrec --aircraft 150 --duration 900 --receiver 41.88,-87.63
-node gateway/bin/adsb-gateway.mjs --feed 127.0.0.1:41900 &
-core/build/release/tools/adsb-publish /tmp/demo.adsbrec --feed 127.0.0.1:41900 --bind 127.0.0.1 --speed 1 --busy-wait
-# open http://127.0.0.1:8080/
+node gateway/bin/adsb-gateway.mjs --feed 127.0.0.1:41900
 ```
 
-The default feed is the multicast group `239.19.0.1:41900` (feed_spec.md §5). The example above uses unicast loopback, because loopback multicast on macOS stalls for about 26 ms at times (Linux is fine). `--receiver 41.88,-87.63` puts the synthetic traffic inside the map's default view of Chicago.
+Check [health](http://127.0.0.1:8080/api/health) and
+[feed statistics](http://127.0.0.1:8080/gateway/stats). Connect the viewer
+to `ws://127.0.0.1:8080/gateway/ws` and publish tracks on the same feed.
+Without `--feed`, the gateway subscribes to multicast `239.19.0.1:41900`.
+Use `--aircraft-types FILE` to override the default
+`data/aircraft-types-by-hex.json` registry lookup for the REST API.
 
 | Tool | What it does |
 |---|---|
 | `bin/adsb-gateway.mjs` | The gateway. `--help` lists options: feed, retransmit and snapshot addresses, `--listen` (default `127.0.0.1:8080`), `--flush-ms`, `--high-water`, fault injection (`--drop-rate` ...), `--until-end`. The last line printed on exit is the book digest. |
 | `bin/adsb-ws-client.mjs` | A browser stand-in. It keeps the table exactly as the map does, measures publish → received latency, and prints the table's digest. `--slow-ms N` makes it a slow client; `--window N` sets its flow-control window (0 = off). |
 
-Endpoints: `/` serves the map, `/gateway/ws` is the WebSocket, `/gateway/stats` returns subscriber, fan-out and latency counters as JSON, and `/gateway/digest` returns the book digest.
+`/` returns gateway metadata, `/gateway/ws` is the WebSocket, `/gateway/stats` returns subscriber, fan-out and latency counters as JSON, and `/gateway/digest` returns the book digest.
 
 ## How it works
 
@@ -36,24 +39,20 @@ Endpoints: `/` serves the map, `/gateway/ws` is the WebSocket, `/gateway/stats` 
 
 **Flow control.** A client that opts in keeps at most `window` frames unacknowledged. While it is behind, its changes are conflated into the next frame. Without this, a slow browser's backlog hides in kernel socket buffers, which on loopback autotune to megabytes. A client stalling 3 ms per frame then fell more than 18 s behind. With a window of 8 it stays about 20 ms behind (8 frames × its own 3 ms). The map (`ads/app.js`) and `adsb-ws-client` both use window 8 and acknowledge every 4 frames. Clients without flow control are still served: the gateway writes a frame only once the previous one is in the kernel (`--high-water 0`). A client stuck for 10 s (`--stuck-ms`) is disconnected.
 
-**The map.** `ads/` is served as it is. Both pages, the 2D map (`index.html`, `app.js`) and the 3D globe (`3d.html`, `cesium-app.js`), take the live feed through `ads/live-feed.js` (until November 2026 the 2D map had a separate shim that the gateway added to the page, and the 3D globe only polled). When a page can load `/gateway/gateway_protocol.mjs`, it:
-- keeps a live table from the WebSocket;
-- redraws from that table when frames arrive, at most every 100 ms (`?render_ms=N`), on an animation frame, and stops polling `/api/aircraft` while in sync;
-- shows markers at their latest position instead of easing over 2 s (`?animate=1` restores the easing);
-- acknowledges frames for flow control;
-- reconnects with backoff, with the 2-second poll covering the time out of sync (back in sync about 1 s after a gateway restart).
-
-The 3D globe keeps its 2 s poll of `/api/aircraft/enriched` while in sync, but only for what the feed does not carry: the aircraft type (helicopter models), trails, and the probability cones (computed by the gateway, below). It adds a trail point every 2 s (so trails still span about 100 s) and moves the camera in follow mode at most every 1.5 s. On the laptop, an update of 150 aircraft takes about 4 ms of the page's time (`window.__gateway.renderTimeMs`; the globe's entities are in `window.__globe`). `gateway/test/live_feed.test.mjs` runs `live-feed.js` as a page would, against a real gateway.
-
-Served by the Fall 2025 `server.js`, there is no protocol module, so the page polls as before.
+**Browser feed.** Group 05 stages `public/live-feed.js` and
+`public/gateway_protocol.mjs` beside its own renderer. The client connects
+to the configured WebSocket, maintains the latest table, acknowledges
+frames and reconnects with backoff. It schedules updates on animation
+frames at most once per 100 ms by default. The viewer can override the
+interval with `?render_ms=N`.
 
 `/api/aircraft`, `/api/aircraft/:hex/trail` (from an in-memory ring of 200 positions per aircraft), `/api/statistics` and `/api/health` are answered from memory in the Fall 2025 JSON shapes. Aircraft objects also carry the feed v1 fields the Fall 2025 API did not have: `heading` (degrees) with `heading_ref` (`true`/`magnetic`), `airspeed` (kt) with `airspeed_type` (`tas`/`ias`) and `air_data_source` (`adsb`/`comm_b`), `nic`, `adsb_version`, `nac_p`, `sil` with `sil_type` (`per_hour`/`per_sample`) and `nuc_p` (null when unknown). `/api/aircraft/enriched` adds each aircraft's `trail` and `probabilityCone`, and `/api/collisions/kalman` returns the Kalman collision warnings, both in the Fall 2025 shapes (see *Probability cones and collisions*). Trail points carry `event_ms`, the feed's event time of the position (TrackUpdate `event_ts_ns`, whole ms).
 
 ### Probability cones and collisions
 
-`src/prediction.mjs` is the Fall 2025 model (`ads/kalman-filter.js`, `ads/probability-cone.js`) without its mathjs dependency: a constant-velocity Kalman filter in ECEF trained on the aircraft's history, predicted forward to "now", then 20 steps over the horizon with 95% (chi-squared 7.815) or 99% radii; collisions are the first step at which two cones meet within the vertical separation rule (1,000 ft, 2,000 ft above FL290). Its matrices act on each axis separately, so the port runs three 2-state filters, with each entry computed from the same terms in the same order as the 6x6 products. `test/prediction.test.mjs` runs the original modules (with a small matrix library standing in for mathjs) on the same inputs and requires identical numbers, cones and collision lists alike.
+`src/prediction.mjs` is the Fall 2025 model ([original modules](../archive/fall-2025/ads/)) without its mathjs dependency: a constant-velocity Kalman filter in ECEF trained on the aircraft's history, predicted forward to "now", then 20 steps over the horizon with 95% (chi-squared 7.815) or 99% radii; collisions are the first step at which two cones meet within the vertical separation rule (1,000 ft, 2,000 ft above FL290). Its matrices act on each axis separately, so the port runs three 2-state filters, with each entry computed from the same terms in the same order as the 6x6 products. `test/prediction.test.mjs` runs the original modules (with a small matrix library standing in for mathjs) on the same inputs and requires identical numbers, cones and collision lists alike.
 
-What differs from `ads/server.js` is where the inputs come from:
+What differs from the archived server is where the inputs come from:
 
 - **History:** the in-memory trail (200 positions, about 100 s at ADS-B rates) instead of Postgres. Enriched uses the trail points of the last 120 minutes, collisions those of the last 10 minutes and only aircraft with an altitude, updated in the last 2 minutes and with at least 2 positions in the window, as the server's queries did.
 - **Aircraft on the ground** (feed flag `on_ground`) take no part in the collision check, a change from the Fall 2025 logic, which checked every pair. TCAS does not treat aircraft on the ground as threats either. On real traffic (the professor's capture) almost every warning was between aircraft parked at Midway (300 ft is their pressure altitude there), or an arrival passing over them. The response counts them in `on_ground_excluded`.
@@ -61,7 +60,8 @@ What differs from `ads/server.js` is where the inputs come from:
 - **Parameters:** `cones=false`, `trails=false`, `prediction_time` (s, default 300) and `confidence` (default 0.95) on enriched; `time_horizon` and `confidence` on collisions, parsed as the server did. `window` is ignored (the book holds the current aircraft).
 - **Cost:** nothing runs on the feed path. A request computes the cones it needs and keeps each for `coneCacheMs` (2 s; the server kept them 3 s), keyed by the trail points used, so the collision check reuses the enriched cones when the windows hold the same points. Collision results are kept for `collisionCacheMs` (2 s). Cones are computed in slices of `predictionSliceMs` (4 ms), yielding to the event loop in between. Pairs whose cones' bounding boxes do not overlap are skipped (same result as checking every pair). `/gateway/stats` reports `prediction` counters and the last computation times. On the laptop (loaded, load average 6–17), with 1,000 aircraft and 200-point trails: a cone costs about 40 µs, all 1,000 about 40 ms; the collision check over cached cones about 10 ms. The enriched response itself takes about 115 ms to serialize even with `cones=false` (200,000 trail points); the cones add about 20 ms of JSON.
 
-Static files: only known file types are served, never dotfiles (`ads/.env` holds the database password) or `node_modules`, and nothing outside the map directory.
+The only JavaScript resources served are `/gateway/live-feed.js` and
+`/gateway/gateway_protocol.mjs`. The former `--map-dir` option was removed.
 
 ## Protocol (gateway → browser)
 
@@ -97,7 +97,7 @@ The server accepts client messages up to 64 KiB.
 | publish → WebSocket client (`adsb-ws-client`, Node) | p50 95 µs, p99 about 2 ms | Same run |
 | Slow client (stalls 3 ms per frame), no flow control | over 1 s behind (p50); max 18.6 s | 300 aircraft, 15× real time |
 | Slow client, window 8 | p50 19–25 ms | Same run |
-| Browser (the map, 150 aircraft) | markers at the latest position (0 m off); one full render 8 ms | Built-in browser pane |
+| Archived map benchmark (150 aircraft) | markers at the latest position (0 m off); one full render 8 ms | Built-in browser pane |
 | Fall 2025 system, for comparison | 1.1–1.6 s frame → map | `bench/results/legacy-baseline/` |
 
 **Caveats.**
@@ -110,24 +110,23 @@ The server accepts client messages up to 64 KiB.
 ## Tests
 
 ```bash
-cd gateway && node --test test/*.test.mjs          # about 80 tests, about 10 s
+node --test gateway/test/*.test.mjs
 gateway/scripts/check-gateway.sh core/build/release # integration against the C++ publisher (26 checks)
 ```
 
 - `test/subscriber.test.mjs`: every rule of the C++ subscriber's scenario tests, plus the randomized simulation. The simulation covers loss, duplication, reordering, outages, restarts and late joins, and checks in-order apply and PrefixOfPublisher at every step.
 - `test/feed.test.mjs`: framing, the golden packet, the book and its digest, and snapshot parsing under every chunking and malformation.
 - `test/websocket.test.mjs`: RFC 6455 framing, control frames, fragmentation, limits, close codes, and interoperability with Node's built-in WebSocket client.
-- `test/gateway.test.mjs`: the whole gateway on real sockets against a JS publisher with retransmit and snapshot servers. Covers loss, the ring overrun → snapshot path, a late join, a restart, end of session, a slow client (bounded and conflated), stuck clients, flow-control rules, the REST endpoints, and static-file safety.
+- `test/gateway.test.mjs`: the whole gateway on real sockets against a JS publisher with retransmit and snapshot servers. Covers loss, the ring overrun → snapshot path, a late join, a restart, end of session, a slow client (bounded and conflated), stuck clients, flow-control rules, the REST endpoints, and the two allowed browser scripts.
 - `test/prediction.test.mjs`: cones and collision lists identical to the Fall 2025 modules on every path (history, unsorted history, history too old, one fix, no altitude; several horizons and confidence levels; 120 aircraft, every pair); a straight flight's cone points along its track and widens; converging aircraft are reported, diverging or vertically separated ones are not; the gateway's endpoints from its trails in event time, the caches, `cones=false`, and the 2-minute activity rule.
 - `test/fanout.test.mjs`: fan-out and flow-control rules with stub connections, so timing-dependent cases (a socket that stays full, a feed that goes quiet) are deterministic.
 - `scripts/check-gateway.sh`: the real C++ publisher over multicast, with 1% loss, a 2,048-message ring, a gateway losing bursts of 4,000 datagrams, a late-joining gateway, a slow client, and a restart. Every gateway's book and every client's table must equal the publisher's book byte for byte. The restart run must also equal a plain deterministic replay. It runs in CI (job `gateway`).
 
 ## Limits
 
-- **Network exposure:** no TLS and no authentication. The gateway listens on 127.0.0.1 by default. Put it behind nginx (as `ads/nginx-adsb.conf` does for the Fall 2025 server) to expose it.
+- **Network exposure:** no TLS and no authentication. The gateway listens on 127.0.0.1 by default.
 - **One process:** Node is single-threaded, so feed processing and fan-out share one core. At real-world rates (hundreds to a few thousand messages a second) this is far from the limit.
-- **Map features:** Postgres-backed history is not provided. Trails last as long as the gateway's memory, 200 points per aircraft, so cones and collisions are trained on at most that much history.
-- **Map tiles:** the map uses Esri's dark gray canvas and its labels layer, which need no API key (the Fall 2025 CARTO tiles now answer "API key required"). They are fetched from Esri by each browser, so the map needs internet access.
+- **Track history:** Postgres-backed history is not provided. Trails last as long as the gateway's memory, 200 points per aircraft, so cones and collisions are trained on at most that much history.
 - **Feed choice:** the gateway works on either feed. The plan (§9.6) has it subscribe to the conflated feed: publish one with `--conflate 239.19.0.3:41910` and start the gateway with `--feed 239.19.0.3:41910 --retransmit 127.0.0.1:41911 --snapshot 127.0.0.1:41912`. It conflates per client in either case. On ADS-B traffic, the 10 Hz conflated feed carries 96% of the full feed's updates, so it caps per-aircraft rates more than it saves bandwidth.
 
 An independent review found two flow-control bugs, both fixed with regression tests in `test/fanout.test.mjs`:

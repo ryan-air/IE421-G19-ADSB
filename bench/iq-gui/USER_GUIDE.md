@@ -132,7 +132,8 @@ readsb, launch with `--readsb /path/to/readsb` (v3.16.21), choose `cu8` or
 **Duration (s)** to 10 and **Seed** to 421. Run once, then change just the
 aircraft count. For a repeatable comparison within a generator keep the
 seed fixed. For a comparison between generators use scheduled replies.
-Each generator has its own seeded fleet model.
+Each generator has its own seeded fleet model. The [generator comparison](GENERATOR_COMPARISON.md)
+shows how the traffic mix and weak-signal cutoff affect the scores.
 
 | Tab | What to try |
 | --- | --- |

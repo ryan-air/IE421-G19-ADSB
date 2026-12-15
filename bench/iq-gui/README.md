@@ -62,6 +62,8 @@ IQ from either generator.
 
 ## Generator inputs and recording contract
 
+See the [C++ and MATLAB comparison](GENERATOR_COMPARISON.md) for the traffic models, weak-signal cutoff and measured results on both fixed and seeded scenarios.
+
 Both generators accept the seeded fleet controls and the same explicit DF17
 schedule. The schedule holds transmit times, positions, velocities, carrier
 settings, and exact payload bytes. Use the scheduled mode to compare the

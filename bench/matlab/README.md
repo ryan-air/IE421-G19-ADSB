@@ -6,6 +6,7 @@ The two steps can run independently. Choose the path that matches your experimen
 | Goal | Start here | Requirements |
 | --- | --- | --- |
 | [Analyze a shared MATLAB waveform](../iq-gui/USER_GUIDE.md#import-a-recording) | Import both SigMF files in the Workbench | Python and the C++ tools |
+| Compare C++ and MATLAB generators | [Fixed schedules, seeded traffic and recovery](../iq-gui/GENERATOR_COMPARISON.md) | C++ tools and either saved MATLAB recordings or base MATLAB for fresh generation |
 | Generate IQ in the browser | [IQ Workbench user guide](../iq-gui/USER_GUIDE.md#enable-matlab) | Base MATLAB, Python and the C++ tools for decoding |
 | Generate IQ from MATLAB code | [Waveform generator](WAVEFORM_GENERATOR.md) | Base MATLAB for standalone generation |
 | Decode the same recording with two receivers | [First comparison](#first-comparison) | C++ tools, MATLAB, Communications Toolbox and the MathWorks example helpers for the stock receiver |

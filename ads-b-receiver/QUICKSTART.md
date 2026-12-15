@@ -1,6 +1,6 @@
 # Quick Start Guide
 
-> ⚠️ **To be updated:** This document describes the Fall 2025 system and needs to be updated for the current project extension. See [README_UPDATES.md](../README_UPDATES.md) for the new plan.
+> **Fall 2025 ADS-B streamer setup.** These instructions apply to the archived Group 19 stack. For Group 09, start with the [current project tools](../SETUP.md).
 
 Get your ADS-B streamer running in 5 minutes!
 

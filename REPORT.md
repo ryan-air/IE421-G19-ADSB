@@ -1,13 +1,8 @@
-# ADS-B as a Market Data Feed: Final Report
+# ADS-B Signal Recovery and Aircraft Analytics Report
 
-IE 421 (High-Frequency Trading), University of Illinois Urbana-Champaign, Group 19. Advisor: Prof. David Lariviere.
+IE 421, University of Illinois Urbana-Champaign, **Group 09**. Advisor Prof. David Lariviere. Updated December 15, 2026.
 
-> **Status: skeleton.** This is the structure the team fills in for the final report. Results already in the repository are filled in, each with its source file and where it was measured. **Laptop** means an Apple M2 laptop (macOS, or Linux in Docker Desktop's VM), usually under background load: medians are indicative, tails are not. Placeholders:
-> - `TODO (benchmark host)`: rerun on the Linux benchmark host (`bench/lab/run.sh`);
-> - `TODO (real recordings)`: needs further capture analysis or additional recordings;
-> - `TODO (write)`: prose still to write.
->
-> How to reproduce every number: [REPRODUCING.md](REPRODUCING.md). The plan this report follows: [README_UPDATES.md](README_UPDATES.md).
+This working report records the recovery, calibration and replay evidence. Section 1 summarizes the current project. Subsequent sections retain the original pipeline design and supporting engineering benchmarks, including historical targets and unmeasured test configurations. [Reproduction guide](REPRODUCING.md) · [Current plan](README_UPDATES.md#current-analytics-plan)
 
 ## Contents
 
@@ -28,16 +23,21 @@ IE 421 (High-Frequency Trading), University of Illinois Urbana-Champaign, Group 
 
 ## 1. Abstract
 
-`TODO (write)`, about 150 words, once the benchmark-host numbers exist. Points to cover:
-- the aircraft feed (ADS-B, 1090 MHz) treated as exchange market data: decode into a book, publish a sequenced feed with gap recovery, push to browsers;
-- the Fall 2025 system as the baseline, measured on the same traffic;
-- the headline result: frame → map in the browser, Fall 2025 1.10–1.59 s vs new 69–88 ms (median, laptop; `TODO (benchmark host)`), and 17% → 76–78% of positions reaching the map;
-- the verification approach (TLA+, GenMC, deterministic simulation, fuzzing, differential oracles against readsb);
-- what remains (hardware-dependent numbers, ITCH, camera fusion).
+Group 09 studies how many valid aircraft signals can be recovered from recorded 1090 MHz IQ in noise, multipath and collisions. A seeded generator produces fleet scenarios with per-frame truth. On the November 30 capture the C++ receiver matched 95.82% of readsb's frames and 98.42% of its DF17 frames. On the December 8 paired capture the independent channel union contained 164,645 DF17/18 events, 29.7% above the higher-yield channel. Aligned offline magnitude combining increased synthetic matches from 968 to 1,330 of 6,910 with zero unmatched outputs. On three 10 s real windows C++ and MATLAB agreed on 375 additions to the C++ A/B union. The carrier study found an operator-associated high-offset tail in one recording. Current work focuses on the causes of missed transmissions, coherent channel calibration, and track-aided recovery. The skyline pilot established usable relative RF timing, with visual association and camera timing pending.
+
+### Evidence and remaining validation
+
+| Study | How to interpret the result |
+|---|---|
+| Synthetic recovery | Match exact bytes and arrival time to SigMF truth. Report wrong payloads, misses and clock error alongside gain. [Generator](REPRODUCING.md#synthetic-iq-generator) |
+| Real IQ | A readsb match, a companion antenna match and cross-decoder agreement on one waveform have different evidentiary value. Keep the unverified additions visible. [Single-channel](REPRODUCING.md#november-30-real-iq-results) · [Paired capture](REPRODUCING.md#december-8-paired-capture) |
+| Carrier and direction | Separate range-rate Doppler from receiver oscillator error and aircraft offset. Measure calibrated phase against known bearings before interpreting angle of arrival. [Frequency study](REPRODUCING.md#transponder-carrier-frequency-study-method) · [Research tracker](PROFESSOR_FEEDBACK.md#2-dual-rx-beamforming-and-rf-hardware) |
+| Skyline | Use independently visible passes to validate time and pixel association after calibrating camera pose. The Spring 2025 interface remains the required demo baseline. [Pilot](REPRODUCING.md#december-9-skyline-pilot) · [UI](ads/README.md#spring-2025-demo-baseline) |
 
 ## 2. Motivation
 
-`TODO (write)`. Material from README_UPDATES.md (introduction, §1):
+Group 09 uses replay and decoder comparison to distinguish true low-SNR recoveries from plausible but unverified candidates. The following notes capture the original motivation for the inherited transport design.
+
 - **Why an aircraft feed stands in for market data.** Aircraft broadcast position, altitude and speed many times a second. Like an exchange feed it is a high-rate stream of small fixed-format messages about many instruments (aircraft), from which a consumer maintains a book (the track table) and fans updates out to subscribers. The same pressures apply: latency, loss, redundant A/B lines, slow consumers, overload, and correctness under all of them.
 - **Owning the whole path.** In the Fall 2025 system almost all latency was outside the code one would normally optimize (README_UPDATES.md §1, *Where the time actually goes*):
 
@@ -54,7 +54,7 @@ IE 421 (High-Frequency Trading), University of Illinois Urbana-Champaign, Group 
 
 ### 3.1 Targets and where we stand
 
-Targets from README_UPDATES.md §2. "Measured so far" is from the repository's docs; none of it is from the benchmark host yet.
+These were the earlier engineering targets from README_UPDATES.md §2. Measurement scope is listed per row. Group 09 evaluates the analytics milestones in the [current plan](README_UPDATES.md#current-analytics-plan).
 
 | Metric | Target (x86-64 benchmark host) | Measured so far | Where | Source |
 |---|---|---|---|---|
@@ -69,11 +69,11 @@ Targets from README_UPDATES.md §2. "Measured so far" is from the repository's d
 | ITCH L3 book build | ≥ 20 M msg/s per core | not started | | |
 | Frame → browser render | < 100 ms | 69–88 ms median (estimated; render itself not measured) | Laptop, Docker | bench/results/legacy-baseline/README.md |
 
-Final column for the report: `TODO (benchmark host)` for every row.
+Benchmark-host reruns remain available for subsequent transport characterization.
 
 ### 3.2 Scope tiers and status
 
-Tiers from README_UPDATES.md §3; status from TEAM.md.
+These tiers come from the earlier pipeline plan. The [current team roles](TEAM.md) track the analytics work.
 
 | Tier | Item | Status |
 |---|---|---|
@@ -83,13 +83,13 @@ Tiers from README_UPDATES.md §3; status from TEAM.md.
 | Must | E: multicast feed with gap recovery (kernel UDP) | Built |
 | Must | F: overload semantics | Built and tested to 10× saturation |
 | Must | G: record/replay/measurement with baselines | Built; before/after benchmark on the laptop; final numbers `TODO (benchmark host)` |
-| Should | B: A/B arbitration | Built on simulated and synthetic IQ lines. Real A/B numbers need a second independent receive chain |
+| Should | B: A/B arbitration | Built and evaluated on synthetic lines and simultaneous real IQ. [December 8 capture](REPRODUCING.md#december-8-paired-capture) |
 | Should | E: AF_XDP | Built, both sides, copy mode; zero-copy `TODO (benchmark host)` |
 | Should | E: hardware timestamps and PTP | Not built (on hold) |
 | Should | E: shared-memory IPC | Built |
 | Should | F: conflated feed | Built |
 | Should | H: TLA+ and memory-model testing | Built |
-| Should | I: noisy-neighbor isolation with minimal camera fusion | Not started |
+| Should | I: noisy-neighbor isolation with minimal camera fusion | RF replay pilot complete. Camera alignment and isolation experiments are open. |
 | Could | J: ITCH 5.0 L3 book | Not started |
 | Could | E: io_uring transport | Built (publisher side) |
 | Could | H: deterministic simulation testing | Built, per-push and nightly in CI |
@@ -162,7 +162,7 @@ Each subsection: what was built, how it was verified, results, limitations. Owne
 | USB transfer-size sweep on an RTL-SDR | `TODO (separate lab input)` | | |
 | Speed in cycles/sample on AVX2 | `TODO (benchmark host)` | | |
 
-**Limitations.** Real IQ sensitivity is measured relative to readsb on a single recording. The live `librtlsdr` path still needs a physical dongle run, and the 10-cycle target needs a benchmark-host measurement. The generator includes Mode A/C replies, an optional level-aircraft transmit-antenna model and an optional single-edge terrain model. Aircraft attitude, measured airframe patterns, antenna diversity and terrain reflections remain open. The MATLAB comparison covers DF17, and the stock example exceeded its candidate capacity on the synthetic 600-aircraft case.
+**Limitations.** The November 30 single-channel comparison measures overlap with readsb. Paired captures and controlled synthetic results provide complementary evidence. The live `librtlsdr` path still needs a physical dongle run, and the 10-cycle target needs a benchmark-host measurement. The generator includes Mode A/C replies, optional aircraft transmit-antenna patterns and single-edge terrain diffraction. Aircraft attitude, measured airframe patterns and terrain reflections remain open. The MATLAB comparison covers DF17, and the stock example exceeded its candidate capacity on the synthetic 600-aircraft case.
 
 ### 6.2 Workstream A (study): transponder frequency stability
 
@@ -175,7 +175,7 @@ Each subsection: what was built, how it was verified, results, limitations. Owne
 | Per-message frequency error | p50 23 Hz, p95 117 Hz | Synthetic | core/README.md |
 | Per-aircraft offset / drift error | p50 6 Hz / 0.08 Hz/s | Synthetic | core/README.md |
 | Doppler error | p50 0.4 Hz | Synthetic | core/README.md |
-| Offsets and drifts by aircraft type | `TODO (real recordings)` | | |
+| Corrected carrier offsets, first study | 30 of 105 aircraft in the high-offset group (+33 to +224 kHz). A later join found an operator association. | November 30 real IQ | [Carrier study](core/README.md#transponder-frequency-study-readme_updatesmd-225) |
 
 **Limitations.** Absolute offsets need a GPS-disciplined or calibrated receiver; multipath is the largest error; phase-incoherent transmitters are listed, not measured.
 
@@ -190,7 +190,7 @@ Each subsection: what was built, how it was verified, results, limitations. Owne
 | Two synthetic IQ receivers | 744 copies matched exactly; union 1,138 frames, 16% over the better line | Synthetic | core/README.md |
 | Relative radio clock | +20.000 ppm recovered (true +20) | Synthetic | core/README.md |
 | Cost | about 25 ns per frame | Laptop | core/README.md |
-| Two real receivers: contribution, win margin, clock | `TODO (independent receive chains)` | | |
+| Paired real receivers | 52,682 exact common DF17/18 copies, 164,645 unique events, relative clock-fit p99 97 ns | December 8 paired IQ | [Reproduction](REPRODUCING.md#december-8-paired-capture) |
 
 **Limitations.** Linear clock model (no temperature wander); no real two-receiver data.
 
@@ -279,7 +279,7 @@ Summary in §8.
 
 ### 6.10 Workstream I: noisy neighbor and camera fusion
 
-Not started. Planned (README_UPDATES.md §13): the interference matrix in §7.6, and a minimal fusion pipeline consuming the conflated feed. Needs the benchmark host (ideally with Intel RDT) and a camera at a site.
+The December 9 RF pilot produced 115 tracks with positions. Initial alignment by recording start is provisional. Verify phone and recorder timestamps, calibrate camera pose with landmark correspondences, and use independently labeled aircraft passes to score temporal and pixel error. The demo baseline is the prior Spring 2025 UI. [Pilot](REPRODUCING.md#december-9-skyline-pilot) · [UI status](ads/README.md#spring-2025-demo-baseline)
 
 ### 6.11 Workstream J: Nasdaq ITCH 5.0 L3 book
 
@@ -388,8 +388,8 @@ Source: core/README.md *How correctness is checked*, spec/README.md, spec/memory
 ## 9. Limitations and future work
 
 `TODO (write)`. Collect the per-workstream limitations above, then:
-- hardware still needed for benchmark-host timing, zero-copy NIC tests, live timing on the supervisor's receiver, two-receiver measurements, and camera fusion. The optional RTL-SDR USB sweep has its own lab setup. [Hardware requirements](REPRODUCING.md#what-needs-hardware)
-- not started: hardware timestamps and PTP (on hold), camera fusion (I), ITCH (J);
+- hardware still needed for benchmark-host timing, zero-copy NIC tests, live timing on the supervisor's receiver, coherent array calibration, and camera fusion. The optional RTL-SDR USB sweep has its own lab setup. [Hardware requirements](REPRODUCING.md#what-needs-hardware)
+- RF/video fusion needs independent visible-aircraft validation. Camera and receiver clocks have separate error budgets. Hardware timestamping of feed packets and ITCH remain historical workstreams.
 - stretch goals (README_UPDATES.md §15): backtester, FPGA, multilateration (the arbiter's relative clock is groundwork).
 
 ## 10. Team and timeline
@@ -405,11 +405,11 @@ From [TEAM.md](TEAM.md).
 | 3. Feed transports and verification | Ryan (`ryan-air`) | E, F, H |
 | 4. Measurement, isolation, UI, report | open | G, I, M7–M8 |
 
-Items taken across roles are marked in TEAM.md (for example "**Done (Ryan):**"). `TODO (write)`: who built what, from TEAM.md and the merged pull requests.
+See [TEAM.md](TEAM.md) for the current role assignments and coordination, and the merged pull requests for individual contributions.
 
 ### 10.2 Milestones
 
-From README_UPDATES.md §19. `TODO (write)`: status per milestone at submission.
+These are the earlier engineering milestones from README_UPDATES.md §19. The [current plan](README_UPDATES.md#current-analytics-plan) tracks analytics delivery.
 
 | Milestone | Exit criteria (plan) | Status |
 |---|---|---|
@@ -427,24 +427,14 @@ From README_UPDATES.md §19. `TODO (write)`: status per milestone at submission.
 
 ## Appendix A: demo video outline
 
-About 5–7 minutes. All shots use tools on `main`; commands from README.md, gateway/README.md and core/README.md. Run from the repository root after `cd core && cmake --preset release && cmake --build --preset release && cd ..`. `TODO`: rehearse every shot and record on one machine.
+| Sequence | Demonstration | Evidence |
+|---|---|---|
+| 1. Generate a controlled scene | Create seeded IQ with multiple aircraft, overlapping replies and Doppler. Show the associated SigMF truth. | [Generator quick start](README.md#get-started) |
+| 2. Recover frames from noisy IQ | Compare a baseline with one isolated improvement. Show matched, missed, unverified and false outputs with the input and reference clearly labeled. | [Single-channel comparison](REPRODUCING.md#real-iq-demodulator-comparison) |
+| 3. Use the two receivers | Show how independent channels hear different frames, then quantify the extra contribution from aligned magnitude diversity. | [Paired capture](REPRODUCING.md#december-8-paired-capture) · [Diversity](REPRODUCING.md#offline-ab-iq-diversity) |
+| 4. Show aircraft in the skyline | Use a verified video interval and the Spring 2025 UI. Associate observed aircraft with tracks and show RF parameters, timing uncertainty and match confidence. | [Skyline pilot](REPRODUCING.md#december-9-skyline-pilot) · [Required UI baseline](ads/README.md#spring-2025-demo-baseline) |
 
-| # | Shot | What is on screen | Commands |
-|---|---|---|---|
-| 1 | The problem | The Fall 2025 map and the before/after table | `bench/results/legacy-baseline/report.md` (no live run) |
-| 2 | Synthetic traffic | `adsb-synth` writing 15 minutes of 150 aircraft over Chicago, with ground truth | `core/build/release/tools/adsb-synth -o /tmp/demo.adsbrec --aircraft 150 --duration 900 --receiver 41.88,-87.63` |
-| 3 | Gateway | The gateway starting, waiting for the feed | `node gateway/bin/adsb-gateway.mjs --feed 127.0.0.1:41900 &` |
-| 4 | Publish in real time | `adsb-publish` replaying the recording onto the feed | `core/build/release/tools/adsb-publish /tmp/demo.adsbrec --feed 127.0.0.1:41900 --bind 127.0.0.1 --speed 1 --busy-wait` |
-| 5 | 2D map | Aircraft moving live, no polling; counters | http://127.0.0.1:8080/ and http://127.0.0.1:8080/gateway/stats |
-| 6 | 3D globe | The same feed on the Cesium globe; follow mode | http://127.0.0.1:8080/3d.html |
-| 7 | Loss and recovery | Rerun the publisher with injected loss; the map stays correct; the publisher's and the gateway's book digests match | add `--drop-rate 0.01` to shot 4; start the gateway with `--until-end` so it prints its digest on exit |
-| 8 | IQ generator | A SigMF recording with per-message truth | `core/build/release/tools/adsb-iqsynth -o /tmp/scene --aircraft 150 --duration 30` |
-| 9 | Our demodulator | Frames out of raw samples, scored against the truth; throughput on stderr | `core/build/release/tools/adsb-demod /tmp/scene.sigmf-meta --beast /tmp/scene.beast`, then `python3 core/scripts/iq-score.py /tmp/scene.sigmf-meta /tmp/scene.beast` |
-| 10 | IQ to map (optional) | The whole pipeline from samples to the browser | generate with `--receiver 41.88,-87.63` so the aircraft are in the map's view, then `core/build/release/tools/adsb-live --iq /tmp/scene.sigmf-meta --publish 127.0.0.1:41900` with the gateway of shot 3 |
-| 11 | Verification | CI jobs green; one TLC run; one `adsb-dst` sweep | `bash spec/run-tlc.sh`; `core/build/release/tools/adsb-dst --seeds 1000` |
-| 12 | Results | The before/after table, then the benchmark-host tables of §7 | `TODO (benchmark host)` |
-
-Shot 10 is composed from documented options but has not been rehearsed: check it first.
+Use a clear, isolated pass with independent visual confirmation before presenting camera alignment as measured. The RF track replay can be shown while the camera and Spring UI stages are pending.
 
 ## Appendix B: sources
 
@@ -452,6 +442,7 @@ Shot 10 is composed from documented options but has not been rehearsed: check it
 |---|---|
 | Plan, goals, tiers, timeline | [README_UPDATES.md](README_UPDATES.md) |
 | Roles and status | [TEAM.md](TEAM.md) |
+| Supervisor requests and references | [PROFESSOR_FEEDBACK.md](PROFESSOR_FEEDBACK.md) |
 | How to reproduce every number | [REPRODUCING.md](REPRODUCING.md) |
 | C++ pipeline, results, correctness | [core/README.md](core/README.md) |
 | Feed protocol | [protocol/feed_spec.md](protocol/feed_spec.md) |

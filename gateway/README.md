@@ -1,6 +1,6 @@
 # WebSocket gateway
 
-Subscribes to the track feed (multicast UDP, with full gap recovery), keeps the track table in memory, and pushes it to browsers over WebSockets (README_UPDATES.md §9.6, §10). It also serves the map (`ads/`) from memory instead of Postgres: the 2-second database poll becomes a push.
+The gateway subscribes to the track feed, keeps the track table in memory and pushes tracks to browsers over WebSockets. It serves the [current map](../ads/README.md) and can display tracks produced from recorded or generated data. The required Spring 2025 demo UI has separate [baseline provenance and integration status](../ads/README.md#spring-2025-demo-baseline).
 
 ```
 adsb-publish / adsb-live --publish ──multicast──▶ adsb-gateway ──WebSocket──▶ browsers (ads/ map)

@@ -286,6 +286,13 @@ Summary in §8.
 
 ### 6.10 Workstream I: noisy neighbor and camera fusion
 
+Aniket connected the Spring 2025 Group 05 Cesium viewer to the existing
+gateway and verified decoded IQ replay, paced IQ input, and replay-end track
+deletion in Chromium. The same 829 Beast messages from 12 aircraft loaded
+through Group 24's Parquet and PostgreSQL tools on a disposable database.
+The GUI consumes the track feed and Group 24 provides the archival path.
+[Group 05 integration and provenance](bench/group05/README.md)
+
 The December 9 RF pilot produced 115 tracks with positions. Initial alignment by recording start is provisional. Verify phone and recorder timestamps, calibrate camera pose with landmark correspondences, and use independently labeled aircraft passes to score temporal and pixel error. The demo baseline is the prior Spring 2025 UI. [Pilot](REPRODUCING.md#december-9-skyline-pilot) · [UI status](ads/README.md#spring-2025-demo-baseline)
 
 ### 6.11 Workstream J: Nasdaq ITCH 5.0 L3 book

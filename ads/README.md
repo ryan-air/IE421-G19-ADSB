@@ -4,9 +4,12 @@ This checkout includes a Leaflet map and a Cesium globe derived from the Fall 20
 
 ## Spring 2025 demo baseline
 
-The professor asked Group 09 to use the **previous group's Spring 2025 UI** for the demo. The original Spring 2025 source and revision have yet to be located. The UI in this checkout has a documented Fall 2025 lineage and is available for testing track replay. The `fall2025-final` tag identifies the Fall 2025 benchmark baseline.
-
-Once the Spring source is identified, pin its repository and revision and preserve its visual layout and controls. Connect the replay feed and layer in verified aircraft associations, ADS-B fields, and RF measurements such as carrier offset and arrival direction when available. Display association confidence and the timing reference used for the skyline segment. See the [camera research tracker](../PROFESSOR_FEEDBACK.md#5-skyline-footage-and-the-spring-2025-ui).
+The [Group 05 integration](../bench/group05/README.md) stages the professor's
+Spring 2025 Cesium tracker from the pinned Box source and connects it to the
+Group 09 live or replayed track feed. This checkout's `ads/` directory
+continues to provide the Fall 2025 baseline identified by `fall2025-final`.
+Camera associations and RF angular measurements are still open for the
+Spring demo. See the [camera research tracker](../PROFESSOR_FEEDBACK.md#5-skyline-footage-and-the-spring-2025-ui).
 
 ## Run the map in this checkout
 

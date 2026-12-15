@@ -10,7 +10,7 @@ IE 421 **Group 09**. Our primary goal is to find and validate more aircraft sign
 | Single-channel capture | The C++ receiver matched 95.82% of readsb's frames and 98.42% of DF17 overall on the November 30 recording. The [MATLAB comparison](bench/matlab/README.md) distinguishes front-end losses, timing, and repair. [Capture results](REPRODUCING.md#november-30-real-iq-results) |
 | Paired receivers | Ryan and Philip's frame union and aligned magnitude diversity have capture results. Aniket's offline timing calibration, coherent phase scan, and two-element angular projection have synthetic validation. Measured array calibration and real coherent recovery remain open. [Paired replay](REPRODUCING.md#december-8-paired-capture) · [Coherent study](bench/coherent/README.md) |
 | Track-aided recovery | Bounded weak-bit repair exists and wider track-aided repair is experimental. Track motion and independently corroborated candidates are evaluated separately. [Position and repair study](core/bench/POSITION_PRIOR.md) |
-| Skyline | The RF pilot has positioned tracks. Camera pose, verified timing and aircraft labels remain open. Locate the Spring 2025 UI revision for the demo. [Skyline pilot](REPRODUCING.md#december-9-skyline-pilot) · [UI baseline](ads/README.md#spring-2025-demo-baseline) |
+| Skyline and demo UI | Aniket connected the original Spring 2025 Group 05 GUI to decoded IQ replay and the paced IQ track feed. Skyline camera pose, timing and visual labels remain open. [Skyline pilot](REPRODUCING.md#december-9-skyline-pilot) · [Group 05 integration](bench/group05/README.md) |
 | Feed infrastructure | The tested feed, replay, gateway and historical latency benchmarks support reproducible track delivery. [Gateway](gateway/README.md) · [Historical benchmark](bench/results/legacy-baseline/README.md) |
 
 ## Roles
@@ -39,7 +39,7 @@ Start with [core RF tools](core/README.md#synthetic-iq-workstream-a-readme_updat
 ### Role 4: Measurement, isolation, UI, report (open)
 
 - Verify skyline camera timestamps and geometry, establish independent labels, and score aircraft detection and track association. Philip has contributed to the RF replay pilot.
-- Use the previous group's **Spring 2025 UI** for the demo. Resolve its source and revision, then connect the verified tracks and RF annotations. [UI baseline and current map](ads/README.md)
+- Use the staged **Spring 2025 Group 05 UI** for the demo. The decoded track feed is connected. Validated camera associations and RF overlays remain open. [Launch and provenance](bench/group05/README.md)
 - Maintain the [report](REPORT.md) and reproduction notes. Explore U55C vision acceleration once a labeled detector baseline exists.
 
 ### Shared

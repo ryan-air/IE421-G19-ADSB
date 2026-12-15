@@ -4,6 +4,8 @@ IE 421, University of Illinois Urbana-Champaign, **Group 09**. Advised by Prof. 
 
 We use recorded 1090 MHz radio samples to find aircraft messages buried in noise, interference, and overlapping replies. Our main measure is how many **valid transmissions and distinct aircraft** we can recover, with false or unresolved results reported alongside the gains. Sample timestamps support matching, Doppler analysis, receiver alignment, and video correlation. The feed and its latency benchmarks remain available as engineering baselines.
 
+**[Launch the IQ Workbench](bench/iq-gui/USER_GUIDE.md)** to try a nine-message collision experiment in your browser. Choose C++ or MATLAB, vary the radio conditions, and see which transmissions the decoder recovered. The first run needs no radio hardware, recorded data, or database.
+
 ## How it fits together
 
 ```text
@@ -15,7 +17,7 @@ Synthetic IQ with known truth ──────────────┴─�
                                       RF and overlap study   cross-checks    skyline alignment
 ```
 
-[Beast](core/README.md#importing-a-beast-capture) captures enter at the frame stage. They support decoder and track checks, while raw IQ retains the phase, amplitude, and waveform needed for RF studies. [The C++ tools](core/README.md) work offline with recorded or generated data. [MATLAB](bench/matlab/README.md) is an optional receiver and signal-processing cross-check.
+[Beast](core/README.md#importing-a-beast-capture) captures enter at the frame stage. They support decoder and track checks, while raw IQ retains the phase, amplitude, and waveform needed for RF studies. [The C++ tools](core/README.md) work offline with recorded or generated data. [MATLAB](bench/matlab/README.md) can generate IQ for a fleet of aircraft or independently check the receiver.
 
 ## Measured results
 
@@ -41,7 +43,9 @@ ctest --preset release
 cd ..
 ```
 
-Generate a small 1090 MHz scenario, decode it, and score the output by payload and timestamp against the transmitted frames:
+With the release tools built, run `python3 bench/iq-gui/server.py` from the repository root and open [IQ Workbench](http://127.0.0.1:8765/). For a first run, choose **Scheduled collisions** and select **Run scenario**. The [user guide](bench/iq-gui/USER_GUIDE.md) also covers MATLAB, terrain and the optional Spring 2025 dashboard panel.
+
+To generate, decode and score a 1090 MHz scenario from the command line, run the following.
 
 ```bash
 mkdir -p core/build/analytics-demo
@@ -59,6 +63,7 @@ For recorded IQ, follow the [readsb comparison](REPRODUCING.md#real-iq-demodulat
 
 | Document | What it covers |
 |---|---|
+| [IQ Workbench user guide](bench/iq-gui/USER_GUIDE.md) | Build, launch, compare generators, interpret results and replay decoded aircraft in Group 05 |
 | [Current project plan](README_UPDATES.md) | Analytics priorities, deliverables, and the earlier pipeline design |
 | [Professor feedback and research tracker](PROFESSOR_FEEDBACK.md) | Supervisor requests, the three reference screenshots, supporting results, and open questions |
 | [Reproducing the results](REPRODUCING.md) | Synthetic scenarios, capture controls, decoder comparisons, alignment, and benchmarks |

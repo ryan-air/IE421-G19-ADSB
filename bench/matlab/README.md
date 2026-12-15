@@ -1,11 +1,19 @@
-# MATLAB ADS-B Receiver and RF Studies
+# MATLAB ADS-B Generation, Reception and RF Studies
 
-Use the C++ signal generator to produce one file per scenario. Each receiver
-sees the same samples, and the existing SigMF scorer supplies the ground truth.
-The MATLAB runner depends on a receiver callback, so it can also drive a
-different MATLAB or Simulink receiver without changing generation or scoring.
+MATLAB can generate a synthetic radio recording or decode an existing one.
+The two steps can run independently. Choose the path that matches your experiment.
 
-MATLAB is optional for Group 09. The C++ generator, replay tools and core test suite run independently. A licensed MATLAB installation is needed to repeat these MATLAB experiments. The stock receiver adapter uses Communications Toolbox and the example files.
+| Goal | Start here | Requirements |
+| --- | --- | --- |
+| Generate IQ in the browser | [IQ Workbench user guide](../iq-gui/USER_GUIDE.md#enable-matlab) | Base MATLAB, Python and the C++ tools for decoding |
+| Generate IQ from MATLAB code | [Waveform generator](WAVEFORM_GENERATOR.md) | Base MATLAB for standalone generation |
+| Decode the same recording with two receivers | [First comparison](#first-comparison) | C++ tools, MATLAB, Communications Toolbox and the MathWorks example helpers for the stock receiver |
+
+The workbench accepts an aircraft count or a schedule of individual replies.
+Its MATLAB generator models Doppler, reflections, Earth curvature, refraction and
+optional terrain loss. Both generators write a SigMF recording with transmission
+truth. To compare receivers, give each one the same recording. The MATLAB
+runner accepts a callback for a custom MATLAB or Simulink receiver.
 
 The [receiver analysis](RECEIVER_ANALYSIS.md) attributes the measured gap by
 stage and tests alternate preamble gates and timing retries on the same IQ.

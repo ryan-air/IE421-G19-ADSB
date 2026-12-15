@@ -4,6 +4,7 @@ Build and test the Group 09 ADS-B analytics tools on your machine. The normal of
 
 - [Current analytics plan](README_UPDATES.md#current-analytics-plan) and [professor feedback tracker](PROFESSOR_FEEDBACK.md)
 - [Synthetic IQ and real capture procedures](REPRODUCING.md#synthetic-iq-demodulator-iq-live-ab-arbitration-carrier-frequency)
+- [IQ Workbench user guide](bench/iq-gui/USER_GUIDE.md) for a tools-only build, a first browser experiment and optional dashboard replay
 - [MATLAB setup and comparisons](bench/matlab/README.md) and the [current browser map](ads/README.md)
 
 **Before you change anything, read [TEAM.md](TEAM.md):** who owns which role, what is left, and how changes reach `main` (a branch and a pull request that all three other teammates review; a reviewer merges, never the author).
@@ -41,7 +42,7 @@ Implemented, tested, and running in CI (details in [core/README.md](core/README.
 
 You need **CMake ≥ 3.24**, a **C++20 compiler**, and **git**. Ninja is optional but faster. The test and benchmark frameworks (GoogleTest, Google Benchmark) download automatically on first configure, so you need internet access the first time.
 
-MATLAB with Communications Toolbox is optional and supports the [MathWorks receiver comparison](bench/matlab/README.md). The regular C++ build and tests run without it.
+The [IQ Workbench](bench/iq-gui/README.md) uses Python 3.9+ and the C++ tools. Base MATLAB is optional for [waveform generation](bench/matlab/WAVEFORM_GENERATOR.md). The stock [MathWorks receiver comparison](bench/matlab/README.md#first-comparison) also uses Communications Toolbox and example helpers. The regular C++ build and tests run independently.
 
 ### Receiver data
 

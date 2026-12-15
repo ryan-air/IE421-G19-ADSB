@@ -31,6 +31,15 @@ but carries no per-frame Beast signal byte or upstream RF method flag.
 Retain a coherent report and its source Beast alongside the archive for
 candidate provenance.
 
+## Optional IQ Workbench
+
+To run synthetic experiments inside the viewer, follow the
+[dashboard walkthrough](../iq-gui/USER_GUIDE.md#open-the-workbench-in-group-05).
+It starts a local workbench, stages the **IQ Workbench** button and walks
+through a separate replay. The default launch below omits the panel.
+Opening the panel leaves the track source unchanged. Only an explicit
+replay sends decoded aircraft to a gateway.
+
 ## Launch
 
 Requires Node 22+, Python 3, curl, CMake and a C++20 compiler. Run from the
@@ -42,7 +51,7 @@ run=$(mktemp -d /tmp/adsb-group05.XXXXXX)
 python3 bench/group05/fetch-source.py "$run/group05"
 npm --prefix "$run/group05" ci --no-audit --no-fund
 node bench/group05/prepare.mjs "$run/group05" "$run/staged"
-node --test bench/group05/track-adapter.test.mjs
+node --test bench/group05/*.test.mjs
 
 cmake -S core -B "$run/core" -DADSB_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release
 cmake --build "$run/core" --target adsb-iqsynth adsb-demod adsb-beast-import adsb-publish adsb-live -j 4

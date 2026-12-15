@@ -128,6 +128,12 @@ Measured on the M2 laptop with `adsb-beast-serve` (below) as the load source, 3,
 
 ### Synthetic IQ (Workstream A, README_UPDATES.md §22.4)
 
+For a browser-based comparison, follow the [IQ Workbench user guide](../bench/iq-gui/USER_GUIDE.md).
+After a release build, run `python3 bench/iq-gui/server.py` from the repository root.
+Both `adsb-iqsynth` and the optional MATLAB generator write SigMF for
+`adsb-demod`. The workbench scores DF17 by payload and time and can export
+the decoded frames as a Group 05 replay.
+
 [`adsb/sim/iq.hpp`](include/adsb/sim/iq.hpp) turns the synthetic traffic into the complex baseband samples a 1090 MHz receiver would record, with the truth for every message. It is the test input for our demodulator (next section), and a scenario generator for testing other SDR receivers, as the professor asked (§22.1).
 
 | Effect | Model |

@@ -194,6 +194,13 @@ Each subsection: what was built, how it was verified, results, limitations. Owne
 
 **Limitations.** Linear clock model (no temperature wander); no real two-receiver data.
 
+Aniket's offline coherent diversity prototype added 93 truth-matched DF17
+emissions beyond A/B plus magnitude diversity across three synthetic paired
+fixtures. The pipeline measures relative timing and frequency, scans four
+phase hypotheses, and retains the single-channel events. Angular projection
+was evaluated with known synthetic geometry and hardware phase. Real
+coherent recovery and angular accuracy remain open. [Methods and results](bench/coherent/README.md)
+
 ### 6.4 Workstream C: Mode S decoder
 
 **Built.** DF0/4/5/11/16/17/18/20/21/24, ADS-B TC 0–22, 28, 29, 31, Comm-B registers 1,0 1,7 2,0 3,0 4,0 5,0 6,0 (inferred), optional single-bit repair (`--fix`). Source: core/README.md.

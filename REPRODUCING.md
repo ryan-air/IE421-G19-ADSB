@@ -1,10 +1,10 @@
 # Reproducing the Results
 
-Every experiment and result this project reports, with the commands that reproduce it. The commands come from the component docs and from CI (`.github/workflows/core.yml`, `.github/workflows/dst-nightly.yml`). CI is the ground truth: if a command here and a CI step disagree, the CI step is what actually runs on every push.
+This guide covers Group 09's signal recovery, decoder cross-checks, sample timing and replay. It also preserves procedures for measuring the feed infrastructure and comparing it with the Fall 2025 system. CI runs the scripted correctness checks. Offline studies identify their own inputs, reference and matching criteria.
 
-**Where the numbers come from.** Every number in the docs so far was measured on a laptop (Apple M2, macOS, or Linux in Docker Desktop's VM), usually under background load. Medians are fairly stable there; tails (p99 and above) are not. Numbers marked **Benchmark host** below must be rerun on the Linux benchmark host before they go into the final report, normally through `bench/lab/run.sh` ([last section](#benchmark-host-suite)). CI runners are shared VMs: CI checks correctness, and its timings mean nothing.
+For analytics experiments, report exact payload/time matches, missing or extra outputs, distinct aircraft and the reference used. An error relative to synthetic truth, a relative clock residual between receivers, and a camera synchronization error are separate measurements. For throughput and latency experiments, laptop medians are indicative and loaded hosts can inflate tail percentiles. Use the [benchmark-host suite](#benchmark-host-suite) when characterizing host timing.
 
-Paths are relative to the repository root unless a command starts with `cd core`. "CI limit" is the job's `timeout-minutes`, an upper bound on runtime.
+Paths are relative to the repository root unless a command first changes directory. Keep captures and generated output outside Git. Follow the university's data-access arrangements for private recordings.
 
 ## Contents
 
@@ -20,6 +20,10 @@ Paths are relative to the repository root unless a command starts with `cd core`
 10. [Before/after benchmark against the Fall 2025 system](#beforeafter-benchmark-against-the-fall-2025-system)
 11. [Live ingest against readsb](#live-ingest-against-readsb)
 12. [Synthetic IQ, demodulator, IQ live, A/B arbitration, carrier frequency](#synthetic-iq-demodulator-iq-live-ab-arbitration-carrier-frequency)
+    - [December 8 paired capture](#december-8-paired-capture)
+    - [Offline A/B IQ diversity](#offline-ab-iq-diversity)
+    - [December 9 skyline pilot](#december-9-skyline-pilot)
+    - [Experimental Kalman position and repair studies](#experimental-kalman-position-and-repair-studies)
 13. [Microbenchmarks](#microbenchmarks)
 14. [Benchmark-host suite](#benchmark-host-suite)
 15. [What needs hardware](#what-needs-hardware)
@@ -706,6 +710,21 @@ scripts/check-ab.sh build/release
 | Two IQ receivers (NF 20 dB): 744 copies matched exactly, union 1,138 frames, 16% more than the better line (979); line B's +20 ppm recovered as +20.000 ppm | core/README.md *A/B line arbitration* | Machine-independent |
 | About 25 ns per frame | same | Laptop. **Benchmark host** |
 
+### December 8 paired capture
+
+The professor's simultaneous December 8 archive has two equal-length 1090 MHz IQ members. Each member is 11,243,356,160 bytes (2,810,839,040 complex SC16Q11 samples at 2.4 MS/s, about 19 min 31 s). The receiver is the second Pluto+. For the comparison below, the two streams were decoded independently at their native sample rate.
+
+| Quantity | Result |
+|---|---:|
+| RX1 DF17/18 outputs | 126,937 |
+| RX2 DF17/18 outputs | 90,390 |
+| Exact copies present on both channels | 52,682 |
+| Deduplicated DF17/18 events | 164,645 (+29.7% relative to RX1) |
+| Distinct DF17 ICAO addresses in the union | 230 (RX1 215, RX2 157) |
+| Held-out relative RF clock-fit residual, p99 | 0.097 µs |
+
+To compare, use the same time window and sample format on both members. Decode each with `adsb-demod --format sc16q11 --rate 2400000 --beast OUTPUT.beast`. Preserve each frame's receiver line and sample-clock time. Fit the relative offset and drift from identical DF17/18 payloads and validate on held-out anchors. Deduplicate one-to-one by exact payload within a 20 µs window after alignment. The offline matcher and C++ `adsb-replay --arbitrate --arb-window-us 20` agreed when given the same aligned two-line DF17/18 recording. A 5 µs offline window yielded the same counts on this capture. The decodes reflect propagation and the receiver configuration. The yield difference alone cannot measure channel hardware quality.
+
 ### Offline A/B IQ diversity
 
 The A/B arbiter combines frames after decoding. This study also combines
@@ -762,6 +781,22 @@ emitted zero frames. In the seed-451 weak scene, the aligned channels added
 95 truth matches. A one- or two-sample relative delay removed that gain.
 Check alignment before combining. Continue to use the individual decodes
 for the baseline feed and run diversity as an optional offline pass.
+
+### December 9 skyline pilot
+
+The reported skyline session comprises roughly 200 GB of paired IQ in timestamped chunks and a roughly three-hour video. The local RF pilot used the first matched pair, two 1 GB SC16Q11 files at 2.4 MS/s. That is 104.17 s per channel. The video preview runs about 3 h 17 min. Use a matching interval and record its actual offsets. The common filename start is a provisional timestamp reference.
+
+| Quantity in the pilot pair | Result |
+|---|---:|
+| Unique-payload RF timestamp anchors within four input samples | 4,230 of 4,251 |
+| Relative RF timestamp residual among those anchors, p99 | 83.3 ns |
+| Independent C++ DF17 union | 22,183 |
+| C++ magnitude-diversity additions | 1,584 candidates |
+| Replayed tracks with position fixes | 115 |
+
+Use the [offline diversity commands](#offline-ab-iq-diversity) with the matched pair and omit `--confirm` to repeat the unconfirmed candidate tally. Convert the supplemented Beast stream to `.adsbrec` with `adsb-beast-import` and use `adsb-decode` to produce per-frame fields for track/CPR processing. Preserve the single-channel baseline when assigning confidence. The pilot did not independently corroborate the added frames.
+
+For video association, verify start times, time scales and the phone capture, presentation and recorder timestamps. Fit camera intrinsics and pose from skyline landmarks with known coordinates. Select a clearly visible, isolated pass with a continuous ADS-B position track and sufficient pixel motion to constrain clock offset. Reserve another pass to test the fit. Report the image-plane residual and timing uncertainty. The pilot has RF alignment, with camera time offset and visual identity still open. [Camera requirements and UI](PROFESSOR_FEEDBACK.md#5-skyline-footage-and-the-spring-2025-ui)
 
 ### Experimental Kalman position and repair studies
 
@@ -980,15 +1015,14 @@ Host tuning by hand: `core/scripts/tune-host.sh --dry-run --cpus 2-5` (`--apply`
 
 ## What needs hardware
 
-Consistent with [TEAM.md](TEAM.md) and README_UPDATES.md §22.6.
+The [current analytics plan](README_UPDATES.md#current-analytics-plan) starts with saved or simulated input. The setups below are needed for specific live, calibration and engineering experiments.
 
-| Hardware | Experiments waiting on it |
+| Access or equipment | Experiment |
 |---|---|
-| **Linux benchmark host** (≥ 8 cores, root, isolated cores; ideally Intel RDT) | Every latency number marked **Benchmark host** above; tail analysis (explain every p99.9 outlier class); the PGO and ablation table; a 10,000-aircraft load; the noisy-neighbor isolation matrix (CAT/MBA, needs RDT) |
-| **NIC with AF_XDP zero-copy** (two ports cabled together) | AF_XDP zero-copy numbers (`bench/lab/run.sh --steps xdp`); the plan's ≥ 2× lower p99 TX target |
-| Hardware-timestamping NIC and a second host | Hardware timestamps and PTP (on hold; the professor said software/TSC timestamps are enough) |
-| **Supervisor's ADS-B receiver** with known live output and capture settings | Live integration, end-to-end acquisition latency and additional calibrated IQ captures for carrier-frequency studies |
-| **RTL-SDR** at ≥ 2.4 MS/s (the Fall 2025 Pi setup) | Separate `librtlsdr` lab run and physical USB transfer-size sweep |
-| A second independent 1090 MHz receive chain | Real two-receiver A/B numbers |
-| Camera and a site (CMI approach path) | Minimal camera fusion (plan §13) |
-| Public Nasdaq ITCH 5.0 files (no hardware) | Workstream J |
+| Paired complex IQ and antenna spacing, orientation, timing and reference metadata | Coherent RX array calibration and angle of arrival. Existing matched capture pairs support offline frame union and noncoherent diversity. |
+| Longer calibrated IQ sessions with a documented frequency reference | Transmitter stability and classification across aircraft, operators and sessions |
+| Matched skyline media and source timestamp metadata | Verify camera pose, clocks, aircraft associations and the demonstration overlay |
+| Supervisor's Pluto+ with verified live output and capture settings | Optional live acquisition timing on the capture receiver |
+| Physical RTL-SDR and 1090 MHz antenna | Live `librtlsdr` verification and the USB transfer-size sweep on the separate lab input |
+| Linux benchmark host, supporting NIC or two hosts as required | Historical transport tails, AF_XDP zero-copy, isolation and optional live hardware timestamp experiments |
+| Alveo U55C VM with a compatible runtime and model | Optional aircraft detector acceleration after establishing a labeled baseline |

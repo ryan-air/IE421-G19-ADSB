@@ -1,41 +1,24 @@
-# ADS-B as a Market Data Feed — Project Updates
+# Group 09 Project Plan and Updates
 
-This document describes how we are extending the Fall 2025 **ADS-B Aircraft Tracking System** (see [FALL2025_README.md](FALL2025_README.md) and [PROJECT_REPORT.md](PROJECT_REPORT.md)) into a low-latency, HFT-style system. The original README, kept as `FALL2025_README.md`, still documents the existing system. This file documents **what we are changing, how, and how we will measure it**.
+IE 421, University of Illinois Urbana-Champaign. Updated December 15, 2026.
 
-> **Team setup:** to build and test the new code, start with [SETUP.md](SETUP.md).
+## Current analytics plan
 
-> **Status (November 2026):** built and tested in [`core/`](core/), [`protocol/`](protocol/) and [`spec/`](spec/):
-> - the M0 foundations (§19);
-> - the track state engine (Workstream D);
-> - feed spec v0 with generated C++/JS/Python code (§9.1);
-> - `.adsbrec` record/replay with the determinism check (§11.1–11.2);
-> - the synthetic load generator (§11.4) and the naive baseline build (§11.5);
-> - the TLA+ model of gap recovery (§12);
-> - the host tuning scripts (§18).
->
-> - live Beast ingest from readsb (`adsb-live`, §5.3);
-> - the feed over kernel UDP (§9.1–9.2, 9.5): publisher, retransmit and snapshot servers, subscriber library and `adsb-feed-cli`, with loss injection; reconstructed books are byte-identical to the publisher's;
-> - the WebSocket gateway (`gateway/`, Node): subscribes to the feed with the same recovery protocol, pushes conflated frames to browsers with per-client flow control, and serves the map from memory instead of Postgres (`ads/app.js` takes the live feed itself; it can subscribe to the full feed or the conflated feed);
-> - the first end-to-end before/after comparison ([findings](bench/results/legacy-baseline/README.md)): frame → map in the browser about 1.1–1.6 s for the Fall 2025 system (83% of positions discarded) against about 70–90 ms for the new pipeline (median, 50–3,000 aircraft, laptop; tail percentiles still to be measured on a quiet host).
->
-> - overload semantics for the live pipeline (§10.1, §10.3): loss only at the input boundary and counted, publisher batching while busy (1 M frames/s with publishing, up from about 300 k), tested at 0.5×, 2× and 10× saturation and through a burst (`core/scripts/check-overload.sh`, in CI).
->
-> - the shared-memory broadcast ring (§9.3): same-host transport with lap detection and snapshot resync; write → read p50 125 ns, p99 209 ns at 100 k msg/s (laptop).
-> - the conflated feed (§10.2): latest state per aircraft at a fixed rate on its own group, with its own recovery; after every tick its book equals the main feed's by state.
-> - memory-model testing of both lock-free rings (§12): GenMC model checking with mutants, plus stress runs on x86 and ARM in CI; it found a lap-resume bug, fixed.
-> - the io_uring transport (§9.3): publisher sends through io_uring with SQPOLL, no syscall per datagram; the hot thread's send call p50 208 ns against 1,459 ns for `sendto()` (laptop VM), at the cost of a polling core.
-> - the AF_XDP transport (§9.3), both sides: the publisher writes our own Ethernet/IPv4/UDP frames on an XSK TX ring (in copy mode over a veth pair it matches kernel UDP, send call p50 750 ns both); the subscriber attaches a small XDP program (built without libbpf) that redirects the feed into an XSK, which takes the send → receive median from 1.71 µs to 1.13 µs even in copy mode.
-> - deterministic simulation testing (§12): the real publisher, recovery side and subscribers on a simulated network and clock, a random world per seed, invariants after every step; hundreds of thousands of seeds pass, 40,000 new ones per CI run and a nightly sweep. It found four subscriber defects (two ways a subscriber could end up permanently on a dead session after a restart, and two recovery-throughput problems), fixed in C++ and JS.
->
-> Ready to run on the benchmark host: `bench/lab/run.sh` (every benchmark in one command, including AF_XDP zero-copy over two cabled ports; see `bench/lab/README.md`).
->
-> Not started: AF_XDP zero-copy numbers (need a NIC that supports it), hardware timestamps (§9.4, on hold), and fusion (I). The demodulator (A) and the A/B arbiter (B) are done on synthetic input (§22.2, §6.4).
+The project studies how many valid aircraft signals can be recovered from real noise, interference and collisions. The evidence comes from controlled synthetic IQ, recorded single- and dual-channel IQ, and independent decoder comparisons. Track quality, repeatable RF measurements, and a well-aligned skyline demo support the recovery work. Feed timing remains a supporting engineering measurement.
 
-> **Core idea:** treat the 1090 MHz aircraft feed as a stand-in for an exchange market data feed, and own the whole path from **antenna to published decision**. We demodulate the radio samples ourselves, merge redundant A/B receiver lines, decode and maintain state on a lock-free pinned-core pipeline, and publish over kernel UDP, io_uring, AF_XDP, or shared memory. Every segment is measured in cycles and nanoseconds against hardware timestamps. We then show that the same infrastructure handles a real exchange feed (**Nasdaq ITCH 5.0**) at tens of millions of messages per second.
+| Priority | Deliverable | Current evidence and next milestone |
+|---|---|---|
+| 1 | Weak-signal recovery on held-out IQ | Compare the baseline receiver, bounded soft-bit repair, the experimental Kalman gate, and SIC with the same truth and candidate definitions. Report recovery, exact cross-receiver matches, unresolved candidates, wrong payloads and baseline losses. [Real IQ and Kalman methods](REPRODUCING.md#real-iq-demodulator-comparison) |
+| 2 | Dual-channel recovery and direction | The December 8 paired capture and aligned magnitude combining establish the baseline. Validate sample alignment, relative channel delay, phase, gain, antenna spacing and orientation before testing coherent beamforming and angle of arrival. [A/B experiments](REPRODUCING.md#december-8-paired-capture) |
+| 3 | Scenario generator and calibrated frequency analytics | Keep a seeded, truth-labeled fleet generator and calibrate realistic corridors, offsets, stability, overlaps and propagation from recordings. Use a pinned independent decoder and the optional MATLAB receiver. [Generator](#224-iq-scenario-generator-workstream-a) · [Frequency study](#225-transponder-frequency-stability-study) |
+| 4 | Skyline association and presentation | Use a small matching IQ/video interval. Verify camera time and pose against independent visual aircraft passes, then display tracks and RF parameters in the previous group's **Spring 2025 UI**. Locate the exact UI revision before integrating. [Skyline pilot](REPRODUCING.md#december-9-skyline-pilot) · [UI baseline](ads/README.md#spring-2025-demo-baseline) |
 
----
+On synthetic inputs, report exact payload and time matches, false outputs, distinct aircraft, and timestamp error by SNR and overlap. On recorded IQ, give each decoder and channel its own counts and state what evidence verifies a candidate. A shared frame is corroboration. Candidates seen only by one path need separate reporting. Use the [professor feedback tracker](PROFESSOR_FEEDBACK.md) for experiments, references and open questions, [TEAM.md](TEAM.md) for owners, and [SETUP.md](SETUP.md) for commands.
 
-## Table of Contents
+## Earlier engineering plan
+
+Sections 1–21 retain the original design and numbered workstreams for reference. Their latency targets, timelines and release gates describe the earlier pipeline program. See [the current analytics plan](#current-analytics-plan) for Group 09 priorities and [the reproduction guide](REPRODUCING.md) for measurement details.
+
 
 1. [Where We Are Starting From](#1-where-we-are-starting-from)
 2. [Goals, Targets, and Non-Goals](#2-goals-targets-and-non-goals)
@@ -508,9 +491,9 @@ New directories are added next to the existing ones. The Fall 2025 code is kept 
 
 ```
 group_19_project/
-├── README.md                 # Fall 2025 system (to be updated)
+├── README.md                 # Current project entry point
 ├── README_UPDATES.md         # This document
-├── PROJECT_REPORT.md         # Fall 2025 report (to be updated)
+├── PROJECT_REPORT.md         # Archived Fall 2025 report
 ├── core/                     # NEW — C++20 low-latency pipeline
 │   ├── CMakeLists.txt
 │   ├── include/adsb/         #   spsc_ring, shm_ring, clock, histogram, iq, demod, arbiter, beast, modes, cpr, track_table, feed
@@ -622,54 +605,23 @@ These are team and hardware questions to settle in Week 1:
 
 ## 22. Professor Feedback and Progress (November 2026)
 
+This section retains the original anchors. The [professor feedback tracker](PROFESSOR_FEEDBACK.md) now carries the December updates, evidence and follow-up tests.
+
 ### 22.1 What Prof. Lariviere asked for
 
-From his message of 2026-11-19:
-
-1. He especially likes the **ADS-B signal generator**. It could be very useful for testing more advanced software-defined radios.
-2. **Check whether MATLAB has something similar.**
-3. The generator should simulate **many aircraft at different altitudes and locations**, with **atmospheric effects, multipath, and especially Doppler shift**.
-4. A study he is curious about: **the frequency stability of the 1090 MHz transmitters on different aircraft types.**
-
-This raises the synthetic IQ generator (already a Must item in Workstream A, §5) from a test fixture for our demodulator to a deliverable of its own, and adds a measurement study to the plan.
+Build a useful ADS-B fleet waveform generator for SDR testing, compare with MathWorks offerings, model motion, Doppler and distorted propagation, and study 1090 MHz transmitter stability by aircraft type. The [tracker](PROFESSOR_FEEDBACK.md) adds the subsequent priorities for recoverability, phase-coherent receivers, track-aided detection, and the Spring 2025 UI.
 
 ### 22.2 Progress so far
 
-On `main`, with CI passing:
-- the core pipeline (decoder, track state, record/replay, synthetic traffic, live ingest from readsb);
-- the sequenced feed over kernel UDP with retransmit and snapshot recovery;
-- the WebSocket gateway serving the Fall 2025 map without a database;
-- overload semantics;
-- the shared-memory ring;
-- the conflated feed;
-- the TLA+ and GenMC models;
-- the before/after benchmark: frame → map in the browser about 1.1–1.6 s for the Fall 2025 system against about 70–90 ms for the new pipeline (median, laptop);
-- io_uring and AF_XDP transports (AF_XDP on both the publishing and the receiving side, copy mode);
-- deterministic simulation testing of the feed. Millions of seeded fault schedules found and fixed four recovery bugs in the subscriber.
-
-- the IQ scenario generator (§22.4): `adsb-iqsynth` writes SigMF recordings with per-message truth; pinned readsb decodes 98.8% of clean messages at 15–30 dB SNR, with timestamps within 0.3 µs of the truth (`core/scripts/check-iq.sh`, in CI).
-
-- the demodulator (§5.2): `adsb-demod` decodes the generator's files with 1–20% more messages than readsb on the same files (+10% on weak signals), thanks to a sequence detector behind the half-bit slicer, and no false DF17; starts within 0.06 µs of the truth (`core/scripts/check-demod.sh`, in CI). `adsb-live --iq` runs the whole pipeline on IQ samples: a paced reader and a block ring that drops and counts whole blocks under overload, then the demodulator, track state and feed; last sample → track state p50 1.2 / 5.2 / 20 ms for 1.7 / 6.8 / 27 ms blocks (`core/scripts/check-iq-live.sh`, in CI). Speed: 6.1 ns per sample at 2.4 MS/s on one laptop core (profiling, then four-wide NEON / SSE2 SIMD, output byte-identical), readsb 5.35 ns. A live `librtlsdr` source (§5.1: `adsb-live --iq rtlsdr`, `read_async` callback → the same block ring, drops counted, device errors and unplugging end the run with an error) is built and tested with a test device; not yet run on a dongle. Offline C++ demodulation recovered 95.82% of readsb's frames on one [real IQ capture](REPRODUCING.md#november-30-real-iq-results). The live USB sweep and the 3 ns target remain open.
-
-- A/B line arbitration (§6): the arbiter in `adsb-live` (two readsb lines or two IQ inputs) and `adsb-replay --arbitrate`; on two synthetic IQ receivers it matches exactly the frames both demodulators decoded and forwards their union (`core/scripts/check-ab.sh`, in CI).
-
-Not started: hardware timestamps (§9.4), ITCH (J), and camera fusion (I).
+The C++ generator and decoder run on synthetic and recorded IQ, and the MATLAB adapter gives a second view of candidate detection and timestamp accuracy. The November 30 readsb comparison matched 95.82% overall and 98.42% of DF17. The December 8 paired capture and the December 9 pilot have usable RF alignment. Offline magnitude diversity is measured, track-aided repair and SIC are experimental, and calibrated coherent beamforming and a verified video overlay remain open. [Results and commands](REPRODUCING.md)
 
 ### 22.3 What MATLAB offers
 
-The MathWorks examples provide a receiver and a hardware-oriented packet transmitter. Our scenario generator supplies multi-aircraft traffic, channel effects, and per-message ground truth.
-
-| MATLAB resource | What it does | What it lacks |
-|---|---|---|
-| Communications Toolbox example *Airplane Tracking Using ADS-B Signals* (and its Simulink version) | Receives and decodes ADS-B from captured IQ or a live SDR (12 MS/s processing) | Receive side only; no traffic or channel simulation |
-| SoC Blockset example *HW/SW Co-Design Implementation of ADS-B Transmitter and Receiver* (AD9361/AD9364) | Generates one ADS-B waveform on an FPGA-based radio | One transmitter, no aircraft geometry, Doppler, or multipath; tied to that hardware |
-| General channel blocks (frequency offset, fading channels) | Building blocks that could be assembled by hand | No ADS-B scenario model |
-
-We ran the MathWorks receiver on the same 2.4 MS/s IQ as our demodulator. It matched 2,571 of 3,417 DF17 messages in the synthetic baseline, while our demodulator matched 2,746. On the first minute of recorded IQ, the MathWorks receiver matched 74.68% of readsb's DF17 frames and our C++ demodulator matched 98.24%. The [MATLAB harness](bench/matlab/README.md) documents the synthetic scenarios, the stock buffer overflow under dense traffic, and the [real-capture diagnostics](bench/matlab/README.md#real-capture-diagnostics).
+MathWorks provides a Communications Toolbox ADS-B receiver and a SoC Blockset packet transceiver. Use the former as a comparison receiver and the latter as a waveform-generation reference. The C++ generator supplies reproducible multi-aircraft distortion scenarios. The professor highlighted Phased Array System Toolbox for array simulations and beamforming. [MATLAB harness](bench/matlab/README.md) · [Toolbox shortlist](PROFESSOR_FEEDBACK.md#matlab-rf-tools-from-the-screenshot)
 
 ### 22.4 IQ scenario generator (Workstream A)
 
-**Owner:** Role 1 (it extends the existing Must item "Synthetic IQ generator with ground truth"). Built by Ryan (`adsb-iqsynth`, `core/include/adsb/sim/iq.hpp`; status and results in `core/README.md`, *Synthetic IQ*). Everything in the tables below is modelled (ducting only as a larger k-factor). The MATLAB comparison covers DF17 on synthetic IQ, including weak signals, multipath, refraction settings and a Doppler-off control. Mode A/C replies are generated too (optional, from simulated rotating SSR radars) and demodulated by our demodulator (`core/README.md`, *Mode A/C replies*).
+**Owner** · Role 1. Ryan built `adsb-iqsynth` and the [IQ model](core/include/adsb/sim/iq.hpp). The MATLAB comparison covers DF17 on synthetic IQ, including weak signals, multipath, refraction settings and a Doppler-off control. The C++ generator also supports optional Mode A/C replies from simulated rotating SSR radars. The next step is fitting the fleet and propagation model to held-out capture data.
 
 **Scenario.** Reuse `adsb-synth`'s traffic and ground truth. Each aircraft has a position, altitude, velocity, transmit power class, and its own transmitter frequency model. The receiver has a location, an antenna pattern, and a model of its own impairments.
 
@@ -682,9 +634,9 @@ We ran the MathWorks receiver on the same 2.4 MS/s IQ as our demodulator. It mat
 | **Doppler** | Shift from the radial velocity: up to about ±0.9 kHz at 250 m/s and ±1.1 kHz at 300 m/s, changing as an aircraft passes the receiver |
 | Transmitter frequency | Per-aircraft offset within the ±1 MHz tolerance, plus drift and jitter models (this feeds §22.5) |
 | Multipath | Two-ray ground reflection (delay and strength from the geometry) plus optional fixed reflectors such as buildings |
-| Atmosphere | Refraction (4/3-Earth radius) for the radio horizon, so aircraft fade out realistically; gaseous absorption is tiny at 1 GHz (under 0.01 dB/km) and rain is negligible at L band. Optional ducting for anomalous range |
+| Atmosphere | Effective-Earth refraction controls the radio horizon and diffraction loss. Larger k-factors approximate anomalous propagation. Detailed weather-dependent loss is outside the current model. |
 | Terrain | Optional local elevation grid for single-edge diffraction on the direct path and the legs to fixed reflectors. See the [flat-versus-ridge example](REPRODUCING.md#terrain-shadowing). |
-| Collisions | Overlapping replies from different aircraft add together, as in busy airspace (the main cause of lost messages) |
+| Collisions | Overlapping replies add in complex IQ. Truth includes collisions so recovery can be scored separately. |
 | Receiver | Thermal noise, its own frequency error (ppm), 8-bit quantization and clipping, DC offset, IQ imbalance |
 
 **Outputs:**
@@ -696,69 +648,24 @@ We ran the MathWorks receiver on the same 2.4 MS/s IQ as our demodulator. It mat
 - decode rates follow the truth (SNR, collisions);
 - our demodulator (§5) is scored against the same truth.
 
-**Safety and legality:** generated files may be played into an SDR receiver only **by cable through attenuators, or inside a shielded enclosure**. Transmitting on 1090 MHz over the air is illegal and could interfere with air traffic control.
+The repository workflow uses generated IQ files for offline, receive-only testing.
 
 ### 22.5 Transponder frequency-stability study
 
-**Question:** how far is each aircraft's transmitter from 1090 MHz, how much does it drift within a flight and between days, and does that depend on the aircraft or transponder type? The standard allows ±1 MHz (ITU-R M.2413). The only field measurement we found is a 1972 MIT Lincoln Laboratory study of about 550 transponders.
-
-**Method:**
-1. **Estimate the carrier frequency of every decoded message** from the IQ samples: phase slope across the pulses, refined with the known bit pattern once the message is decoded.
-2. **Subtract the Doppler**, computed from the aircraft's own decoded position and velocity. It is at most about 1 kHz, small next to the offsets but larger than the drift we want to see.
-3. **Subtract the receiver's own frequency error.** Use a disciplined SDR or calibrate the receiver against a known reference signal. Estimation from aircraft offsets is an alternative when no reference is available.
-4. **Group the results:**
-   - by aircraft (ICAO address);
-   - by type, from a public aircraft database and the ADS-B emitter category;
-   - over time, within a flight and across days (Allan deviation).
-
-**Needs:**
-- a receiver sampling at 2.4 MS/s or more, so that offsets up to ±1 MHz stay in band;
-- long IQ recordings;
-- ideally a GPS-disciplined reference.
-
-**Before the hardware:** the generator (§22.4) tests the whole method on synthetic aircraft whose true offsets and drift we know.
-
-**Status (2026-11-24):** the software is built and checked on the generator (`core/README.md`, *Transponder frequency study*):
-- `adsb-carrier` gives a per-message estimate (pulse-pattern-weighted ML fit, about 23 Hz at 2.4 MS/s and 20 dB SNR), with the Doppler from the decoded track;
-- `carrier-study.py` removes the receiver's error and drift and fits each aircraft's offset, drift and Allan deviation, grouped by category and type.
-
-Multipath turned out to be the largest error source. The real study waits for recordings from the lab receiver.
+Estimate carrier from the phase across decoded pulses, subtract line-of-sight Doppler and a separately calibrated receiver error, and measure each aircraft's offset, within-flight drift and repeatability across sessions. Synthetic truth checks the estimator. The November 30 capture and aircraft database join found a high-offset tail associated with operator in this sample. Transponder identities and fleet-wide stability remain open. Use longer captures and verify the clock, aircraft geometry and matching database revision. [Method and calibration](REPRODUCING.md#transponder-carrier-frequency-study-method) · [Measured fleet sample](core/README.md#transponder-frequency-study-readme_updatesmd-225)
 
 ### 22.6 Hardware and data we still need
 
-| Need | For |
+| Need | Experiment |
 |---|---|
-| Benchmark Linux host (≥ 8 cores, root, ideally Intel RDT) with a **hardware-timestamping NIC with AF_XDP zero-copy** (Intel i210/i226, X710 or E810), two if possible | Headline latency numbers, PTP, zero-copy AF_XDP, noisy-neighbor experiments |
-| **HamGeek ADI Pluto+ ADS-B receiver:** confirm live output and frequency-reference settings. [Receiver setup](SETUP.md#receiver-data) | Live ingest, acquisition timing, additional IQ captures and the frequency study |
-| **Optional RTL-SDR lab setup:** dongle and 1090 MHz antenna | Live `librtlsdr` and USB transfer-size sweep on the lab path |
-| **OpenSky Network research access** | Additional real traffic for decoder agreement and large replays |
-| **Exchange data:** Nasdaq ITCH 5.0 files or pcaps | Workstream J |
-
+| Paired IQ with capture metadata and antenna geometry | Relative delay, phase and gain calibration, beamforming and angle of arrival on held-out sessions |
+| Long captures plus documented, independently checked oscillator reference | Frequency offset, jitter and drift by aircraft and session. Include a stationary-point control when possible. |
+| Matching skyline clips with phone and recorder timestamp metadata | Camera pose, timestamp offset, visible aircraft associations and weather controls |
+| Original Spring 2025 UI source and revision | Demo integration using the professor's required interface |
+| Physical RTL-SDR and a NIC-capable benchmark host | Optional live-ingest and transport characterization |
 
 ### 22.7 Ideas from the discussion of 2026-12-02
 
-After seeing our first results on his IQ capture, Prof. Lariviere suggested several directions. They are listed here with a priority; the owners are proposals until each role agrees.
+The professor reported an eight-station Chicago ATSC pilot median of **−0.084 ppm**. The station estimates differed by up to 1.2 ppm, and the median varied by about 0.005 ppm between runs. These are capture-specific calibration observations. For the signed correction and reproducibility details see [ATSC receiver calibration](REPRODUCING.md#atsc-receiver-calibration).
 
-**Context we learned:**
-- **Receiver reference.** He measured the pilot tones of eight Chicago ATSC stations (Willis Tower and Hancock Center) on the Pluto+ RX2 input. The station estimates differed by up to 1.2 ppm, and their median of **−0.084 ppm** varied by about 0.005 ppm between runs. See the [ATSC receiver calibration](REPRODUCING.md#atsc-receiver-calibration) for the method and how the correction was used.
-- **Doppler** is already removed per message from each aircraft's decoded track (§22.5). At most about ±0.8 kHz at 500 mph, it cannot explain the +30 to +220 kHz offsets seen on part of the fleet.
-- **Hardware.** His dual-channel Pluto+ reads much worse on RX1 than on RX2, and boards sold under the same name differ in wiring (see the board list of the [tezuka_fw](https://github.com/F5OEO/tezuka_fw) firmware). We analyse captures only: we never suggest register or firmware changes for his radios.
-- **Receive only.** Nothing in this project transmits (see also §22.4, *Safety and legality*).
-
-| Item | Priority | Suggested owner | Size | Needs |
-|---|---|---|---|---|
-| **Aircraft database lookup:** ICAO address → registration, type, year built; group the frequency study by type, age and operator. **In review (Ryan, PR #42):** `fetch-aircraft-db.sh` (tar1090-db, worldwide), `carrier-study.py --aircraft-db`, operator from the decoded callsign. First result: the high-offset tail is mostly one operator (Southwest 19 of 22 aircraft), not older airframes (newer ones read slightly higher) | Must | Role 1/2 | S–M | none (public database, fetched, not committed) |
-| **Receiver calibration from ATSC. Correction documented:** the carrier study uses the reported −0.084 ppm (PR #42). The [method and study commands](REPRODUCING.md#atsc-receiver-calibration) are documented. Recalculating the calibration requires the individual pilot readings | Must | Role 1 | S | none |
-| **RX1 vs RX2 comparison** on a simultaneous two-channel capture: frames decoded on both channels matched one to one (as in A/B arbitration), the signal difference per frame, noise floor and response per channel; then the phase difference between channels per message against the bearing from the aircraft's reported position (a step toward coherent beamforming; needs the antenna spacing) | Should (time-critical: the board may be returned) | Role 1 | S–M | his two-channel capture |
-| **RF classification ("sigint"):** classify aircraft by type, class or age from their signal alone (carrier offset, drift, jitter, pulse shape, timing); flag an address whose RF signature changes | Should | Role 1 | M | the database item; the longer second capture |
-| **Track-aided detection:** for each tracked aircraft, predict the bits of its next messages (address, callsign, the high bits of its position) and its carrier frequency (type plus Doppler), and look for them below the normal detection threshold, as GNSS receivers do with known codes. Scored against readsb's frames we miss and an altitude/position oracle for false accepts | Should | Role 1 | M–L | none |
-| **Camera overlay:** calibrate each camera's orientation from landmarks matched to satellite imagery (multiple-view geometry, OpenCV), project ADS-B tracks into the video and label each aircraft with its ADS-B and RF parameters (§13.2) | Should | Role 4 (Philip interested) | M–L | camera footage or a stream |
-| **Trajectory prediction:** predict departures and arrivals at O'Hare and Midway (SIDs and STARs) from history, e.g. with an LSTM, against the Kalman cone as the baseline; the 5-day recorded capture is the training and test set | Could | Role 2/4 | M–L | none |
-| **Aircraft GNSS accuracy:** scatter of the reported positions of parked aircraft against their claimed accuracy (NACp), as a preview of the runway study planned for a later semester | Could | Role 2 | S | none |
-| **Contrail localisation:** estimate the height and motion of contrails from the cameras to place aircraft that do not broadcast ADS-B | Could (research) | Role 4 | L | cameras, winds aloft |
-| **Accelerated detection:** aircraft detection on the Alveo U55C with Vitis AI 2.5 (pre-built DPU, YOLO trained on COCO, which has an *airplane* class; U55C support ended in Vitis AI 3.0) | Could | Role 4 | M | access to the cards |
-| **Passive radar and beamforming** with the dual-channel reference (FM, ATSC, ADS-B echoes) | Later | — | L | the disciplined two-channel setup |
-
----
-
-*IE 421 High-Frequency Trading. Group 19 project extension, building on the Fall 2025 ADS-B Aircraft Tracking System. Advised by Professor David Lariviere.*
+The professor subsequently clarified that the dual-channel recordings use the second Pluto+ with equal-quality RX1 and RX2. See the [research tracker](PROFESSOR_FEEDBACK.md) for the paired-IQ analysis, frequency hypotheses, camera and UI work, and discussion-derived experiments.

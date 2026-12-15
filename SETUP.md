@@ -1,6 +1,10 @@
 # Team Setup Guide
 
-How to get the new low-latency code (`core/`) building and tested on your machine. For *what* we are building and *why*, see [README_UPDATES.md](README_UPDATES.md). For the technical details of each component, see [core/README.md](core/README.md).
+Build and test the Group 09 ADS-B analytics tools on your machine. The normal offline path uses a C++ build and Python scoring with recorded or generated IQ. MATLAB and live receiver hardware are optional for the corresponding experiments.
+
+- [Current analytics plan](README_UPDATES.md#current-analytics-plan) and [professor feedback tracker](PROFESSOR_FEEDBACK.md)
+- [Synthetic IQ and real capture procedures](REPRODUCING.md#synthetic-iq-demodulator-iq-live-ab-arbitration-carrier-frequency)
+- [MATLAB setup and comparisons](bench/matlab/README.md) and the [current browser map](ads/README.md)
 
 **Before you change anything, read [TEAM.md](TEAM.md):** who owns which role, what is left, and how changes reach `main` (a branch and a pull request that all three other teammates review; a reviewer merges, never the author).
 
@@ -17,7 +21,8 @@ Implemented, tested, and running in CI (details in [core/README.md](core/README.
 | CRC-24, Mode S / ADS-B decoder **and encoders**, CPR | `core/include/adsb/modes/` |
 | Beast protocol parser | `core/include/adsb/ingest/beast.hpp` |
 | `.adsbrec` recording format | `core/include/adsb/record/` |
-| Synthetic traffic generator (with ground truth) | `core/include/adsb/sim/`, tool `adsb-synth` |
+| Synthetic traffic and 1090 MHz IQ with truth | `core/include/adsb/sim/`, tools `adsb-synth` and `adsb-iqsynth` |
+| Offline IQ demodulation and frame scoring | `adsb-demod`, `core/scripts/iq-score.py`, `core/scripts/compare-iq.py` |
 | Track state engine + flat track table | `core/include/adsb/state/` |
 | Live Beast ingest from readsb (`adsb-live`), with reconnect and recording | `core/include/adsb/ingest/beast_tcp.hpp`, tool `adsb-live`, test `bench/live/` |
 | Replay (inline / two-thread pipeline), determinism check | `core/include/adsb/replay/`, tool `adsb-replay`, `core/scripts/check-determinism.sh` |
@@ -278,7 +283,7 @@ cmake --preset bench && cmake --build --preset bench -j
 ./build/bench/bench/adsb_bench
 ```
 
-Laptop and VM numbers are only indicative. **Latency numbers for the report come only from the Linux benchmark host** with isolated cores (README_UPDATES.md §11.3). Prepare that host with `tune-host.sh` (dry-run by default; `--apply` needs root and is undone with `--revert`):
+These are supporting infrastructure benchmarks. Use a quiet Linux benchmark host with isolated cores for production timing comparisons. The `tune-host.sh` dry run shows the pending configuration. Applying it requires root and `--revert` restores the prior configuration.
 
 ```bash
 ./scripts/tune-host.sh --dry-run --cpus 2-5
@@ -288,9 +293,9 @@ then pin the run, for example `taskset -c 2,3 ./build/bench/bench/adsb_bench` or
 
 ---
 
-## 9. Everyone: run the host check and share the output
+## 9. Check hardware capabilities
 
-This answers the Week 1 hardware questions (README_UPDATES.md §21) with data instead of guesses. Run it on every machine that might be a benchmark host, receiver, or camera node, including your laptop:
+Use the host inventory for optional live-receiver, camera-node and transport benchmark setups.
 
 ```bash
 ./scripts/check-host.sh
@@ -300,7 +305,7 @@ This answers the Week 1 hardware questions (README_UPDATES.md §21) with data in
 ./scripts/check-host.sh --json > host-$(hostname).json
 ```
 
-Post the JSON in the team channel. The things we most need to find:
+Include host capabilities with the experiment record. Transport and live-ingest experiments can use these setups.
 - a Linux machine with **≥ 8 physical cores**, **Intel RDT (`cat_l3`)**, and root access (benchmark host);
 - NICs reporting **`hw_timestamps=yes`** and **`af_xdp_zero_copy_driver=yes`** (wire-latency and kernel-bypass experiments);
 - a Raspberry Pi 5 with an RTL-SDR (`rtl_sdr` row).

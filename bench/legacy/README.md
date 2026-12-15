@@ -1,6 +1,6 @@
-# Before/After Benchmark: Fall 2025 vs. the New Pipeline
+# Historical Pipeline Benchmark Against Fall 2025
 
-Measures the Fall 2025 system as delivered (the "before") and the new pipeline end to end (the "after"), on the same synthetic traffic, frame by frame against ground truth (README_UPDATES.md §11.5). Results: [`bench/results/legacy-baseline/report.md`](../results/legacy-baseline/report.md).
+Measures the Fall 2025 system as delivered (the "before") and the new pipeline end to end (the "after"), on the same synthetic traffic, frame by frame against ground truth (README_UPDATES.md §11.5). See the [historical results](../results/legacy-baseline/report.md) and [current signal-recovery measures](../../README_UPDATES.md#current-analytics-plan).
 
 ```bash
 bench/legacy/run.sh                                   # full sweep: 50, 200, 1000, 3000 aircraft, 120 s each, both systems (~25 min)

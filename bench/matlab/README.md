@@ -1,9 +1,11 @@
-# MATLAB ADS-B receiver comparison
+# MATLAB ADS-B Receiver and RF Studies
 
 Use the C++ signal generator to produce one file per scenario. Each receiver
 sees the same samples, and the existing SigMF scorer supplies the ground truth.
 The MATLAB runner depends on a receiver callback, so it can also drive a
 different MATLAB or Simulink receiver without changing generation or scoring.
+
+MATLAB is optional for Group 09. The C++ generator, replay tools and core test suite run independently. A licensed MATLAB installation is needed to repeat these MATLAB experiments. The stock receiver adapter uses Communications Toolbox and the example files.
 
 The [receiver analysis](RECEIVER_ANALYSIS.md) attributes the measured gap by
 stage and tests alternate preamble gates and timing retries on the same IQ.
@@ -15,7 +17,7 @@ MathWorks provides a [Communications Toolbox ADS-B receiver example](https://www
 and a [packet-based ADS-B transceiver example](https://www.mathworks.com/help/soc/ug/ADSB.html).
 The receiver example accepts captured complex baseband and provides raw bits,
 CRC status and reception time. The transceiver example shows packet generation
-on SDR hardware. This harness uses the project's scenario generator for
+using a software model with a hardware deployment path. Its aircraft-count parameter sets a packet rate. This harness uses the project's scenario generator for
 multi-aircraft motion, propagation, overlapping replies and per-message truth.
 
 ## First comparison
@@ -214,3 +216,11 @@ In multipath, 38.6% of misses had an on-time candidate rejected by the parser.
 For weak signals, the next experiment should instrument peak selection and
 preamble validation separately. For multipath, test alternate sampling
 phases on failed candidates and track unmatched output and late copies.
+
+## Optional RF experiments
+
+The experimental MATLAB collision study fits a strong, CRC-verified DF17 waveform in original complex IQ and searches the residual for overlaps. The local pilot tested 54 collisions per condition. Across direct, two-ray, RF-compression and ADC-clipping conditions it added 41 matches to synthetic truth (30, 3, 8 and 0 respectively). None of the four comparisons added unmatched outputs over its baseline. The same trial added no readsb-matched frames on the two short real-capture clips. Keep cancellation opt-in while validating on more independent recordings.
+
+The collision and guarded DC-removal results are from a local prototype. A shared implementation can use Optimization Toolbox for waveform fitting, Fixed-Point Designer for the clipping control, DSP System Toolbox for DC correction, and Parallel Computing Toolbox for independent sweeps.
+
+For calibrated multi-channel experiments, the professor highlighted **Phased Array System Toolbox** for steering, array and channel models. Angle-of-arrival tests need phase-coherent IQ and known array geometry. The offline magnitude-combining comparison above is the baseline. See the [RF toolbox shortlist](../../PROFESSOR_FEEDBACK.md#matlab-rf-tools-from-the-screenshot).

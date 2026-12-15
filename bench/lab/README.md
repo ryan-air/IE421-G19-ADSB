@@ -1,6 +1,6 @@
 # Benchmark host suite
 
-`bench/lab/run.sh` runs every benchmark of the project on a Linux benchmark host in one command and puts all results into one directory, plus a `.tar.gz` of it to copy back. Laptop numbers in the docs are medians from a loaded machine. Their tails are unreliable (see `core/README.md`). This suite produces the numbers we report.
+`bench/lab/run.sh` bundles Linux host, replay and transport engineering benchmarks in one directory and a `.tar.gz` archive. Use a quiet host for repeatable timing tails. The [Group 09 analytics experiments](../../REPRODUCING.md#synthetic-iq-demodulator-iq-live-ab-arbitration-carrier-frequency) have separate synthetic-truth and paired-capture procedures.
 
 | Step | What it measures | Needs |
 |---|---|---|

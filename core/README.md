@@ -500,7 +500,7 @@ How far is each aircraft's transmitter from 1090 MHz, and how much does it drift
   - **Aircraft database** (`--aircraft-db`): registration, ICAO type code, year built and owner per aircraft from the public database `scripts/fetch-aircraft-db.sh` downloads (tar1090-db; not committed: no licence stated; `SOURCE.txt` records its SHA-256), plus each aircraft's callsign (adsb-carrier's `callsign` column) and the operator from it (SWA1234 → SWA; marked unchecked when there is no registration to compare, since a registration-shaped callsign such as HBA1 would read as an airline). Every aircraft is marked above, in or below the main group of offsets, and the report groups them by operator, type code and year built.
   - **Receiver drift** (`--rx-drift BIN_S`, a receiver warming up): alternating least squares with each aircraft's own offset and drift, and one receiver value per time bin. It is measured from t = 0, so a given or estimated ppm is the LO error at the start. The population's mean drift is taken as zero. Without receiver drift the option only adds noise.
   - **Per aircraft:** offset, drift with its standard error, residual spread, and Allan deviation at 1–50 s, of the offsets and of the residuals after the drift fit.
-  - **Groups:** by emitter category and by type (`--types`: a CSV, or `ads/aircraft-types-by-hex.json` for the FAA class of US registrations).
+  - **Groups:** by emitter category and by type (`--types`: a CSV, or `data/aircraft-types-by-hex.json` for the FAA class of US registrations).
   - **Ground truth:** `--truth` scores it all against the generator.
 
 [`scripts/check-carrier.sh`](scripts/check-carrier.sh) (CI job `iq`, 17 checks), generator scenarios:
@@ -543,7 +543,7 @@ On a real recording (an RTL-SDR at 2.4 MS/s; keep the gain below clipping):
 ```bash
 rtl_sdr -f 1090000000 -s 2400000 -g 30 -n 1440000000 capture.cu8     # 10 minutes
 core/build/release/tools/adsb-carrier capture.cu8 --format cu8 --rate 2.4e6 --receiver LAT,LON,ALT_M --out messages.csv
-python3 core/scripts/carrier-study.py messages.csv --rx-drift 10 --types ads/aircraft-types-by-hex.json --aircraft-out aircraft.csv
+python3 core/scripts/carrier-study.py messages.csv --rx-drift 10 --types data/aircraft-types-by-hex.json --aircraft-out aircraft.csv
 ```
 
 ### A/B line arbitration (Workstream B, README_UPDATES.md §6)

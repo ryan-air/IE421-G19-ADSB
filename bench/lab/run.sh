@@ -564,7 +564,7 @@ if share > 0.05:
 EOF2
   echo "## carrier-study.py (receiver ppm from the main group of aircraft, drift removed in 10 s bins)"
   local study=(python3 "$CORE/scripts/carrier-study.py" "$work/messages.csv" --rx-drift 10
-               --types "$ROOT/ads/aircraft-types-by-hex.json")
+               --types "$ROOT/data/aircraft-types-by-hex.json")
   "${study[@]}" --aircraft-out "$work/aircraft.csv" | tee "$work/study.txt"
   "${study[@]}" --json > "$work/study.json"
   ((KEEP_IQ)) || rm -f "$work/capture.sigmf-data"

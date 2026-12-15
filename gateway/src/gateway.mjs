@@ -1,9 +1,7 @@
 // The WebSocket gateway (README_UPDATES.md §10): subscribes to the track feed
 // with full gap recovery, keeps the book in memory, and pushes it to browsers
-// over WebSockets. It also serves the map (ads/; app.js takes the live feed
-// from /gateway/ws when it can load /gateway/gateway_protocol.mjs), and
-// answers the map's REST endpoints (/api/aircraft, trails, statistics) from
-// memory instead of Postgres.
+// over WebSockets. Group 05 serves the dashboard independently. The gateway
+// supplies track data, diagnostics and the browser feed client.
 //
 // Fan-out is conflated per client. Each client has a set of ICAO addresses
 // that changed since its last frame. A flush sends the current bytes of each
@@ -14,9 +12,9 @@
 // stuck for `stuckMs`. One slow browser therefore costs memory proportional to
 // the airspace, never to the message rate, and never delays other clients.
 
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
-import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { FrameFlags, FrameKind, encodeFrameHeader, toAircraft } from '../public/gateway_protocol.mjs';
@@ -33,21 +31,9 @@ const publicDir = resolve(here, '..', 'public');
 const kPositionBit = 1; // UpdateMask.kPosition
 const kDeleteEntryBytes = 16;
 
-const contentTypes = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json',
-  '.png': 'image/png',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-  '.glb': 'model/gltf-binary',
-};
-
 export const defaultGatewayOptions = Object.freeze({
   listen: { host: '127.0.0.1', port: 8080 },
-  mapDir: join(repoRoot, 'ads'),
+  aircraftTypesPath: join(repoRoot, 'data', 'aircraft-types-by-hex.json'),
   flushMs: 0, // 0: flush as soon as the current burst of datagrams is processed
   highWater: 0, // skip a client while more than this is unsent (0: until its last frame is taken by the kernel)
   stuckMs: 10_000,
@@ -60,7 +46,7 @@ export const defaultGatewayOptions = Object.freeze({
   predictionSliceMs: 4, // compute cones in slices of about this long, yielding to the feed in between
 });
 
-// The Fall 2025 server's history windows (ads/server.js), in event time.
+// The Fall 2025 server's history windows (archive/fall-2025/ads/server.js), in event time.
 const kConeHistoryMs = 120 * 60_000; // enriched: trails of the last 120 minutes
 const kCollisionHistoryMs = 10 * 60_000; // collisions: positions of the last 10 minutes
 const kCollisionActiveMs = 2 * 60_000; // collisions: aircraft seen in the last 2 minutes
@@ -131,8 +117,9 @@ export class Gateway {
   }
 
   loadAircraftTypes() {
+    if (!this.opts.aircraftTypesPath) return {};
     try {
-      return JSON.parse(readFileSync(join(this.opts.mapDir, 'aircraft-types-by-hex.json'), 'utf8'));
+      return JSON.parse(readFileSync(this.opts.aircraftTypesPath, 'utf8'));
     } catch {
       return {};
     }
@@ -515,7 +502,7 @@ export class Gateway {
     };
   }
 
-  // ---- Probability cones and collisions (ads/server.js, from memory) -------
+  // ---- Probability cones and collisions (archive/fall-2025/ads/server.js, from memory) -------
   //
   // The Fall 2025 server ran the Kalman filter over Postgres history against
   // Date.now(). Here the history is the in-memory trail and "now" is the
@@ -707,7 +694,7 @@ export class Gateway {
     const json = (code, body) => {
       const s = JSON.stringify(body);
       res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-      res.end(s);
+      res.end(req.method === 'HEAD' ? undefined : s);
     };
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, { allow: 'GET, HEAD' });
@@ -734,46 +721,17 @@ export class Gateway {
       }
       if (path === '/api/collisions/kalman') return this.collisions(url.searchParams).then((b) => json(200, b), (e) => json(500, { error: e.message }));
       if (path.startsWith('/api/')) return json(404, { error: 'not provided by the gateway' });
-      if (path.startsWith('/gateway/')) return this.serveFile(res, publicDir, path.slice('/gateway/'.length), req.method);
-      return this.serveFile(res, this.opts.mapDir, path === '/' ? 'index.html' : path.slice(1), req.method);
+      if (path === '/') {
+        return json(200, { service: 'adsb-gateway', websocket: '/gateway/ws', stats: '/gateway/stats', health: '/api/health' });
+      }
+      if (path === '/gateway/gateway_protocol.mjs' || path === '/gateway/live-feed.js') {
+        const body = readFileSync(join(publicDir, path.slice('/gateway/'.length)));
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' });
+        return res.end(req.method === 'HEAD' ? undefined : body);
+      }
+      return json(404, { error: 'not found' });
     } catch (e) {
       return json(500, { error: e.message });
     }
   }
-
-  // Static files, read-only, inside `root` only: no dotfiles (ads/.env holds
-  // the database password), no node_modules, known types only.
-  serveFile(res, root, rel, method) {
-    let decoded;
-    try {
-      decoded = decodeURIComponent(rel);
-    } catch {
-      decoded = null;
-    }
-    const type = decoded === null ? undefined : contentTypes[extname(decoded).toLowerCase()];
-    const full = decoded === null ? '' : normalize(join(root, decoded));
-    const segments = decoded === null ? [] : decoded.split(/[\\/]/);
-    const allowed =
-      decoded !== null &&
-      type !== undefined &&
-      !decoded.includes('\0') &&
-      (full === root || full.startsWith(root.endsWith(sep) ? root : root + sep)) &&
-      !segments.some((s) => s.startsWith('.') || s === 'node_modules');
-    let body = null;
-    if (allowed) {
-      try {
-        if (statSync(full).isFile()) body = readFileSync(full);
-      } catch {
-        body = null;
-      }
-    }
-    if (body === null) {
-      res.writeHead(404, { 'content-type': 'text/plain' });
-      res.end('not found');
-      return;
-    }
-    res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache' });
-    res.end(method === 'HEAD' ? undefined : body);
-  }
 }
-

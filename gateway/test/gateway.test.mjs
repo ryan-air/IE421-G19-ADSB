@@ -4,7 +4,7 @@
 // book, through loss, restarts, late joins and slow clients.
 
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -42,19 +42,12 @@ function randomTraffic(n, { seed = 1, icaos = 50, deletes = 0.1, ts0 = 0 } = {})
 
 async function setup({ pubOpts = {}, gwOpts = {}, loss = {}, core = {} } = {}) {
   const pub = await new NetPublisher(S1, pubOpts).open();
-  // base/map is served; base/secret.json and base/map/.hidden.json must never be.
-  const base = mkdtempSync(join(tmpdir(), 'gw-map-'));
-  const mapDir = join(base, 'map');
-  mkdirSync(mapDir);
-  writeFileSync(join(base, 'secret.json'), '{"secret":1}');
-  writeFileSync(join(mapDir, '.hidden.json'), '{"secret":2}');
-  writeFileSync(join(mapDir, 'index.html'), '<html><body><script src="app.js"></script>\n</body></html>');
-  writeFileSync(join(mapDir, 'app.js'), 'console.log(1)');
-  writeFileSync(join(mapDir, '.env'), 'DATABASE_URL=secret');
-  writeFileSync(join(mapDir, 'aircraft-types-by-hex.json'), JSON.stringify({ '400001': 6 }));
+  const base = mkdtempSync(join(tmpdir(), 'gw-types-'));
+  const aircraftTypesPath = join(base, 'types.json');
+  writeFileSync(aircraftTypesPath, JSON.stringify({ '400001': 6 }));
   const gw = new Gateway({
     listen: { host: '127.0.0.1', port: 0 },
-    mapDir,
+    aircraftTypesPath,
     clockHelper: null,
     statusMs: 50,
     ...gwOpts,
@@ -75,7 +68,7 @@ async function setup({ pubOpts = {}, gwOpts = {}, loss = {}, core = {} } = {}) {
     pub.close();
     rmSync(base, { recursive: true, force: true });
   };
-  return { pub, gw, port, mapDir, cleanup };
+  return { pub, gw, port, cleanup };
 }
 
 // A browser stand-in on Node's WebSocket client.
@@ -410,7 +403,7 @@ test('Fall 2025 REST endpoints are served from memory', async () => {
     const heli = ac.aircraft.find((a) => a.hex === '400001');
     assert.equal(heli.flight, 'HELI1');
     assert.equal(heli.altitude, 1300);
-    assert.equal(heli.type, 6, 'aircraft type from the map directory');
+    assert.equal(heli.type, 6, 'aircraft type from the configured lookup');
     assert.ok(Number.isInteger(heli.seen));
     const trail = JSON.parse((await get(port, '/api/aircraft/400001/trail?limit=10')).body);
     assert.equal(trail.count, 2);
@@ -440,24 +433,36 @@ test('Fall 2025 REST endpoints are served from memory', async () => {
   }
 });
 
-test('static files: served as they are, dotfiles and traversal refused', async () => {
-  const { port, cleanup } = await setup();
-  try {
-    const index = await get(port, '/');
-    assert.equal(index.status, 200);
-    // The page is served unchanged: app.js itself takes the live feed.
-    assert.doesNotMatch(index.body, /map-shim/);
-    assert.equal((await get(port, '/app.js')).status, 200);
-    assert.equal((await get(port, '/gateway/map-shim.js')).status, 404);
-    assert.equal((await get(port, '/gateway/gateway_protocol.mjs')).status, 200);
-    // Each target exists and has a served file type, so only the path rules stop it.
-    for (const bad of ['/.env', '/%2eenv', '/.hidden.json', '/%2ehidden.json', '/../secret.json', '/%2e%2e/secret.json', '/..%2fsecret.json', '/%2e%2e%5csecret.json', '/x.exe', '/%E0%A4%A']) {
-      assert.equal((await get(port, bad)).status, 404, bad);
-    }
-    assert.equal((await get(port, '/', 'POST')).status, 405);
-    assert.equal((await get(port, '/', 'HEAD')).status, 200);
-  } finally {
-    await cleanup();
+test('gateway exposes data and shared scripts without serving a dashboard or arbitrary files', () => {
+  const gw = new Gateway();
+  assert.ok(Object.keys(gw.aircraftTypes).length > 0);
+  function request(url, method = 'GET') {
+    const result = {};
+    gw.onHttp({ url, method }, {
+      writeHead(status, headers) { Object.assign(result, { status, headers }); },
+      end(body) { result.body = body; },
+    });
+    return result;
   }
+  const root = request('/');
+  assert.equal(root.status, 200);
+  assert.equal(root.headers['content-type'], 'application/json');
+  assert.equal(JSON.parse(root.body).websocket, '/gateway/ws');
+  assert.equal(request('/api/health').status, 200);
+  assert.equal(request('/api/aircraft').status, 200);
+  for (const path of ['/gateway/gateway_protocol.mjs', '/gateway/live-feed.js']) {
+    const script = request(path);
+    assert.equal(script.status, 200);
+    assert.match(script.headers['content-type'], /javascript/);
+    assert.equal(request(path, 'HEAD').body, undefined);
+  }
+  for (const path of ['/index.html', '/3d.html', '/app.js', '/cesium-app.js', '/styles.css', '/live-feed.js',
+    '/archive/fall-2025/ads/index.html', '/gateway/../ads/index.html', '/gateway/map-shim.js', '/gateway/.env',
+    '/aircraft-types-by-hex.json', '/.env', '/%2eenv', '/.hidden.json', '/%2ehidden.json', '/../secret.json',
+    '/%2e%2e/secret.json', '/..%2fsecret.json', '/%2e%2e%5csecret.json', '/x.exe', '/%E0%A4%A']) {
+    assert.equal(request(path).status, 404, path);
+  }
+  assert.equal(request('/', 'POST').status, 405);
+  assert.equal(request('/', 'HEAD').status, 200);
+  assert.equal(request('/', 'HEAD').body, undefined);
 });
-

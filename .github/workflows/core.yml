@@ -5,7 +5,9 @@ on:
     paths:
       - "core/**"
       - "gateway/**"
-      - "ads/**"
+      - "data/aircraft-types-by-hex.json"
+      - "archive/fall-2025/ads/kalman-filter.js"
+      - "archive/fall-2025/ads/probability-cone.js"
       - "protocol/**"
       - "spec/**"
       - "bench/**"
@@ -14,7 +16,9 @@ on:
     paths:
       - "core/**"
       - "gateway/**"
-      - "ads/**"
+      - "data/aircraft-types-by-hex.json"
+      - "archive/fall-2025/ads/kalman-filter.js"
+      - "archive/fall-2025/ads/probability-cone.js"
       - "protocol/**"
       - "spec/**"
       - "bench/**"

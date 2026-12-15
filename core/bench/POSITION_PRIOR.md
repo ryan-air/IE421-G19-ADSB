@@ -202,7 +202,7 @@ repair gate awaits validation on exact payload recovery.
   with the original ICAO and evaluates the score read-only. CRC-clean airborne
   CPR and TC19 are the observation sources. Repaired frames supply neither.
 
-The browser probability cone in `ads/kalman-filter.js` uses a six-state
+The browser probability cone in `archive/fall-2025/ads/kalman-filter.js` uses a six-state
 Kalman model with a fixed per-step process covariance. The receiver model
 uses short, irregular sample-clock intervals and needs covariance that
 scales with the interval.

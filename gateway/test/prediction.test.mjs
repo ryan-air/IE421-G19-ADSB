@@ -1,5 +1,5 @@
 // Probability cones and Kalman collisions (src/prediction.mjs) against the
-// Fall 2025 originals (ads/kalman-filter.js, ads/probability-cone.js), and
+// Fall 2025 originals (archive/fall-2025/ads/kalman-filter.js, archive/fall-2025/ads/probability-cone.js), and
 // served by the gateway from its own trails in the feed's event time.
 //
 // The originals need mathjs, which the repository does not install. They take
@@ -9,10 +9,7 @@
 // specialised per axis; with the same inputs it must produce the same numbers.
 
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import http from 'node:http';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { Gateway } from '../src/gateway.mjs';
@@ -106,7 +103,7 @@ const mathShim = {
   flatten: (m) => ({ toArray: () => asRows(m).flat() }),
 };
 globalThis.window = { math: mathShim };
-const original = await import('../../ads/probability-cone.js');
+const original = await import('../../archive/fall-2025/ads/probability-cone.js');
 
 // The originals read Date.now(); the port takes "now" as an argument.
 function atTime(nowMs, fn) {
@@ -274,11 +271,9 @@ function get(port, path) {
 
 async function gatewayWith(gwOpts = {}) {
   const pub = await new NetPublisher(S1).open();
-  const base = mkdtempSync(join(tmpdir(), 'gw-cones-'));
-  mkdirSync(join(base, 'map'));
   const gw = new Gateway({
     listen: { host: '127.0.0.1', port: 0 },
-    mapDir: join(base, 'map'),
+    aircraftTypesPath: null,
     clockHelper: null,
     statusMs: 50,
     ...gwOpts,
@@ -289,7 +284,6 @@ async function gatewayWith(gwOpts = {}) {
   const cleanup = async () => {
     await gw.stop().catch(() => {});
     pub.close();
-    rmSync(base, { recursive: true, force: true });
   };
   return { pub, gw, port: gw.address().port, cleanup };
 }

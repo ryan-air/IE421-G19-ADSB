@@ -149,8 +149,6 @@ index = replaceOnce(index, '<script src="config-fetch.js"></script>',
     <script src="track-adapter.js"></script>
     <script src="config-fetch.js"></script>`);
 const server = replaceOnce(await load('server.js'), 'app.listen(PORT, () => {', "app.listen(PORT, '127.0.0.1', () => {");
-const feed = await readFile(new URL('../../ads/live-feed.js', import.meta.url), 'utf8');
-const adjustedFeed = replaceOnce(feed, 'new WebSocket(`', 'new WebSocket(opts.websocketUrl ?? `');
 const modelDir = await realpath(join(source, 'public/models'));
 const dependencies = await realpath(join(source, 'node_modules'));
 const stage = resolve(destination);
@@ -166,7 +164,7 @@ await cp(new URL('../../gateway/public/gateway_protocol.mjs', import.meta.url),
 await writeFile(join(stage, 'server.js'), server);
 await writeFile(join(stage, 'public/index.html'), index);
 await writeFile(join(stage, 'public/atc_collision_tracker.js'), renderer);
-await writeFile(join(stage, 'public/live-feed.js'), adjustedFeed);
+await cp(new URL('../../gateway/public/live-feed.js', import.meta.url), join(stage, 'public/live-feed.js'));
 await writeFile(join(stage, 'public/gateway-address.js'),
   'window.group05Gateway = ' + JSON.stringify(url.href) + ';\nwindow.group05Types = ' + JSON.stringify(types) + ';\n');
 const hash = createHash('sha256').update(await load('public/atc_collision_tracker.js')).digest('hex');

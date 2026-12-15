@@ -29,7 +29,7 @@ Synthetic IQ with known truth ──────────────┴─�
 | Aligned offline diversity | Four synthetic scenes rose from 968 to 1,330 truth matches out of 6,910 with zero unmatched outputs. On three real 10 s windows, C++ and MATLAB agreed on 375 additions to the C++ A/B union, 212 of them absent from all individual-channel decodes by either receiver. [Method and controls](REPRODUCING.md#offline-ab-iq-diversity) |
 | Transponder frequency | The first calibrated capture had a high-offset tail of 30 among 105 aircraft with at least 100 messages each. A later database join found an operator association on the same capture. Transponder models and the cause of the offset remain unknown. [Carrier study](core/README.md#transponder-frequency-study-readme_updatesmd-225) |
 
-The December 9 skyline pilot produced 115 RF tracks with position fixes from one paired IQ window. Video offset and aircraft identification in the imagery are still provisional. The required demo interface is **the previous group's Spring 2025 UI**. See the [UI baseline and integration status](ads/README.md#spring-2025-demo-baseline).
+The December 9 skyline pilot produced 115 RF tracks with position fixes from one paired IQ window. Video offset and aircraft identification in the imagery are still provisional. The [Spring 2025 Group 05 dashboard](bench/group05/README.md#launch) is the active aircraft tracker.
 
 ## Get started
 
@@ -57,7 +57,7 @@ python3 core/scripts/iq-score.py core/build/analytics-demo/scene.sigmf-meta \
   core/build/analytics-demo/scene.beast
 ```
 
-For recorded IQ, follow the [readsb comparison](REPRODUCING.md#real-iq-demodulator-comparison) and the [capture receiver notes](SETUP.md#receiver-data). For recorded or synthetic tracks in the current browser map, use the [gateway quick start](gateway/README.md#quick-start).
+For recorded IQ, follow the [readsb comparison](REPRODUCING.md#real-iq-demodulator-comparison) and the [capture receiver notes](SETUP.md#receiver-data). For live or replayed tracks, [launch the Group 05 dashboard](bench/group05/README.md#launch) on port 8001. The [gateway](gateway/README.md#quick-start) supplies the feed and diagnostics on port 8080.
 
 ## Project documentation
 
@@ -70,8 +70,8 @@ For recorded IQ, follow the [readsb comparison](REPRODUCING.md#real-iq-demodulat
 | [Team roles and workflow](TEAM.md) | Ownership, review, and squash merges |
 | [Project report](REPORT.md) | Analytics findings, limitations, and supporting engineering measurements |
 | [Core](core/README.md), [MATLAB](bench/matlab/README.md), [decoder cross-check](bench/crosscheck/README.md) | Generation, demodulation, calibration, tracking, and independent comparisons |
-| [Web map](ads/README.md), [gateway](gateway/README.md), [protocol](protocol/feed_spec.md), [verification models](spec/README.md) | Track display and feed infrastructure |
+| [Group 05 dashboard](bench/group05/README.md), [gateway](gateway/README.md), [protocol](protocol/feed_spec.md), [verification models](spec/README.md) | Track display and feed infrastructure |
 
 ## History and reuse
 
-The repository retains its original `IE421-G19-ADSB` name. **Group 19** is the previous Fall 2025 team, whose [README](FALL2025_README.md), [report](PROJECT_REPORT.md), and [benchmark baseline](bench/results/legacy-baseline/README.md) document the inherited system. For provenance and licensing see [NOTICE](NOTICE) and [Apache License 2.0](LICENSE).
+The repository retains its original `IE421-G19-ADSB` name. **Group 19** is the previous Fall 2025 team, whose [archived UI](archive/fall-2025/README.md), [README](FALL2025_README.md), [report](PROJECT_REPORT.md), and [benchmark baseline](bench/results/legacy-baseline/README.md) document the inherited system. For provenance and licensing see [NOTICE](NOTICE) and [Apache License 2.0](LICENSE).

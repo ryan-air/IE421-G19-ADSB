@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // adsb-gateway: subscribe to the track feed and serve it to browsers over
-// WebSockets, together with the Fall 2025 map (gateway/README.md).
+// WebSockets. Launch the Group 05 dashboard separately.
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { Gateway, defaultGatewayOptions, repoRoot } from '../src/gateway.mjs';
+import { Gateway, repoRoot } from '../src/gateway.mjs';
 import { parseEndpoint } from '../src/feed_client.mjs';
 
 const usage = `usage: adsb-gateway [options]
@@ -14,7 +14,7 @@ const usage = `usage: adsb-gateway [options]
   --retransmit HOST:PORT  retransmit server (default 127.0.0.1:41901)
   --snapshot HOST:PORT    snapshot server (default 127.0.0.1:41902)
   --listen HOST:PORT      HTTP + WebSocket address (default 127.0.0.1:8080)
-  --map-dir DIR           Fall 2025 map to serve (default: <repo>/ads)
+  --aircraft-types FILE   aircraft type lookup (default: data/aircraft-types-by-hex.json)
   --flush-ms N            batch WebSocket frames for N ms (default 0: send as soon as possible)
   --high-water BYTES      skip a client with more than this unsent (default 0: write a frame only
                           once the previous one is in the kernel, so slow clients get batched frames)
@@ -51,7 +51,7 @@ for (let i = 0; i < args.length; i++) {
     case '--retransmit': opt.retransmit = parseEndpoint(val()); break;
     case '--snapshot': opt.snapshot = parseEndpoint(val()); break;
     case '--listen': opt.listen = parseEndpoint(val()); break;
-    case '--map-dir': opt.mapDir = val(); break;
+    case '--aircraft-types': opt.aircraftTypesPath = val(); break;
     case '--flush-ms': opt.flushMs = Number(val()); break;
     case '--high-water': opt.highWater = Number(val()); break;
     case '--stuck-ms': opt.stuckMs = Number(val()); break;
@@ -103,7 +103,7 @@ const feedOptions = {
 
 const gw = new Gateway({
   ...(opt.listen && { listen: opt.listen }),
-  ...(opt.mapDir && { mapDir: opt.mapDir }),
+  ...(opt.aircraftTypesPath && { aircraftTypesPath: opt.aircraftTypesPath }),
   ...(opt.flushMs !== undefined && { flushMs: opt.flushMs }),
   ...(opt.highWater !== undefined && { highWater: opt.highWater }),
   ...(opt.stuckMs !== undefined && { stuckMs: opt.stuckMs }),
@@ -126,7 +126,7 @@ try {
 const addr = gw.address();
 const cfg = gw.feed.opts;
 log(`feed ${cfg.feed.host}:${cfg.feed.port}  retransmit ${cfg.retransmit.host}:${cfg.retransmit.port}  snapshot ${cfg.snapshot.host}:${cfg.snapshot.port}`);
-log(`map  http://${addr.address}:${addr.port}/   websocket ws://${addr.address}:${addr.port}/gateway/ws   stats /gateway/stats`);
+log(`gateway  http://${addr.address}:${addr.port}/   websocket ws://${addr.address}:${addr.port}/gateway/ws   stats /gateway/stats`);
 const ck = gw.clock.describe();
 log(ck.calibrated ? `clock offset to publisher ${ck.offset_ns} ns (±${ck.uncertainty_ns} ns) via ${clockHelper}` : 'clock: uncalibrated (no adsb-clock helper)');
 

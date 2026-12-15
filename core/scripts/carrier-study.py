@@ -49,7 +49,7 @@ drift, b tau / sqrt 2) and of the residuals after the drift fit
 (adev_detrended_*). Grouped by emitter
 category (from the aircraft's identification messages) and, with
 --types, by aircraft type: a CSV icao,type[,...] (e.g. from a public aircraft
-database), or ads/aircraft-types-by-hex.json (US registrations -> FAA
+database), or data/aircraft-types-by-hex.json (US registrations -> FAA
 aircraft class: fixed-single, fixed-multi, rotorcraft, ...).
 
 --aircraft-db: an aircraft database in tar1090-db's layout (fetch it with
@@ -90,7 +90,7 @@ import re
 import sys
 
 FC = 1090e6
-# FAA aircraft registry TYPE-ACFT codes (ads/aircraft-types-by-hex.json).
+# FAA aircraft registry TYPE-ACFT codes (data/aircraft-types-by-hex.json).
 FAA_TYPE_ACFT = {"1": "glider", "2": "balloon", "3": "blimp", "4": "fixed-single", "5": "fixed-multi",
                  "6": "rotorcraft", "7": "weight-shift", "8": "powered-parachute", "9": "gyroplane",
                  "H": "hybrid-lift", "O": "other"}
@@ -363,7 +363,7 @@ def main():
     ap.add_argument("--min-coherence", type=float, default=0.9)
     ap.add_argument("--max-sigma", type=float, default=300.0)
     ap.add_argument("--min-messages", type=int, default=20, help="per aircraft, for the per-aircraft table")
-    ap.add_argument("--types", help="CSV icao,type[,...] or ads/aircraft-types-by-hex.json, for grouping by type")
+    ap.add_argument("--types", help="CSV icao,type[,...] or data/aircraft-types-by-hex.json, for grouping by type")
     ap.add_argument("--aircraft-db", help="aircraft database (tar1090-db CSV, see scripts/fetch-aircraft-db.sh): "
                     "adds registration, type code, year built and owner, and groups by them")
     ap.add_argument("--aircraft-out", help="write the per-aircraft table as CSV")
@@ -501,7 +501,7 @@ def main():
 
     types = {}
     if args.types and args.types.endswith(".json"):
-        # ads/aircraft-types-by-hex.json: ICAO -> FAA registry TYPE-ACFT code.
+        # data/aircraft-types-by-hex.json: ICAO -> FAA registry TYPE-ACFT code.
         with open(args.types) as f:
             for k, v in json.load(f).items():
                 types[k.upper()] = FAA_TYPE_ACFT.get(str(v), str(v))

@@ -32,7 +32,7 @@ Group 09 studies how many valid aircraft signals can be recovered from recorded 
 | Synthetic recovery | Match exact bytes and arrival time to SigMF truth. Report wrong payloads, misses and clock error alongside gain. [Generator](REPRODUCING.md#synthetic-iq-generator) |
 | Real IQ | A readsb match, a companion antenna match and cross-decoder agreement on one waveform have different evidentiary value. Keep the unverified additions visible. [Single-channel](REPRODUCING.md#november-30-real-iq-results) · [Paired capture](REPRODUCING.md#december-8-paired-capture) |
 | Carrier and direction | Separate range-rate Doppler from receiver oscillator error and aircraft offset. Measure calibrated phase against known bearings before interpreting angle of arrival. [Frequency study](REPRODUCING.md#transponder-carrier-frequency-study-method) · [Research tracker](PROFESSOR_FEEDBACK.md#2-dual-rx-beamforming-and-rf-hardware) |
-| Skyline | Use independently visible passes to validate time and pixel association after calibrating camera pose. The Spring 2025 interface remains the required demo baseline. [Pilot](REPRODUCING.md#december-9-skyline-pilot) · [UI](ads/README.md#spring-2025-demo-baseline) |
+| Skyline | Use independently visible passes to validate time and pixel association after calibrating camera pose. The Spring 2025 interface remains the required demo baseline. [Pilot](REPRODUCING.md#december-9-skyline-pilot) · [UI](bench/group05/README.md#launch) |
 
 ## 2. Motivation
 
@@ -126,7 +126,7 @@ receiver software ──Beast TCP─────────▶ adsb-live: decod
                                               │  + optional conflated feed (--conflate)
                                               ▼
                        subscribers (C++ adsb-feed-cli, shared-memory readers)
-                       adsb-gateway (Node) ──WebSocket, conflated per client──▶ 2D map and 3D globe (ads/)
+                       adsb-gateway (Node) ──WebSocket, conflated per client──▶ Spring 2025 Group 05 dashboard
 ```
 
 Topics to cover:
@@ -293,15 +293,15 @@ through Group 24's Parquet and PostgreSQL tools on a disposable database.
 The GUI consumes the track feed and Group 24 provides the archival path.
 [Group 05 integration and provenance](bench/group05/README.md)
 
-The December 9 RF pilot produced 115 tracks with positions. Initial alignment by recording start is provisional. Verify phone and recorder timestamps, calibrate camera pose with landmark correspondences, and use independently labeled aircraft passes to score temporal and pixel error. The demo baseline is the prior Spring 2025 UI. [Pilot](REPRODUCING.md#december-9-skyline-pilot) · [UI status](ads/README.md#spring-2025-demo-baseline)
+The December 9 RF pilot produced 115 tracks with positions. Initial alignment by recording start is provisional. Verify phone and recorder timestamps, calibrate camera pose with landmark correspondences, and use independently labeled aircraft passes to score temporal and pixel error. The demo baseline is the prior Spring 2025 UI. [Pilot](REPRODUCING.md#december-9-skyline-pilot) · [UI status](bench/group05/README.md#launch)
 
 ### 6.11 Workstream J: Nasdaq ITCH 5.0 L3 book
 
 Not started. Planned (README_UPDATES.md §14): a full-day ITCH file through our MoldUDP64 stack, book invariants, ≥ 20 M msg/s per core. Needs only public sample files.
 
-### 6.12 Web: gateway, 2D map and 3D globe
+### 6.12 Web gateway and Group 05 dashboard
 
-**Built.** `gateway/` (Node 22, no dependencies): JS port of the subscriber, per-client conflated fan-out with credit flow control, the Fall 2025 REST API from memory. The Fall 2025 map (`ads/`) kept and extended: both the 2D map and the 3D globe take the live feed through `ads/live-feed.js`. Source: gateway/README.md.
+The [gateway](gateway/README.md) streams tracks to the [Spring 2025 Group 05 dashboard](bench/group05/README.md#launch) over WebSockets and serves the existing REST API from memory. The [Fall 2025 UI](archive/fall-2025/README.md) is archived. The historical browser timing below applies to the retired map.
 
 **Verified.** Node tests (subscriber rules and simulation, WebSocket framing, fan-out, flow control, `live-feed.js` against a real gateway); `check-gateway.sh` (26 checks, CI job `gateway`); mutation testing (30/31).
 
@@ -310,10 +310,10 @@ Not started. Planned (README_UPDATES.md §14): a full-day ITCH file through our 
 | Publish → gateway book | p50 40 µs | Laptop | gateway/README.md |
 | Publish → WebSocket client (Node) | p50 95 µs, p99 about 2 ms | Laptop | gateway/README.md |
 | Slow client (3 ms per frame), window 8 vs no flow control | p50 19–25 ms vs > 1 s behind (max 18.6 s) | Laptop | gateway/README.md |
-| Map, 150 aircraft | markers 0 m from the latest position, one render 8 ms | Laptop | gateway/README.md |
+| Archived map, 150 aircraft | markers 0 m from the latest position, one render 8 ms | Laptop | gateway/README.md |
 | Render to pixels, frame rate | `TODO (benchmark host)`: not measured | | |
 
-**Limitations.** No TLS or authentication; no Postgres history in the gateway (cones and collisions use its 200-point trails); tiles need internet access.
+**Limitations.** No TLS or authentication; no Postgres history in the gateway (cones and collisions use its 200-point trails); the staged viewer can use bundled imagery.
 
 ## 7. Measurement
 
@@ -446,7 +446,7 @@ These are the earlier engineering milestones from README_UPDATES.md §19. The [c
 | 1. Generate a controlled scene | Create seeded IQ with multiple aircraft, overlapping replies and Doppler. Show the associated SigMF truth. | [Generator quick start](README.md#get-started) |
 | 2. Recover frames from noisy IQ | Compare a baseline with one isolated improvement. Show matched, missed, unverified and false outputs with the input and reference clearly labeled. | [Single-channel comparison](REPRODUCING.md#real-iq-demodulator-comparison) |
 | 3. Use the two receivers | Show how independent channels hear different frames, then quantify the extra contribution from aligned magnitude diversity. | [Paired capture](REPRODUCING.md#december-8-paired-capture) · [Diversity](REPRODUCING.md#offline-ab-iq-diversity) |
-| 4. Show aircraft in the skyline | Use a verified video interval and the Spring 2025 UI. Associate observed aircraft with tracks and show RF parameters, timing uncertainty and match confidence. | [Skyline pilot](REPRODUCING.md#december-9-skyline-pilot) · [Required UI baseline](ads/README.md#spring-2025-demo-baseline) |
+| 4. Show aircraft in the skyline | Use a verified video interval and the Spring 2025 UI. Associate observed aircraft with tracks and show RF parameters, timing uncertainty and match confidence. | [Skyline pilot](REPRODUCING.md#december-9-skyline-pilot) · [Required UI baseline](bench/group05/README.md#launch) |
 
 Use a clear, isolated pass with independent visual confirmation before presenting camera alignment as measured. The RF track replay can be shown while the camera and Spring UI stages are pending.
 

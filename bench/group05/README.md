@@ -1,5 +1,10 @@
 # Spring 2025 Group 05 GUI integration
 
+This is the project’s aircraft dashboard. Open [the viewer](http://127.0.0.1:8001/)
+after [launch](#launch). The gateway on port 8080 supplies the track feed and
+API. The viewer stages its browser client from `gateway/public/` and runs
+independently of the archived Fall 2025 maps.
+
 Group 05's active demo is the Cesium **ATC Collision Tracker**, with the
 conflict panel, yellow prediction cones, and aircraft type filter. Its Express
 `server.js` serves `public/index.html`, the Cesium package and `/config`.

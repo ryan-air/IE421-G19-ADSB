@@ -1,5 +1,5 @@
 // Probability cones and the Kalman collision check of the Fall 2025 map
-// (ads/kalman-filter.js, ads/probability-cone.js), ported for the gateway.
+// (archive/fall-2025/ads/kalman-filter.js, archive/fall-2025/ads/probability-cone.js), ported for the gateway.
 //
 // The originals need mathjs (an npm package) and read Date.now(); the gateway
 // has no dependencies and works in the feed's event time. The algorithm is the
@@ -18,7 +18,7 @@
 // modules with a plain matrix library and compares). A cone costs about 220
 // filter steps of a few multiplications instead of 6x6 matrix products.
 
-// ---- Coordinates (verbatim from ads/kalman-filter.js) ----------------------
+// ---- Coordinates (verbatim from archive/fall-2025/ads/kalman-filter.js) ----------------------
 
 const WGS84_A = 6378137.0; // semi-major axis (m)
 const WGS84_E2 = 0.00669437999014; // first eccentricity squared

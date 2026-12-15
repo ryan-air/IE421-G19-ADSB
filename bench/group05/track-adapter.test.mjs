@@ -37,6 +37,17 @@ test('preserve source units, reference, full precision event time and identity',
   assert.equal(a.eventNs, '1797357600123456789');
 });
 
+test('filter classes come from the transmitted emitter category', () => {
+  const u = frame();
+  for (const [category, expected] of [[0xA1, 'Light Aircraft'], [0xA5, 'Heavy (ADS-B)'],
+                                     [0xA7, 'Rotary Wing'], [0xB1, 'Unknown'], [0, 'Unknown']]) {
+    u[52] = category;
+    const a = convert(aircraft, u);
+    assert.equal(a.emitterCategory, category || null);
+    assert.equal(a.emitterClass, expected);
+  }
+});
+
 test('withhold invalid positions and retain missing kinematics as null', () => {
   const u = frame();
   const v = new DataView(u.buffer);

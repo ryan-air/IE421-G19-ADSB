@@ -108,6 +108,11 @@ only to the Group 09 gateway.
   kinematics suppress the cone and conflict inputs for that track. The
   original renderer plots both pressure and GNSS altitude as height after
   converting feet to metres. Preserve the source reference for interpretation.
+- The aircraft filter uses the broadcast ADS-B emitter category from the
+  TrackUpdate. This supports light, small, large, heavy and rotary-wing
+  filtering without a registry. Unclassified emitters can be selected as
+  Unknown. Exact model, jet/propeller and military classification need
+  additional type data.
 - The existing feed client applies snapshots and track deletes, and the
   adapter removes expired or evicted entities and cones. Feed status is
   displayed in the GUI. Group 05's optional anomaly service and simulation

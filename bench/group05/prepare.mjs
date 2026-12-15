@@ -45,8 +45,11 @@ window.group05Tracks.connect(tracks => {
   detectCollisions();
   viewer.scene.requestRender();
 });`);
+renderer = replaceOnce(renderer, 'const type = getAircraftCategory(ac.icaoType);', 'const type = ac.emitterClass;');
 renderer = replaceOnce(renderer, 'const isVisible = selectedTypes.has(type);',
-  'const isVisible = selectedTypes.has(type) || (type === "Unknown" && selectedTypes.has("Show All"));');
+  'const isVisible = selectedTypes.has("Show All") || selectedTypes.has(type);');
+renderer = replaceOnce(renderer, '    // If "Show All" is selected, select all options\n    Array.from(typeFilterSelect.options).forEach(opt => opt.selected = true);\n    selectedTypes = new Set(Array.from(typeFilterSelect.options).map(opt => opt.value));',
+  '    selectedTypes = new Set(["Show All"]);');
 renderer = replaceOnce(renderer, 'new Set(["Large Jet",', 'new Set(["Show All", "Large Jet",');
 renderer = replaceOnce(renderer, 'const future = predictFuturePosition(ac);', 'const moving = canPredict(ac);\n    const future = moving ? predictFuturePosition(ac) : pos;');
 renderer = replaceOnce(renderer, 'const velECEF  = getVelocityMeterSec(ac);',
@@ -71,6 +74,10 @@ renderer = replaceOnce(renderer, 'const coneId = ac.hex + "_cone";',
       continue;
     }`);
 renderer = replaceOnce(renderer, 'const grid = buildGrid(aircraftStates);', 'const grid = buildGrid(aircraftStates.filter(canPredict));');
+renderer = replaceOnce(renderer, 'const typeA = getAircraftCategory(A.icaoType);\n    const typeB = getAircraftCategory(B.icaoType);',
+  'const typeA = A.emitterClass;\n    const typeB = B.emitterClass;');
+renderer = replaceOnce(renderer, 'getAircraftCategory(A.icaoType)} ⇄ ${getAircraftCategory(B.icaoType)',
+  'A.emitterClass} ⇄ ${B.emitterClass');
 renderer = replaceOnce(renderer, 'if (!selectedTypes.has(typeA) || !selectedTypes.has(typeB)) continue;',
   'if (!selectedTypes.has("Show All") && (!selectedTypes.has(typeA) || !selectedTypes.has(typeB))) continue;');
 renderer = replaceOnce(renderer, '\u0024{A.flight}', '\u0024{A.label}');
@@ -81,6 +88,13 @@ if (loop < 0 || loopEnd < 0) throw new Error('unsupported Group 05 simulation lo
 renderer = renderer.slice(0, loop) + renderer.slice(loopEnd + '}, 2000);'.length);
 
 let index = await load('public/index.html');
+index = replaceOnce(index, '<option value="Large Jet">Large Jet</option>\n            <option value="Small Jet">Small Jet</option>',
+  `<option>Small (ADS-B)</option>
+            <option>Large (ADS-B)</option>
+            <option>High-vortex large (ADS-B)</option>
+            <option>Heavy (ADS-B)</option>
+            <option>High performance (ADS-B)</option>`);
+index = replaceOnce(index, '<option value="Military">Military</option>', '<option>Unknown</option>');
 index = replaceOnce(index, '<script src="config-fetch.js"></script>',
   '<script src="live-feed.js"></script>\n    <script src="gateway-address.js"></script>\n    <script src="track-adapter.js"></script>\n    <script src="config-fetch.js"></script>');
 const server = replaceOnce(await load('server.js'), 'app.listen(PORT, () => {', "app.listen(PORT, '127.0.0.1', () => {");

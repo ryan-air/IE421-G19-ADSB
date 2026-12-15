@@ -49,6 +49,25 @@ try {
     assert.equal(row.label, row.callsign ?? row.hex);
     for (let j=0;j<3;j++) assert.ok(Math.abs(row.expected[j]-row.rendered[j])<0.001);
   }
+  if (mode === 'replay') {
+    await page.waitForFunction(() => new Set(aircraftStates.map(a => a.emitterClass)).size >= 2
+      && aircraftStates.some(a => a.emitterClass !== 'Unknown'));
+    const filterResult = await page.evaluate(() => {
+      const chosen = aircraftStates.find(a => a.emitterClass !== 'Unknown').emitterClass;
+      const select = (value) => {
+        for (const option of typeFilterSelect.options) option.selected = option.value === value;
+        typeFilterSelect.dispatchEvent(new Event('change'));
+        return [...aircraftEntities].filter(([, entity]) => entity.show).map(([hex]) => hex).sort();
+      };
+      const visible = select(chosen);
+      const expected = aircraftStates.filter(a => a.emitterClass === chosen).map(a => a.hex).sort();
+      return {chosen, visible, expected, restored: select('Show All').length, total: aircraftEntities.size};
+    });
+    assert.deepEqual(filterResult.visible, filterResult.expected);
+    assert.ok(filterResult.visible.length > 0 && filterResult.visible.length < filterResult.total);
+    assert.equal(filterResult.restored, filterResult.total);
+    console.log(JSON.stringify({filterResult}));
+  }
   await page.waitForTimeout(700);
   await page.screenshot({path:evidence});
   if (mode !== 'live') {

@@ -2,6 +2,15 @@
 (function () {
   const number = (value, min, max) =>
     Number.isFinite(value) && value >= min && value <= max ? value : null;
+  const emitterClasses = {
+    0xA1: 'Light Aircraft',
+    0xA2: 'Small (ADS-B)',
+    0xA3: 'Large (ADS-B)',
+    0xA4: 'High-vortex large (ADS-B)',
+    0xA5: 'Heavy (ADS-B)',
+    0xA6: 'High performance (ADS-B)',
+    0xA7: 'Rotary Wing',
+  };
 
   function toGroup05(a, wire) {
     if (!wire || !/^[0-9A-F]{6,8}$/.test(a.hex)) return null;
@@ -16,6 +25,8 @@
     const callsign = typeof a.flight === 'string' && /^[A-Z0-9 ]{1,8}$/.test(a.flight) ? a.flight : null;
     return {
       ...a, flight: callsign, label: callsign ?? a.hex, lat, lon,
+      emitterCategory: wire[52] || null,
+      emitterClass: emitterClasses[wire[52]] ?? 'Unknown',
       // The upstream renderer names its plotting height alt_baro and converts feet to metres.
       alt_baro: altitude, altitudeReference: wire[54] & 1 ? 'gnss' : 'barometric',
       gs: gs === 65535 ? null : gs / 10,

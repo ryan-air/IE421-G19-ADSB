@@ -1,4 +1,7 @@
 #include "adsb/demod/demod.hpp"
+#include "adsb/demod/bit_posterior.hpp"
+#include "adsb/demod/kalman_position_prior.hpp"
+#include "adsb/demod/position_prior.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -159,6 +162,20 @@ bool validate(const DemodConfig& c, std::string* why) {
   if (!(c.resume_overlap_us >= 0.0 && c.resume_overlap_us <= 56.0)) return fail("resume_overlap_us must be in [0, 56]");
   if (!(c.address_ttl_s > 0.0 && c.address_ttl_s <= 1e6)) return fail("address_ttl_s must be in (0, 1e6]");
   if (c.weak_bits < 0 || c.weak_bits > 2) return fail("weak_bits must be in [0, 2]");
+  if (c.weak_pool < 2 || c.weak_pool > 8) return fail("weak_pool must be in [2, 8]");
+  if (!(c.identity_prior_probability > 0.5 && c.identity_prior_probability < 1.0))
+    return fail("identity_prior_probability must be in (0.5, 1)");
+  if (!(c.identity_prior_ttl_s > 0.0 && c.identity_prior_ttl_s <= 1e6))
+    return fail("identity_prior_ttl_s must be in (0, 1e6]");
+  if (!(c.kalman_repair_nis_max >= 0.0 && std::isfinite(c.kalman_repair_nis_max)))
+    return fail("kalman_repair_nis_max must be finite and nonnegative");
+  if ((c.kalman_repair_nis_max > 0.0 || c.kalman_repair_rank) && !c.track_position_prior)
+    return fail("Kalman repair requires track_position_prior");
+  if (c.kalman_repair_pool < 16 || c.kalman_repair_pool > 24 ||
+      (c.kalman_repair_pool > 16 && c.kalman_repair_nis_max == 0.0))
+    return fail("kalman_repair_pool must be in [16, 24]; expansion requires a positive innovation cutoff");
+  if (c.kalman_repair_fallback && c.kalman_repair_pool == 16)
+    return fail("kalman_repair_fallback requires an expanded pool");
   if (!(c.first_arrival_us >= 0.0 && c.first_arrival_us <= 200.0)) return fail("first_arrival_us must be in [0, 200]");
   if (!(c.first_arrival_match > 0.0 && c.first_arrival_match <= 1.0)) return fail("first_arrival_match must be in (0, 1]");
   if (!(c.duplicate_window_us >= 0.0 && c.duplicate_window_us <= 1e6)) return fail("duplicate_window_us must be in [0, 1e6]");
@@ -200,6 +217,7 @@ inline f4 sqrt4(f4 v) noexcept {
 }
 
 constexpr int kPreambleChips = 16;             // 8 us of 0.5 us chips
+constexpr double kPositionRepairOverlapUs = 24.0;
 constexpr double kClimbStepUs = 0.04;          // step-5 hill-climb step
 constexpr int kClimbSteps = 13;                // ... and its reach, in steps either way
 constexpr int kMaxChips = kPreambleChips + 2 * 112;
@@ -213,18 +231,25 @@ class AddressTable {
   static constexpr std::size_t kSize = 4096;  // power of two
   static constexpr std::size_t kProbe = 32;
 
+  void enable_kalman() { kalman_ = std::make_unique<KalmanPositionPrior[]>(kSize); }
+
   void add(std::uint32_t icao, std::uint64_t now) noexcept {
     std::size_t h = hash(icao);
     std::size_t victim = h;
     std::uint64_t oldest = ~std::uint64_t{0};
     for (std::size_t i = 0; i < kProbe; ++i) {
-      Entry& e = t_[(h + i) & (kSize - 1)];
+      const std::size_t slot = (h + i) & (kSize - 1);
+      Entry& e = t_[slot];
       if (e.used && e.icao == icao) {
         e.seen = now;
         return;
       }
       if (!e.used) {
-        e = {icao, now, true};
+        e = Entry{};
+        if (kalman_) kalman_[slot] = {};
+        e.icao = icao;
+        e.seen = now;
+        e.used = true;
         return;
       }
       if (e.seen < oldest) {
@@ -232,7 +257,11 @@ class AddressTable {
         victim = (h + i) & (kSize - 1);
       }
     }
-    t_[victim] = {icao, now, true};
+    t_[victim] = Entry{};
+    if (kalman_) kalman_[victim] = {};
+    t_[victim].icao = icao;
+    t_[victim].seen = now;
+    t_[victim].used = true;
   }
 
   [[nodiscard]] bool contains(std::uint32_t icao, std::uint64_t now, std::uint64_t ttl) const noexcept {
@@ -245,16 +274,90 @@ class AddressTable {
     return false;
   }
 
+  void remember_identity(std::uint32_t icao, const std::uint8_t* frame, std::uint64_t now) noexcept {
+    const std::size_t h = hash(icao);
+    for (std::size_t i = 0; i < kProbe; ++i) {
+      Entry& e = t_[(h + i) & (kSize - 1)];
+      if (!e.used) return;
+      if (e.icao != icao) continue;
+      std::memcpy(e.identity, frame + 4, sizeof e.identity);  // ME bits 32..87
+      e.identity_seen = now;
+      e.has_identity = true;
+      return;
+    }
+  }
+
+  [[nodiscard]] const std::uint8_t* identity(std::uint32_t icao, std::uint8_t type_code,
+                                              std::uint64_t now, std::uint64_t ttl) const noexcept {
+    const std::size_t h = hash(icao);
+    for (std::size_t i = 0; i < kProbe; ++i) {
+      const Entry& e = t_[(h + i) & (kSize - 1)];
+      if (!e.used) return nullptr;
+      if (e.icao != icao) continue;
+      if (e.has_identity && now >= e.identity_seen && now - e.identity_seen <= ttl &&
+          e.identity[0] >> 3 == type_code) return e.identity;
+      return nullptr;
+    }
+    return nullptr;
+  }
+
+  void remember_position(std::uint32_t icao, const std::uint8_t* frame, std::uint64_t now,
+                         double sample_rate_hz) noexcept {
+    const std::size_t h = hash(icao);
+    for (std::size_t i = 0; i < kProbe; ++i) {
+      const std::size_t slot = (h + i) & (kSize - 1);
+      Entry& e = t_[slot];
+      if (!e.used) return;
+      if (e.icao == icao) {
+        const auto fix = e.position.observe(frame, now, sample_rate_hz);
+        if (kalman_ && fix) kalman_[slot].observe_position(*fix, now, sample_rate_hz);
+        return;
+      }
+    }
+  }
+
+  void remember_velocity(std::uint32_t icao, const std::uint8_t* frame, std::uint64_t now,
+                         double rate) noexcept {
+    if (auto* prior = kalman(icao)) prior->observe_ground_velocity(frame, now, rate);
+  }
+
+  [[nodiscard]] KalmanPositionPrior* kalman(std::uint32_t icao) noexcept {
+    if (!kalman_) return nullptr;
+    const std::size_t h = hash(icao);
+    for (std::size_t i = 0; i < kProbe; ++i) {
+      const std::size_t slot = (h + i) & (kSize - 1);
+      if (!t_[slot].used) break;
+      if (t_[slot].icao == icao) return &kalman_[slot];
+    }
+    return nullptr;
+  }
+
+  [[nodiscard]] const PositionPrior* position(std::uint32_t icao, std::uint64_t now,
+                                               double sample_rate_hz) const noexcept {
+    const std::size_t h = hash(icao);
+    for (std::size_t i = 0; i < kProbe; ++i) {
+      const Entry& e = t_[(h + i) & (kSize - 1)];
+      if (!e.used) return nullptr;
+      if (e.icao == icao) return e.position.recent(now, sample_rate_hz) ? &e.position : nullptr;
+    }
+    return nullptr;
+  }
+
  private:
   struct Entry {
     std::uint32_t icao = 0;
     std::uint64_t seen = 0;
     bool used = false;
+    std::uint8_t identity[7] = {};
+    std::uint64_t identity_seen = 0;
+    bool has_identity = false;
+    PositionPrior position;
   };
   static std::size_t hash(std::uint32_t icao) noexcept {
     return static_cast<std::size_t>((icao * 0x9E3779B1u) >> 20) & (kSize - 1);
   }
   std::array<Entry, kSize> t_{};
+  std::unique_ptr<KalmanPositionPrior[]> kalman_;
 };
 
 inline bool address_parity_df(unsigned df) noexcept {
@@ -320,6 +423,7 @@ struct Demodulator::Impl {
   // The last emitted frame's start: step 6 never moves a frame before it,
   // so frame times stay in order.
   double last_pos = -1.0;
+  std::uint64_t position_tail_clean_until = 0;
   std::size_t templ_limit = 0;  // ... of which a trial may use this many (the rest: room for zero adds past the end)
 
   // Sequence detector (see detect_sequence). For every phase, the samples
@@ -335,17 +439,9 @@ struct Demodulator::Impl {
   std::size_t sov_n = 0;        // samples per phase
   std::vector<SampleOv> sov;    // [phase * sov_n + j]
   std::vector<std::uint16_t> bit_begin;  // [phase * 113 + i]
-  // For every sample (and phase), the role of its two chips within the bit
-  // it belongs to: 1 = the previous bit's second half, 2 = this bit's first
-  // half, 3 = its second half, 0 = neither (preamble, or past the frame).
-  std::vector<std::uint8_t> sov_role;    // [(phase * sov_n + j) * 2 + {lo, hi}]
-  // From the roles: for every sample, the pulse pattern of its two chips
-  // (0 none, 1 the second, 2 the first, 3 both) under each of the four
-  // (previous bit, this bit) hypotheses, lane prev * 2 + b; and the overlap
-  // the pattern gives (0, hi, lo, lo + hi), computed as before.
-  std::vector<std::uint8_t> sov_pat;     // [(phase * sov_n + j) * 4 + lane]
-  std::vector<float> sov_x;              // [(phase * sov_n + j) * 4 + pattern]
-  std::vector<float> errs;               // detector scratch: [j * 4 + pattern]
+  // Pulse overlap for each sample under each (previous bit, this bit)
+  // hypothesis, in lane order 00, 01, 10, 11.
+  std::vector<float> sov_x;              // [(phase * sov_n + j) * 4 + lane]
 
   // Maximum-likelihood bits for a frame of `bits` bits starting at phase p
   // of position t. Each sample's expected magnitude is sqrt((A x)^2 + mu^2),
@@ -353,7 +449,7 @@ struct Demodulator::Impl {
   // least-squares fit over the preamble samples. A 2-state Viterbi (state =
   // previous bit) finds the bits with the least squared error, so a sample
   // shared by two half-bits counts for what it is instead of being split
-  // between both. Returns false if the preamble fit fails.
+  // between both.
   // Runs the detector over `bits` bits (56 or 112) and writes the most
   // likely frame of that length to `bytes`; with bits = 112 it also writes
   // the most likely 56-bit frame to `bytes56` (the path through the first
@@ -380,24 +476,10 @@ struct Demodulator::Impl {
     const auto amp = static_cast<float>((sxy - sx * sy / n) / var);
     const auto mu = static_cast<float>(std::max(0.0, (sy - static_cast<double>(amp) * sx) / n));
     if (!(amp > 0.0f)) return false;
-    const float a2 = amp * amp, mu2 = mu * mu;
+    const f4 a2 = splat4(amp * amp), mu2 = splat4(mu * mu);
     float cost[2] = {0.0f, 1e30f};  // before bit 0: "previous bit" 1 = last chip (15) empty
     float cost56[2] = {0.0f, 0.0f};
-    // The squared error of every sample of the frame for each of its four
-    // possible pulse patterns: (y - sqrt(a2 x^2 + mu2))^2, x = its overlap
-    // with the chips that carry a pulse. Four lanes at once, each the same
-    // operations in the same order as one scalar evaluation.
     const float* xs = sov_x.data() + static_cast<std::size_t>(p) * sov_n * 4;
-    const std::uint8_t* pat = sov_pat.data() + static_cast<std::size_t>(p) * sov_n * 4;
-    float* er = errs.data();
-    {
-      const f4 a2v = splat4(a2), mu2v = splat4(mu2);
-      for (std::size_t j = bb[0]; j < bb[bits]; ++j) {
-        const f4 x = load4(xs + 4 * j);
-        const f4 d = splat4(mt[sov_k0 + static_cast<std::ptrdiff_t>(j)]) - sqrt4(a2v * x * x + mu2v);
-        store4(er + 4 * j, d * d);
-      }
-    }
     // Survivor paths: the bits of the best path into each state, bit i at
     // (63 - i % 64) of word i / 64, so the frame's bytes are the words in
     // big-endian order. Taking the survivor of the chosen predecessor is
@@ -405,26 +487,21 @@ struct Demodulator::Impl {
     std::uint64_t path[2][2] = {{0, 0}, {0, 0}};
     std::uint64_t path56[2][2] = {{0, 0}, {0, 0}};
     for (int i = 0; i < bits; ++i) {
-      // Path cost of each (previous bit, this bit), accumulated sample by
-      // sample onto the previous path's cost, in float: exactly the sums
-      // (and so the decisions) of a loop over the states.
-      float c00 = cost[0], c01 = cost[0], c10 = cost[1], c11 = cost[1];
+      // Add each sample's squared error to all four transitions. Each lane
+      // starts with the predecessor's cost and adds errors in sample order.
+      f4 transition{cost[0], cost[0], cost[1], cost[1]};
       for (std::size_t j = bb[i]; j < bb[i + 1]; ++j) {
-        const float* e = er + 4 * j;
-        const std::uint8_t* q = pat + 4 * j;
-        c00 += e[q[0]];
-        c01 += e[q[1]];
-        c10 += e[q[2]];
-        c11 += e[q[3]];
+        const f4 x = load4(xs + 4 * j);
+        const f4 d = splat4(mt[sov_k0 + static_cast<std::ptrdiff_t>(j)]) - sqrt4(a2 * x * x + mu2);
+        transition += d * d;
       }
-      const float c0[2] = {c00, c01}, c1[2] = {c10, c11};
       float next[2];
       std::uint64_t npath[2][2];
       const int w = i / 64;
       const std::uint64_t bit = std::uint64_t{1} << (63 - i % 64);
       for (int b = 0; b < 2; ++b) {
-        const float via0 = cost[0] < 1e30f ? c0[b] : 1e30f;
-        const float via1 = cost[1] < 1e30f ? c1[b] : 1e30f;
+        const float via0 = cost[0] < 1e30f ? transition[b] : 1e30f;
+        const float via1 = cost[1] < 1e30f ? transition[2 + b] : 1e30f;
         // Ties go to previous bit 0, as the earlier per-state loop did.
         const bool one = via1 < via0;
         next[b] = one ? via1 : via0;
@@ -511,6 +588,9 @@ struct Demodulator::Impl {
 Demodulator::Demodulator(const DemodConfig& cfg) : cfg_(cfg), impl_(std::make_unique<Impl>()) {
   spu_ = cfg_.sample_rate_hz / 1e6;
   Impl& im = *impl_;
+  if (cfg_.track_position_prior && (cfg_.kalman_repair_nis_max > 0.0 || cfg_.kalman_repair_rank ||
+                                   cfg_.position_repair_observer))
+    im.addresses.enable_kalman();
   im.phases = std::clamp(cfg_.phases, 1, 16);
   im.chip_len = static_cast<float>(spu_ / 2);
   for (int p = 0; p < im.phases; ++p) {
@@ -629,50 +709,27 @@ Demodulator::Demodulator(const DemodConfig& cfg) : cfg_(cfg), impl_(std::make_un
       }
       while (bit < 113) bb[bit++] = static_cast<std::uint16_t>(im.sov_n);
     }
-    im.sov_role.assign(phases * im.sov_n * 2, 0);
+    im.sov_x.assign(phases * im.sov_n * 4, 0.0f);
     for (std::size_t p = 0; p < phases; ++p) {
       const Impl::SampleOv* so = im.sov.data() + p * im.sov_n;
       const std::uint16_t* bb = im.bit_begin.data() + p * 113;
-      std::uint8_t* role = im.sov_role.data() + p * im.sov_n * 2;
+      float* xs = im.sov_x.data() + p * im.sov_n * 4;
       for (int i = 0; i < 112; ++i) {
         const int first = kPreambleChips + 2 * i;
-        auto r = [&](int chip) -> std::uint8_t {
-          if (chip == first - 1 && i > 0) return 1;
-          if (chip == first) return 2;
-          if (chip == first + 1) return 3;
-          return 0;
-        };
         for (std::size_t j = bb[i]; j < bb[i + 1]; ++j) {
-          role[2 * j] = r(so[j].c_lo);
-          role[2 * j + 1] = r(so[j].c_lo + 1);
-        }
-      }
-    }
-    // Pulse patterns per hypothesis and their overlaps (see Impl). Role 1
-    // (the previous bit's second half) never occurs in bit 0.
-    im.sov_pat.assign(phases * im.sov_n * 4, 0);
-    im.sov_x.assign(phases * im.sov_n * 4, 0.0f);
-    im.errs.assign(im.sov_n * 4, 0.0f);
-    for (std::size_t pj = 0; pj < phases * im.sov_n; ++pj) {
-      const std::uint8_t r_lo = im.sov_role[2 * pj], r_hi = im.sov_role[2 * pj + 1];
-      for (int prev = 0; prev < 2; ++prev) {
-        for (int b = 0; b < 2; ++b) {
-          auto on = [&](std::uint8_t r) -> int {
-            switch (r) {
-              case 1: return 1 - prev;
-              case 2: return b;
-              case 3: return 1 - b;
-              default: return 0;
+          const int chip = so[j].c_lo;
+          for (int prev = 0; prev < 2; ++prev) {
+            for (int b = 0; b < 2; ++b) {
+              // A one pulses in the first half, a zero in the second.
+              // The chip before bit 0 is part of the preamble and is quiet.
+              const int pulse = first + 1 - b;
+              const auto on = [&](int c) { return c == pulse || (i > 0 && prev == 0 && c == first - 1); };
+              xs[4 * j + static_cast<std::size_t>(prev * 2 + b)] =
+                  so[j].ov_lo * static_cast<float>(on(chip)) + so[j].ov_hi * static_cast<float>(on(chip + 1));
             }
-          };
-          im.sov_pat[4 * pj + static_cast<std::size_t>(prev * 2 + b)] = static_cast<std::uint8_t>(on(r_lo) * 2 + on(r_hi));
+          }
         }
       }
-      const float lo = im.sov[pj].ov_lo, hi = im.sov[pj].ov_hi;
-      im.sov_x[4 * pj + 0] = lo * 0.0f + hi * 0.0f;
-      im.sov_x[4 * pj + 1] = lo * 0.0f + hi * 1.0f;
-      im.sov_x[4 * pj + 2] = lo * 1.0f + hi * 0.0f;
-      im.sov_x[4 * pj + 3] = lo * 1.0f + hi * 1.0f;
     }
   }
   im.ttl = static_cast<std::uint64_t>(cfg_.address_ttl_s * cfg_.sample_rate_hz);
@@ -819,6 +876,7 @@ std::span<const DemodFrame> Demodulator::skip(std::uint64_t n) {
   base_ = pos_;
   valid_ = 0;
   next_ = base_;
+  impl_->position_tail_clean_until = 0;
   stats_.skipped += n;
   return {out_.data(), n_out_};
 }
@@ -915,7 +973,6 @@ void Demodulator::scan(bool final) {
   const float chip_len = im.chip_len;
 
   std::ptrdiff_t t = std::max<std::ptrdiff_t>(static_cast<std::ptrdiff_t>(next_ - base_), im.back);
-  const bool fix = cfg_.fix_single_bit;
 
   // Step 1 for the whole range at once (branch-free loops, vectorized).
   const std::ptrdiff_t t0 = t;
@@ -962,6 +1019,7 @@ void Demodulator::scan(bool final) {
       t = t0 + (static_cast<const std::uint8_t*>(hit) - im.gate.data());
     }
     ++stats_.gated;
+    const bool position_tail = base_ + static_cast<std::uint64_t>(t) < im.position_tail_clean_until;
     if (im.hist > 0) {
       const std::uint64_t pos = base_ + static_cast<std::uint64_t>(t);
       Impl::GateRun* last = im.gate_runs_n > 0 ? &im.gate_runs[(im.gate_runs_n - 1) % Impl::kGateRuns] : nullptr;
@@ -989,6 +1047,7 @@ void Demodulator::scan(bool final) {
       std::uint32_t icao = 0;
       int corrected = -1;
       int flipped[2] = {-1, -1};
+      bool position_repaired = false;
     } best;
     bool any_preamble = false;
     bool saw_unknown_address = false;
@@ -999,7 +1058,12 @@ void Demodulator::scan(bool final) {
       int bits;
       int phase;
       std::uint32_t syn;
-      int bit[2];
+      int bit[24];
+      float flip_cost[24];
+      int pool_size;
+      int pool_limit;
+      const PositionPrior* position;
+      std::uint32_t raw_icao;
       float quality;
       float signal;
     };
@@ -1071,8 +1135,9 @@ void Demodulator::scan(bool final) {
           auto address = [&] { icao = std::uint32_t{fb[1]} << 16 | std::uint32_t{fb[2]} << 8 | fb[3]; };
           address();
           if (syn == 0) return 4;
+          if (position_tail) return 0;
           if (fdf == 11 && syn < 80) return 3;
-          if (fix) {
+          if (cfg_.fix_single_bit) {
             const std::uint32_t* tab = nbits == 56 ? im.syn56 : im.syn112;
             for (int i = 5; i < nbits; ++i) {
               if (tab[i] == syn) {
@@ -1095,6 +1160,7 @@ void Demodulator::scan(bool final) {
           return 0;
         }
         icao = syn;
+        if (position_tail) return 0;
         if (im.addresses.contains(syn, base_ + static_cast<std::uint64_t>(t), im.ttl)) return 1;
         unknown = true;
         return 0;
@@ -1128,9 +1194,9 @@ void Demodulator::scan(bool final) {
         }
         if (fix_unknown) saw_fix_unknown = true;
       }
-      if (!Retry && score == 0 && read_all && cfg_.weak_bits > 0 &&
+      if (!Retry && score == 0 && read_all && !position_tail && cfg_.weak_bits > 0 &&
           (df == 11 || df == 17 || df == 18 || cfg_.weak_bits_address_parity)) {
-        // The two least certain bits after the format field. In DF11 the
+        // The least certain bits after the format field. In DF11 the
         // last 7 parity bits also carry the interrogator code: left out.
         const int flip_end = df == 11 ? bits - 7 : bits;
         Weak& w = weak[n_weak++];
@@ -1140,19 +1206,52 @@ void Demodulator::scan(bool final) {
         w.syn = modes::crc24_syndrome(bytes, static_cast<std::size_t>(bits / 8));
         w.quality = signal - quiet;
         w.signal = signal;
-        float m0 = 1e30f, m1 = 1e30f;
-        w.bit[0] = w.bit[1] = -1;
+        w.pool_size = 0;
+        const float pulse_level = signal * chip_len;
+        float chip_variance = 0.0f;
+        for (float q : quiet_chips) chip_variance += (q - quiet) * (q - quiet);
+        chip_variance = chip_variance / 12.0f + 0.0225f * pulse_level * pulse_level;
+        const std::uint32_t raw_icao = std::uint32_t{bytes[1]} << 16 | std::uint32_t{bytes[2]} << 8 | bytes[3];
+        w.raw_icao = raw_icao;
+        const std::uint64_t now = base_ + static_cast<std::uint64_t>(t);
+        const std::uint8_t tc = bytes[4] >> 3;
+        w.position = cfg_.track_position_prior && df == 17 &&
+            ((tc >= 9 && tc <= 18) || (tc >= 20 && tc <= 22)) &&
+            im.addresses.contains(raw_icao, now, im.ttl)
+            ? im.addresses.position(raw_icao, now, cfg_.sample_rate_hz) : nullptr;
+        w.pool_limit = w.position ? std::clamp(cfg_.kalman_repair_pool, 16, 24) : cfg_.weak_pool;
+        const std::uint64_t prior_ttl = std::min(im.ttl, static_cast<std::uint64_t>(
+            cfg_.identity_prior_ttl_s * cfg_.sample_rate_hz));
+        const std::uint8_t* identity = cfg_.probabilistic_bits && df == 17 && tc >= 1 && tc <= 4 &&
+            im.addresses.contains(raw_icao, now, im.ttl)
+            ? im.addresses.identity(raw_icao, tc, now, prior_ttl) : nullptr;
         for (int i = 5; i < flip_end; ++i) {
           const float d = std::fabs(cv[kPreambleChips + 2 * i] - cv[kPreambleChips + 2 * i + 1]);
-          if (d < m0) {
-            m1 = m0;
-            w.bit[1] = w.bit[0];
-            m0 = d;
-            w.bit[0] = i;
-          } else if (d < m1) {
-            m1 = d;
-            w.bit[1] = i;
+          float cost = d;
+          if (cfg_.probabilistic_bits) {
+            const bool hard_bit = (bytes[i / 8] & (0x80u >> (i % 8))) != 0;
+            float log_odds = channel_bit_log_odds(cv[kPreambleChips + 2 * i],
+                cv[kPreambleChips + 2 * i + 1], pulse_level, chip_variance);
+            // Only the callsign (ME bits 40..87) receives a temporal prior.
+            // CPR, velocity, parity, type code and address bits remain RF-only.
+            if (identity != nullptr && i >= 40 && i < 88) {
+              const int j = i - 32;
+              const bool previous = (identity[j / 8] & (0x80u >> (j % 8))) != 0;
+              log_odds = bit_log_odds_with_prior(log_odds, previous,
+                  static_cast<float>(cfg_.identity_prior_probability));
+            }
+            cost = bit_flip_cost(hard_bit, log_odds);
           }
+          int j = 0;
+          while (j < w.pool_size && w.flip_cost[j] <= cost) ++j;
+          if (j >= w.pool_limit) continue;
+          if (w.pool_size < w.pool_limit) ++w.pool_size;
+          for (int h = w.pool_size - 1; h > j; --h) {
+            w.flip_cost[h] = w.flip_cost[h - 1];
+            w.bit[h] = w.bit[h - 1];
+          }
+          w.flip_cost[j] = cost;
+          w.bit[j] = i;
         }
       }
       // Remember the most promising phase that failed, for step 3b.
@@ -1203,7 +1302,7 @@ void Demodulator::scan(bool final) {
           if (sdf == 17 || sdf == 18 || sdf == 11) {
             sicao = std::uint32_t{seq[1]} << 16 | std::uint32_t{seq[2]} << 8 | seq[3];
             if (syn == 0) sc = 4;
-          } else if (im.addresses.contains(syn, base_ + static_cast<std::uint64_t>(t), im.ttl)) {
+          } else if (!position_tail && im.addresses.contains(syn, base_ + static_cast<std::uint64_t>(t), im.ttl)) {
             sc = 1;
           }
           if (sc > 0) {
@@ -1235,7 +1334,7 @@ void Demodulator::scan(bool final) {
       return false;
     };
     // Weak-bit flips: the failed phases, clearest preamble first; the
-    // weakest bit alone, then the second weakest, then both. Accepted only
+    // ranked bits alone, then pairs from the confidence pool. Accepted only
     // for a known address (see DemodConfig::weak_bits).
     if (best.score == 0 && n_weak > 0) {
       for (int a = 1; a < n_weak; ++a) {
@@ -1250,21 +1349,66 @@ void Demodulator::scan(bool final) {
       // flips there if it must).
       if (later_fits_better(weak[0].quality)) n_weak = 0;
       const std::uint64_t now = base_ + static_cast<std::uint64_t>(t);
-      for (int k = 0; k < n_weak && best.score == 0; ++k) {
+      const bool rank_legacy = cfg_.kalman_repair_rank && !cfg_.kalman_repair_fallback;
+      float chosen_kalman_cost = std::numeric_limits<float>::infinity();
+      Best fallback;
+      float fallback_cost = std::numeric_limits<float>::infinity();
+      const auto set_weak = [](Best& selected, const Weak& weak_phase, const std::uint8_t* bytes,
+                               std::uint32_t addr, int first, int second, bool extended) {
+        selected.score = 2;
+        selected.phase = weak_phase.phase;
+        selected.signal = weak_phase.signal;
+        std::memcpy(selected.bytes, bytes, sizeof selected.bytes);
+        selected.bits = weak_phase.bits;
+        selected.icao = addr;
+        selected.corrected = -1;
+        selected.flipped[0] = first;
+        selected.flipped[1] = second;
+        selected.position_repaired = extended;
+        selected.margin = 0.0f;
+      };
+      for (int k = 0; k < n_weak; ++k) {
+        if (best.score != 0 && (!best.position_repaired ||
+            (!rank_legacy && !cfg_.position_repair_observer))) break;
         Weak& w = weak[k];
         const std::uint32_t* tab = w.bits == 56 ? im.syn56 : im.syn112;
         const unsigned wdf = w.bytes[0] >> 3;
-        const int tries = cfg_.weak_bits == 1 ? 1 : 3;
-        for (int c = 0; c < tries; ++c) {
-          const int f0 = c == 1 ? w.bit[1] : w.bit[0];
-          const int f1 = c == 2 ? w.bit[1] : -1;
-          if (f0 < 0 || (c == 2 && f1 < 0)) continue;
+        // Search in ascending margin cost. With a two-bit pool, retain the
+        // original priority: weakest single, second single, then the pair.
+        float best_cost = 1e30f;
+        bool baseline_found = false;
+        bool chosen_extended = false;
+        bool chosen_scored = false;
+        int chosen0 = -1, chosen1 = -1;
+        std::uint32_t chosen_addr = 0;
+        std::uint8_t chosen_bytes[14] = {};
+        const int candidates = (cfg_.weak_pool == 2 && cfg_.weak_bits == 1 && !w.position ? 1 : w.pool_size) +
+            (cfg_.weak_bits == 2 || w.position ? w.pool_size * (w.pool_size - 1) / 2 : 0);
+        int pair_first = 0, pair_second = 1;
+        for (int c = 0; c < candidates; ++c) {
+          const bool pair = c >= w.pool_size;
+          const int a = pair ? pair_first : c;
+          const int b = pair ? pair_second : -1;
+          if (pair && ++pair_second == w.pool_size) {
+            ++pair_first;
+            pair_second = pair_first + 1;
+          }
+          const int f0 = w.bit[a];
+          const int f1 = b >= 0 ? w.bit[b] : -1;
+          const bool extended = a >= cfg_.weak_pool || b >= cfg_.weak_pool ||
+                                (b >= 0 && cfg_.weak_bits < 2);
+          const bool fallback_candidate = cfg_.kalman_repair_fallback && (a >= 16 || b >= 16);
+          if (extended && (baseline_found || w.position == nullptr)) continue;
+          const float cost = w.flip_cost[a] + (b >= 0 ? w.flip_cost[b] : 0.0f);
+          if (extended && cost > 12.0f) continue;  // require RF support as well as a plausible track
+          if (!fallback_candidate && cost >= best_cost && (extended || baseline_found) &&
+              !(extended && cfg_.position_repair_observer)) continue;
+          const std::uint32_t syn = w.syn ^ tab[f0] ^ (f1 >= 0 ? tab[f1] : 0u);
+          if (extended && syn != 0) continue;  // The extended path only considers DF17.
           std::uint8_t fb[14];
           std::memcpy(fb, w.bytes, sizeof fb);
-          std::uint32_t syn = w.syn ^ tab[f0];
           fb[f0 / 8] = static_cast<std::uint8_t>(fb[f0 / 8] ^ (0x80u >> (f0 % 8)));
           if (f1 >= 0) {
-            syn ^= tab[f1];
             fb[f1 / 8] = static_cast<std::uint8_t>(fb[f1 / 8] ^ (0x80u >> (f1 % 8)));
           }
           std::uint32_t addr = syn;
@@ -1276,19 +1420,64 @@ void Demodulator::scan(bool final) {
             ok = im.addresses.contains(syn, now, im.ttl);
           }
           if (!ok) continue;
-          best.score = 2;
-          best.phase = w.phase;
-          best.signal = w.signal;
-          std::memcpy(best.bytes, fb, sizeof fb);
-          best.bits = w.bits;
-          best.icao = addr;
-          best.corrected = -1;
-          best.flipped[0] = f0;
-          best.flipped[1] = f1;
-          best.margin = 0.0f;
-          break;
+          float ranked_cost = cost;
+          bool scored = false;
+          if (extended) {
+            if (addr != w.raw_icao) continue;  // The reference belongs to the original address.
+            const auto p = w.position->penalty(fb, now, cfg_.sample_rate_hz);
+            if (!p) continue;
+            double penalty = *p;
+            const bool apply_veto = cfg_.kalman_repair_nis_max > 0.0 &&
+                                   (!cfg_.kalman_repair_fallback || fallback_candidate);
+            if (apply_veto || rank_legacy || cfg_.position_repair_observer) {
+              const auto* prior = im.addresses.kalman(addr);
+              const auto reference = w.position->reference(now, cfg_.sample_rate_hz);
+              const auto position = reference ? PositionPrior::local_candidate(fb, reference->position) : std::nullopt;
+              const auto score = prior && position ? prior->innovation(*position, now, cfg_.sample_rate_hz) : std::nullopt;
+              if (cfg_.position_repair_observer && score) {
+                PositionRepairCandidate candidate{now, {}, {f0, f1}, w.phase, reference->age_s, score->east_m,
+                    score->north_m, score->forecast_variance_m2, score->measurement_variance_m2,
+                    score->squared, cost, *p};
+                std::memcpy(candidate.bytes, fb, sizeof fb);
+                cfg_.position_repair_observer(cfg_.position_repair_context, candidate);
+              }
+              if (apply_veto && (!score || score->squared > cfg_.kalman_repair_nis_max)) continue;
+              if ((rank_legacy || fallback_candidate) && score) {
+                penalty = 0.5 * score->squared;
+                scored = true;
+              }
+            }
+            ranked_cost += static_cast<float>(penalty);
+            if (fallback_candidate) {
+              if (scored && ranked_cost < fallback_cost && (fallback.score == 0 || addr == fallback.icao)) {
+                set_weak(fallback, w, fb, addr, f0, f1, true);
+                fallback_cost = ranked_cost;
+              }
+              continue;
+            }
+          } else if (!baseline_found) {
+            // Existing eight-bit search has priority even if an extended
+            // candidate was encountered earlier in the enumeration.
+            baseline_found = true;
+            best_cost = 1e30f;
+          }
+          if (ranked_cost >= best_cost) continue;
+          best_cost = ranked_cost;
+          chosen0 = f0;
+          chosen1 = f1;
+          chosen_addr = addr;
+          chosen_extended = extended;
+          chosen_scored = scored;
+          std::memcpy(chosen_bytes, fb, sizeof fb);
+        }
+        const bool better_extended = rank_legacy && best.position_repaired && chosen_extended &&
+            chosen_scored && chosen_addr == best.icao && best_cost < chosen_kalman_cost;
+        if (chosen0 >= 0 && (best.score == 0 || better_extended)) {
+          set_weak(best, w, chosen_bytes, chosen_addr, chosen0, chosen1, chosen_extended);
+          chosen_kalman_cost = chosen_scored ? best_cost : -std::numeric_limits<float>::infinity();
         }
       }
+      if (best.score == 0 && fallback.score != 0) best = fallback;
     }
     if (best.score == 0 && cfg_.timing_retry && static_cast<std::size_t>(im.phases) < im.phase_offsets.size()) {
       ++stats_.timing_retries;
@@ -1629,6 +1818,7 @@ void Demodulator::scan(bool final) {
       f.corrected_bit = static_cast<std::int8_t>(best.corrected);
       f.flipped_bits[0] = static_cast<std::int8_t>(best.flipped[0]);
       f.flipped_bits[1] = static_cast<std::int8_t>(best.flipped[1]);
+      f.position_repaired = best.position_repaired;
       if (best.flipped[0] >= 0) ++stats_.weak_flipped;
       if (recovered_timing) ++stats_.timing_recovered;
       ++stats_.frames;
@@ -1642,11 +1832,29 @@ void Demodulator::scan(bool final) {
     // Let the primary scan inspect following preambles, with its address
     // cache unaffected by the retry.
     if (recovered_timing) continue;
-    if (best.score >= 3) im.addresses.add(best.icao, base_ + static_cast<std::uint64_t>(t));
+    if (best.score >= 3) {
+      const std::uint64_t now = base_ + static_cast<std::uint64_t>(t);
+      im.addresses.add(best.icao, now);
+      if (best.score == 4 && best.bytes[0] >> 3 == 17) {
+        const std::uint8_t tc = best.bytes[4] >> 3;
+        if (tc >= 1 && tc <= 4) im.addresses.remember_identity(best.icao, best.bytes, now);
+        if (cfg_.track_position_prior && ((tc >= 9 && tc <= 18) || (tc >= 20 && tc <= 22)))
+          im.addresses.remember_position(best.icao, best.bytes, now, cfg_.sample_rate_hz);
+        if (tc == 19) im.addresses.remember_velocity(best.icao, best.bytes, now, cfg_.sample_rate_hz);
+      }
+    }
     // Resume shortly before the message's end: the next reply's preamble
     // may overlap its last microseconds (a busy channel). Less than the
     // shortest message, so the same message is never found twice.
-    const double resume = s_best + nchips * spu_ / 2 - cfg_.resume_overlap_us * spu_;
+    const double frame_end = s_best + nchips * spu_ / 2;
+    double resume = frame_end - cfg_.resume_overlap_us * spu_;
+    // A weak position repair can coexist with a stronger reply starting
+    // under its tail. Scan the extra interval only for full CRC matches.
+    if (best.position_repaired && cfg_.resume_overlap_us > 0.0 &&
+        cfg_.resume_overlap_us < kPositionRepairOverlapUs) {
+      im.position_tail_clean_until = base_ + static_cast<std::uint64_t>(std::floor(resume));
+      resume = frame_end - kPositionRepairOverlapUs * spu_;
+    }
     t = std::max(t, static_cast<std::ptrdiff_t>(std::floor(resume)) - 1);
   }
   if (t < im.back) t = im.back;

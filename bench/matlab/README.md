@@ -1,15 +1,23 @@
-# MATLAB ADS-B receiver comparison
+# MATLAB ADS-B Receiver and RF Studies
 
 Use the C++ signal generator to produce one file per scenario. Each receiver
 sees the same samples, and the existing SigMF scorer supplies the ground truth.
 The MATLAB runner depends on a receiver callback, so it can also drive a
 different MATLAB or Simulink receiver without changing generation or scoring.
 
+MATLAB is optional for Group 09. The C++ generator, replay tools and core test suite run independently. A licensed MATLAB installation is needed to repeat these MATLAB experiments. The stock receiver adapter uses Communications Toolbox and the example files.
+
+The [receiver analysis](RECEIVER_ANALYSIS.md) attributes the measured gap by
+stage and tests alternate preamble gates and timing retries on the same IQ.
+The [offline A/B diversity study](../../REPRODUCING.md#offline-ab-iq-diversity)
+uses this receiver to cross-check additional frames found by combining two
+aligned IQ channels before decoding.
+
 MathWorks provides a [Communications Toolbox ADS-B receiver example](https://www.mathworks.com/help/comm/ug/airplane-tracking-using-ads-b-signals.html)
 and a [packet-based ADS-B transceiver example](https://www.mathworks.com/help/soc/ug/ADSB.html).
 The receiver example accepts captured complex baseband and provides raw bits,
 CRC status and reception time. The transceiver example shows packet generation
-on SDR hardware. This harness uses the project's scenario generator for
+using a software model with a hardware deployment path. Its aircraft-count parameter sets a packet rate. This harness uses the project's scenario generator for
 multi-aircraft motion, propagation, overlapping replies and per-message truth.
 
 ## First comparison
@@ -70,23 +78,16 @@ and radio-horizon loss.
 | Scenario | Generator flags relative to the pilot | Compare |
 |---|---|---|
 | Busy / overlap | `--aircraft 600` | Recall for clean and overlapped replies |
-| Scheduled overlap | `--scenario bench/iq-scenarios/collision-and-horizon.csv` | Capture by the stronger reply at a known timing and power difference |
 | Weak | `--noise-figure 22` | Recall across SNR bands |
 | Multipath | `--ground-reflection 0.7 --reflector 40.06,-88.25,250,6` | Echo copies and timing |
 | Aircraft antenna | Compare `--tx-antenna bottom` and `--tx-antenna top` with the same seed, range and `--tx-shadow` | Decode behavior as the aircraft antenna changes direct and reflected signal strength |
 | Radio horizon | `--max-range 200 --k-factor 1`, then `--k-factor 1.333` with the same range | Decode behavior under different refraction assumptions |
 | Doppler control | Compare defaults with `--no-doppler` | Decode agreement with and without geometry-derived Doppler |
-| Ground reflection Doppler | Hold the seed, receiver height, and `--ground-reflection` fixed, then enable `--ground-bounce-doppler` | Decode and carrier estimation differences when the ground ray has its own Doppler |
 | Frequency estimator | Vary `--tx-offset-sd`, `--tx-drift-sd`, `--tx-jitter-sd`, and receiver `--lo-drift` | Estimation error against known offsets and drift using `adsb-carrier` |
 
 The frequency row exercises the method, including Doppler and receiver-error
 removal. Estimating stability by aircraft type requires real IQ and aircraft
 type metadata. See the [carrier study procedure](../../REPRODUCING.md#transponder-carrier-frequency-study-method).
-The [ground reflection experiment](../../REPRODUCING.md#ground-reflection-doppler)
-provides a paired input for the elevated receiver case.
-The [scheduled collision and horizon experiment](../../REPRODUCING.md#scheduled-collisions-and-refraction)
-and [150-aircraft run](../../REPRODUCING.md#busy-traffic-with-all-channel-effects)
-use the same IQ and truth for C++, readsb, and MATLAB.
 
 ## Measured comparison
 
@@ -123,7 +124,7 @@ so their recall denominators differ.
 
 ## Real IQ comparison
 
-On the first 60 seconds of the [November 30 recording](../../REPRODUCING.md#november-30-real-iq-results),
+On the first 60 seconds of the supervisor's [November 30 IQ recording](../../REPRODUCING.md#november-30-real-iq-results),
 the stock MathWorks example in MATLAB R2025b matched 3,897 of readsb's
 5,218 DF17 frames (74.68%). C++ matched 5,126 (98.24%). Of the readsb
 frames, 3,885 matched both receivers, 1,241 matched only C++, 12 matched
@@ -215,3 +216,11 @@ In multipath, 38.6% of misses had an on-time candidate rejected by the parser.
 For weak signals, the next experiment should instrument peak selection and
 preamble validation separately. For multipath, test alternate sampling
 phases on failed candidates and track unmatched output and late copies.
+
+## Optional RF experiments
+
+The experimental MATLAB collision study fits a strong, CRC-verified DF17 waveform in original complex IQ and searches the residual for overlaps. The local pilot tested 54 collisions per condition. Across direct, two-ray, RF-compression and ADC-clipping conditions it added 41 matches to synthetic truth (30, 3, 8 and 0 respectively). None of the four comparisons added unmatched outputs over its baseline. The same trial added no readsb-matched frames on the two short real-capture clips. Keep cancellation opt-in while validating on more independent recordings.
+
+The collision and guarded DC-removal results are from a local prototype. A shared implementation can use Optimization Toolbox for waveform fitting, Fixed-Point Designer for the clipping control, DSP System Toolbox for DC correction, and Parallel Computing Toolbox for independent sweeps.
+
+For calibrated multi-channel experiments, the professor highlighted **Phased Array System Toolbox** for steering, array and channel models. Angle-of-arrival tests need phase-coherent IQ and known array geometry. The offline magnitude-combining comparison above is the baseline. See the [RF toolbox shortlist](../../PROFESSOR_FEEDBACK.md#matlab-rf-tools-from-the-screenshot).

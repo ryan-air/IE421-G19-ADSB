@@ -4,9 +4,10 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from generators import cpp_args, read_recording
-from server import FIELDS, PRESETS, configure, fixture
+from server import FIELDS, PRESETS, configure, export_replay, fixture
 
 
 class GeneratorTest(unittest.TestCase):
@@ -36,6 +37,24 @@ class GeneratorTest(unittest.TestCase):
             configure({"generator": "matlab","k_factor": 3})
         with self.assertRaisesRegex(ValueError,"MATLAB seeds"):
             configure({"generator": "matlab","seed": 2**32})
+
+    @patch("server.run_tool")
+    def test_replay_uses_decoded_frames_and_receiver_coordinates(self, run_tool):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            coords = [41.88, -87.63]
+            self.assertIsNone(export_replay(path, path, coords))
+            importer = path / "adsb-beast-import"
+            importer.touch()
+            frames = path / "cpp.beast"
+            frames.touch()
+            self.assertIsNone(export_replay(path, path, coords))
+            run_tool.assert_not_called()
+            frames.write_bytes(b"decoded")
+            self.assertEqual(export_replay(path, path, coords), "scenario.adsbrec")
+            run_tool.assert_called_once_with(
+                [str(importer), "cpp.beast", "-o", "scenario.adsbrec", "--source",
+                 "synthetic-iq", "--receiver", "41.88,-87.63"], path, "replay.log")
 
     def test_same_recording_contract_for_both_producers(self):
         with tempfile.TemporaryDirectory() as folder:

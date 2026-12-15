@@ -258,6 +258,8 @@ record::Record IqSource::to_record(const demod::DemodFrame& f) const noexcept {
   r.type = f.len == 2 ? '1' : f.len == 7 ? '2' : '3';
   r.signal = static_cast<std::uint8_t>(std::clamp(std::lround(f.signal * 255.0f), 0L, 255L));
   r.len = f.len;
+  if (f.corrected_bit >= 0) r.flags |= record::record_flags::kRepaired;
+  if (f.flipped_bits[0] >= 0) r.flags |= record::record_flags::kBitsFlipped;
   std::memcpy(r.payload, f.bytes, f.len);
   return r;
 }

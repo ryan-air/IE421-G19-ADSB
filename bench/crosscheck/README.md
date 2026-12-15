@@ -4,6 +4,8 @@ Checks our Mode S / ADS-B decoder frame by frame against an independent one,
 [pyModeS](https://github.com/junzis/pyModeS) (the library Prof. Lariviere's
 `pymodesDecode.py` uses), on real traffic.
 
+This comparison starts from already-demodulated Beast frames and checks decoded fields. Use the [raw IQ comparison](../../REPRODUCING.md#real-iq-demodulator-comparison) to study which transmissions a receiver detected.
+
 ```bash
 # 1. our decoder, one JSON line per frame (core/tools/adsb_decode.cpp)
 core/build/release/tools/adsb-decode REC.adsbrec -o ours.jsonl

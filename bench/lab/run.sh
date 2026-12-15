@@ -10,6 +10,7 @@
 #   bench/lab/run.sh --steps legacy             # Fall 2025 vs new pipeline (Docker, ~25 min)
 #   bench/lab/run.sh --steps all --tx-port ... --rx-port ...
 #   bench/lab/run.sh --steps carrier --receiver 40.1,-88.2,230   # RTL-SDR, 10 min
+#   bench/lab/run.sh --steps iqlatency --iq rx2.sc16 --iq-format sc16q11  # ~32 min
 #
 # Steps (each logs to its own file; a failing step does not stop the others):
 #   host        machine description: check-host.sh, CPU, kernel, NICs
@@ -24,8 +25,11 @@
 #   carrier     transponder frequency study (plan 22.5): records 1090 MHz with
 #               an RTL-SDR (rtl_sdr, 2.4 MS/s; or analyses --iq FILE), then
 #               adsb-carrier + carrier-study.py (needs --receiver)
+#   iqlatency   sample-to-wire latency of the live IQ pipeline (adsb-live --iq at
+#               real time, feed published to a subscriber) per USB block size,
+#               on an IQ recording (needs --iq FILE): core/scripts/iq-latency.py
 # Default: host build test core transports, plus xdp when ports are given.
-# xdp, legacy and carrier run only when asked for.
+# xdp, legacy, carrier and iqlatency run only when asked for.
 #
 # What it changes on the machine: nothing, except
 #   - build directories under core/build/ (as any build does);
@@ -62,6 +66,8 @@ SDR_SECONDS=600
 SDR_GAIN=30
 SDR_DEVICE=0
 IQ_IN=""
+IQ_FORMAT=""
+IQ_RATE=""
 KEEP_IQ=0
 
 usage() {
@@ -82,7 +88,10 @@ Options:
   --sdr-seconds N  carrier: recording length (default $SDR_SECONDS; --quick: 20)
   --sdr-gain DB    carrier: RTL-SDR gain (default $SDR_GAIN; too high clips strong aircraft)
   --sdr-device N   carrier: RTL-SDR device index (default $SDR_DEVICE)
-  --iq FILE        carrier: analyse this recording instead (SigMF, or raw cu8 at 2.4 MS/s)
+  --iq FILE        carrier: analyse this recording instead of recording; iqlatency: the
+                   recording to play (SigMF, or raw: see --iq-format, --iq-rate)
+  --iq-format F    raw --iq file: cu8 (default), cs8, cs16, sc16q11, cf32
+  --iq-rate HZ     raw --iq file: sample rate (default 2400000)
   --keep-iq        carrier: keep the raw recording in the results (not in the .tar.gz)
   --quick          shorter runs everywhere (a check that it all works)
   --dry-run        print the plan and the machine changes, run nothing
@@ -106,6 +115,8 @@ while (($#)); do
     --sdr-gain) SDR_GAIN="$2"; shift 2 ;;
     --sdr-device) SDR_DEVICE="$2"; shift 2 ;;
     --iq) IQ_IN="$2"; shift 2 ;;
+    --iq-format) IQ_FORMAT="$2"; shift 2 ;;
+    --iq-rate) IQ_RATE="$2"; shift 2 ;;
     --keep-iq) KEEP_IQ=1; shift ;;
     --quick) QUICK=1; shift ;;
     --dry-run) DRY=1; shift ;;
@@ -114,7 +125,7 @@ while (($#)); do
   esac
 done
 
-ALL_STEPS="host build test core transports xdp legacy carrier"
+ALL_STEPS="host build test core transports xdp legacy carrier iqlatency"
 if [[ -z $STEPS ]]; then
   STEPS="host build test core transports"
   [[ -n $TX_PORT || -n $RX_PORT ]] && STEPS="$STEPS xdp"
@@ -148,6 +159,14 @@ if want carrier; then
     echo "--sdr-seconds and --sdr-device take whole numbers" >&2
     exit 1
   fi
+fi
+if want iqlatency && [[ -z $IQ_IN || ! -f $IQ_IN ]]; then
+  echo "the iqlatency step needs --iq FILE: an IQ recording of at least 2 minutes (SigMF, or raw with --iq-format)" >&2
+  exit 1
+fi
+if [[ -n $IQ_FORMAT && ! $IQ_FORMAT =~ ^(cu8|cs8|cs16|sc16q11|cf32)$ ]]; then
+  echo "--iq-format: cu8, cs8, cs16, sc16q11 or cf32" >&2
+  exit 1
 fi
 if [[ $(uname -s) != Linux ]]; then
   echo "this suite is for the Linux benchmark host (this is $(uname -s))" >&2
@@ -199,6 +218,10 @@ if want carrier; then
     echo "carrier:  rtl_sdr -d $SDR_DEVICE -f 1090000000 -s 2400000 -g $SDR_GAIN for $((QUICK ? 20 : SDR_SECONDS)) s" \
       "(about $(( (QUICK ? 20 : SDR_SECONDS) * 48 / 10 )) MB, deleted after unless --keep-iq), receiver $RECEIVER"
   fi
+fi
+if want iqlatency; then
+  echo "iqlatency: core/scripts/iq-latency.py on $IQ_IN ($((QUICK ? 10 : 120)) s x 3 block sizes x" \
+    "$((QUICK ? 1 : 5)) rounds, about $((QUICK ? 1 : 32)) min)"
 fi
 if ((DRY)); then
   echo "(dry run: nothing was run or changed)"
@@ -493,7 +516,8 @@ step_carrier() {
   mkdir -p "$work"
   if [[ -n $IQ_IN ]]; then
     input="$IQ_IN"
-    [[ $input == *.sigmf-meta || $input == *.sigmf-data ]] || fmt_args=(--format cu8 --rate 2.4e6)
+    [[ $input == *.sigmf-meta || $input == *.sigmf-data ]] ||
+      fmt_args=(--format "${IQ_FORMAT:-cu8}" --rate "${IQ_RATE:-2.4e6}")
   else
     command -v rtl_sdr >/dev/null || { echo "rtl_sdr is missing (apt install rtl-sdr), or pass --iq FILE"; return 1; }
     local need=$((secs * 4800000 + 1000000000)) avail
@@ -546,6 +570,19 @@ EOF2
   ((KEEP_IQ)) || rm -f "$work/capture.sigmf-data"
 }
 
+# Sample-to-wire: the recording played at real time into adsb-live --iq,
+# per USB block size, feed published with --batch-us 0 to a subscriber;
+# rounds alternate the block sizes. Runs where the reader fell more than
+# 25 ms behind (a host stall) are kept but left out of the tail values.
+step_iqlatency() {
+  set -e
+  local args=("$REL" "$IQ_IN" --seconds $((QUICK ? 10 : 120)) --rounds $((QUICK ? 1 : 5)) --out "$OUT/iqlatency")
+  [[ $IQ_IN == *.sigmf-meta || $IQ_IN == *.sigmf-data ]] ||
+    args+=(--format "${IQ_FORMAT:-cu8}" --rate "${IQ_RATE:-2.4e6}")
+  [[ -n $CPUS ]] && args+=(--cpus "$CPUS")
+  python3 "$CORE/scripts/iq-latency.py" "${args[@]}"
+}
+
 # Ask for sudo once, up front, not in the middle of a logged step.
 if [[ -n $TUNE ]] || want xdp; then
   echo "sudo is needed for: ${TUNE:+tuning }$(want xdp && echo 'the xdp step')"
@@ -586,12 +623,12 @@ cleanup
 {
   echo
   echo "## Key lines"
-  for f in core transports xdp carrier; do
+  for f in core transports xdp carrier iqlatency; do
     [[ -f $OUT/$f.log ]] || continue
     echo
     echo "### $f"
     echo '```'
-    grep -E "^##|^build |records/s|p50|p99|frames/s|msg/s|PASS|FAIL|bound|mode|lost|receiver|aircraft with|offset at|drift|clipped|WARNING" "$OUT/$f.log" |
+    grep -E "^##|^build |records/s|p50|p99|frames/s|msg/s|PASS|FAIL|bound|mode|lost|receiver|aircraft with|offset at|drift|clipped|WARNING|^\| [0-9]|STALL" "$OUT/$f.log" |
       grep -v "^+" | head -120
     echo '```'
   done

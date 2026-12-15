@@ -8,7 +8,7 @@
 //
 //   Header, 64 bytes
 //     @0  char[8]  magic "ADSBREC1"
-//     @8  u16      format version (1)
+//     @8  u16      format version (2; version 1 files are still read)
 //     @10 u16      header size (64)
 //     @12 u32      radio clock Hz (12'000'000 for Beast timestamps; 0 = none)
 //     @16 u64      start wall-clock time, ns since the Unix epoch (labelling only)
@@ -20,14 +20,20 @@
 //     @56 u32      flags: bit 0 = receiver position valid
 //     @60 u32      reserved (0)
 //
-//   Records, 20 + len bytes each, in non-decreasing rx_ns order
+//   Records, 21 + len bytes each, in non-decreasing rx_ns order
 //     @0  u64  rx_ns      receive time, ns, monotonic clock domain (event time)
 //     @8  u64  radio_ts   radio timestamp (Beast 12 MHz counter / sample index)
 //     @16 u8   line       receiver line id (0 = A, 1 = B, ...)
 //     @17 u8   type       Beast type byte: '1' Mode A/C, '2' short, '3' long
 //     @18 u8   signal     signal level byte
 //     @19 u8   len        payload length: 2, 7 or 14 (must match type)
-//     @20 u8[len] payload
+//     @20 u8   flags      bit 0: one bit repaired upstream (demodulator --fix);
+//                         bit 1: weak bits flipped upstream (demodulator
+//                         weak_bits); other bits 0. The payload holds the
+//                         repaired frame, which the track engine trusts no
+//                         more than one it repaired itself.
+//     @21 u8[len] payload
+//   (Version 1: 20 + len bytes, no flags byte, the payload at @20.)
 //
 //   Footer, 24 bytes
 //     @0  char[8] magic "ADSBEND1"
@@ -48,9 +54,17 @@
 namespace adsb::record {
 
 inline constexpr std::size_t kHeaderSize = 64;
-inline constexpr std::size_t kRecordFixedSize = 20;
+inline constexpr std::size_t kRecordFixedSize = 21;    // version 2
+inline constexpr std::size_t kRecordFixedSizeV1 = 20;
 inline constexpr std::size_t kFooterSize = 24;
-inline constexpr std::uint16_t kFormatVersion = 1;
+inline constexpr std::uint16_t kFormatVersion = 2;
+
+// Record::flags.
+namespace record_flags {
+inline constexpr std::uint8_t kRepaired = 1u << 0;     // one bit repaired upstream
+inline constexpr std::uint8_t kBitsFlipped = 1u << 1;  // weak bits flipped upstream
+inline constexpr std::uint8_t kKnown = kRepaired | kBitsFlipped;
+}  // namespace record_flags
 inline constexpr std::uint32_t kBeastClockHz = 12'000'000;
 
 struct RecordingInfo {
@@ -71,7 +85,12 @@ struct Record {
   std::uint8_t type = '3';
   std::uint8_t signal = 0;
   std::uint8_t len = 0;
+  std::uint8_t flags = 0;  // record_flags
   std::uint8_t payload[14] = {};
+
+  // The frame was changed upstream (repaired or bits flipped): not as
+  // trustworthy as a clean one.
+  [[nodiscard]] bool changed_upstream() const noexcept { return (flags & record_flags::kKnown) != 0; }
 
   [[nodiscard]] std::span<const std::uint8_t> frame() const noexcept { return {payload, len}; }
 };
@@ -129,6 +148,7 @@ class RecordingReader {
                           bool allow_truncated = false);
 
   [[nodiscard]] const RecordingInfo& info() const noexcept { return info_; }
+  [[nodiscard]] std::uint16_t format_version() const noexcept { return version_; }
   [[nodiscard]] std::uint64_t count() const noexcept { return count_; }
   [[nodiscard]] bool truncated() const noexcept { return truncated_; }
 
@@ -146,6 +166,8 @@ class RecordingReader {
   std::uint64_t read_ = 0;
   std::uint64_t count_ = 0;
   bool truncated_ = false;
+  std::uint16_t version_ = kFormatVersion;
+  std::size_t fixed_ = kRecordFixedSize;  // record header size of this file's version
   RecordingInfo info_{};
 };
 

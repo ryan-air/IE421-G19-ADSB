@@ -103,9 +103,12 @@ void on_signal(int) { g_stop.store(true); }
                "                        (a live receiver on stdin, e.g. rtl_sdr -f 1090e6 -s 2.4e6 - | adsb-live\n"
                "                        --iq - --iq-format cu8 --iq-speed 0 --iq-drop)\n"
                "  --iq-fix              correct one wrong bit in DF11/17/18 frames\n"
-               "  --iq-weak-bits N      when a frame fails, flip its N (0-2) least certain bits; DF11/17/18 of\n"
-               "                        known aircraft (default 1, 0 = off)\n"
+               "  --iq-weak-bits N      flip up to N bits (0-2) for known DF11/17/18 (default 1);\n"
+               "                        clean-track DF17 may try two even at N=1; N=0 disables repairs\n"
                "  --iq-weak-bits-ap     also allow weak-bit flips on Address/Parity replies\n"
+               "  --iq-weak-pool N      search N least-certain bit positions (2-8; default 8)\n"
+               "  --iq-no-probabilistic-bits  use raw bit margins without identity priors\n"
+               "  --iq-no-track-position-prior  disable clean-track CPR scoring for extended weak-bit search\n"
                "  --iq-timing-retry     try finer timing on failed preambles (CRC-clean DF17/18 only)\n"
                "  --iq-first-arrival US echoes: a frame whose direct path failed up to US earlier takes its\n"
                "                        time (default 40; 0 = off)\n"
@@ -308,6 +311,16 @@ int main(int argc, char** argv) {
       iq_cfg.demod.weak_bits = v[0] - '0';
     }
     else if (a == "--iq-weak-bits-ap") iq_cfg.demod.weak_bits_address_parity = true;
+    else if (a == "--iq-weak-pool") {
+      const std::string v = val();
+      if (v.size() != 1 || v[0] < '2' || v[0] > '8') {
+        std::fprintf(stderr, "adsb-live: --iq-weak-pool must be an integer in [2, 8]\n");
+        return 2;
+      }
+      iq_cfg.demod.weak_pool = v[0] - '0';
+    }
+    else if (a == "--iq-no-probabilistic-bits") iq_cfg.demod.probabilistic_bits = false;
+    else if (a == "--iq-no-track-position-prior") iq_cfg.demod.track_position_prior = false;
     else if (a == "--iq-timing-retry") iq_cfg.demod.timing_retry = true;
     else if (a == "--iq-first-arrival") iq_cfg.demod.first_arrival_us = std::strtod(val().c_str(), nullptr);
     else if (a == "--iq-duplicate-window") iq_cfg.demod.duplicate_window_us = std::strtod(val().c_str(), nullptr);
@@ -736,6 +749,7 @@ int main(int argc, char** argv) {
           m.rx_ns = r.rx_ns;
           m.radio_ts = r.radio_ts;
           m.line = r.line;
+          m.repaired = r.changed_upstream();
           engine->on_frame(r.payload, r.len, m, sink);
         }
         if (conf) conf->poll(r.rx_ns);  // rx_ns is mono_ns() at recv: ticks keep time under load
@@ -921,8 +935,11 @@ int main(int argc, char** argv) {
   std::printf("engine      %llu frames, %llu bad, %llu duplicates, A/P accepted %llu / rejected %llu\n",
               u(es.frames), u(es.bad_frames), u(es.duplicates), u(es.ap_accepted), u(es.ap_rejected));
   if (eng_cfg.fix_single_bit) std::printf("corrected   %llu frames (one bit repaired), %llu of them dropped (no confirmed track)\n", u(es.corrected), u(es.corrected_rejected));
-  std::printf("positions   global %llu, local %llu, unresolved %llu, rejected %llu\n", u(es.cpr_global),
-              u(es.cpr_local), u(es.cpr_unresolved), u(es.cpr_rejected));
+  if (es.upstream_repaired)
+    std::printf("upstream    %llu frames repaired or bit-flipped by the demodulator, %llu of them dropped (no confirmed track)\n",
+                u(es.upstream_repaired), u(es.upstream_repaired_rejected));
+  std::printf("positions   global %llu, local %llu, unresolved %llu, rejected %llu; local against an expired track's position %llu\n",
+              u(es.cpr_global), u(es.cpr_local), u(es.cpr_unresolved), u(es.cpr_rejected), u(es.cpr_local_expired));
   std::printf("tracks      created %llu, expired %llu, live %zu\n", u(es.tracks_created), u(es.tracks_expired),
               engine->track_count());
   if (!record_path.empty()) {

@@ -70,17 +70,12 @@ created() { grep -E "^tracks" "$1" | sed -E 's/.*created ([0-9]+).*/\1/'; }
 TR_LIVE=$(created "$OUT/replay_live.txt")
 TR_SYNTH=$(created "$OUT/replay_synth.txt")
 # Phantom check: every ICAO in the live recording's track output must be a simulated aircraft.
-python3 - "$WORK/traffic.adsbrec" "$WORK/live.adsbrec" > "$OUT/icao_check.txt" <<'PY'
-import struct, sys
+PYTHONPATH=/repo/core/scripts python3 - "$WORK/traffic.adsbrec" "$WORK/live.adsbrec" > "$OUT/icao_check.txt" <<'PY'
+import sys
+from adsbrec import Recording
 def icaos(path):
-    d = open(path, "rb").read(); pos, end, out = 64, len(d) - 24, set()
-    while pos + 20 <= end:
-        typ, ln = d[pos + 17], d[pos + 19]
-        p = d[pos + 20:pos + 20 + ln]
-        if typ == ord("3") and (p[0] >> 3) in (17, 18):
-            out.add(p[1:4].hex().upper())
-        pos += 20 + ln
-    return out
+    return {r.payload[1:4].hex().upper() for r in Recording.open(path)
+            if r.type == ord("3") and (r.payload[0] >> 3) in (17, 18)}
 synth, live = icaos(sys.argv[1]), icaos(sys.argv[2])
 print(len(synth), len(live), len(live - synth))
 PY

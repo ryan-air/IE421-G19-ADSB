@@ -40,7 +40,7 @@ struct Scenario {
   std::vector<std::uint8_t> cu8;
 };
 
-Scenario scenario(int aircraft, double seconds, std::uint64_t seed) {
+Scenario scenario(int aircraft, double seconds, std::uint64_t seed, double noise_figure_db = 5.0) {
   sim::SynthConfig syn;
   syn.seed = seed;
   syn.aircraft = aircraft;
@@ -49,6 +49,7 @@ Scenario scenario(int aircraft, double seconds, std::uint64_t seed) {
   const auto traffic = sim::generate(syn);
   sim::IqConfig cfg;
   cfg.seed = seed;
+  cfg.noise_figure_db = noise_figure_db;
   Scenario s;
   s.plan = sim::plan_iq(syn, traffic, cfg);
   s.cu8.resize(s.plan.total_samples * 2);
@@ -354,6 +355,52 @@ TEST(IqSource, PacedFrameTimesFollowTheSampleClock) {
   // The envelope's slope is the paced rate, so frame times rarely need
   // raising (only for overlapping replies or a block delivered early).
   EXPECT_LE(st.time_clamped * 50, got.size());
+  std::remove(path.c_str());
+}
+
+// A frame the demodulator repaired (--fix) or bit-flipped (weak bits) is
+// marked in its record, so the track engine and a recording know.
+TEST(IqSource, RepairedAndFlippedFramesAreMarked) {
+  const Scenario sc = scenario(80, 6.0, 61, 22.0);  // weak signals: repairs and flips happen
+  const std::string path = temp_file("flags", sc.cu8);
+  // --fix repairs one-bit errors first; without it weak bits are flipped.
+  for (const bool fix : {true, false}) {
+    IqSourceConfig cfg;
+    cfg.path = path;
+    cfg.speed = 0;
+    cfg.block_samples = 16384;
+    cfg.demod.fix_single_bit = fix;
+    IqSource src(cfg);
+    std::string err;
+    ASSERT_TRUE(src.open(&err)) << err;
+    std::vector<record::Record> recs;
+    std::atomic<bool> stop{false};
+    src.run(stop, [&](const record::Record& r) { recs.push_back(r); });
+    // The demodulator alone, same settings and blocks.
+    demod::DemodConfig dc = cfg.demod;
+    dc.block_samples = cfg.block_samples;
+    demod::Demodulator d(dc);
+    std::vector<demod::DemodFrame> ref;
+    for (std::size_t off = 0, n = sc.cu8.size() / 2; off < n; off += cfg.block_samples) {
+      const auto f = d.feed(sc.cu8.data() + 2 * off, std::min(cfg.block_samples, n - off), demod::SampleFormat::kCu8);
+      ref.insert(ref.end(), f.begin(), f.end());
+    }
+    const auto tail = d.flush();
+    ref.insert(ref.end(), tail.begin(), tail.end());
+    ASSERT_EQ(recs.size(), ref.size()) << fix;
+    std::size_t repaired = 0, flipped = 0;
+    for (std::size_t i = 0; i < recs.size(); ++i) {
+      ASSERT_EQ(hex(recs[i].payload, recs[i].len), hex(ref[i].bytes, ref[i].len)) << i;
+      const bool want_rep = ref[i].corrected_bit >= 0, want_flip = ref[i].flipped_bits[0] >= 0;
+      EXPECT_EQ((recs[i].flags & record::record_flags::kRepaired) != 0, want_rep) << i;
+      EXPECT_EQ((recs[i].flags & record::record_flags::kBitsFlipped) != 0, want_flip) << i;
+      EXPECT_EQ(recs[i].changed_upstream(), want_rep || want_flip) << i;
+      repaired += want_rep ? 1u : 0u;
+      flipped += want_flip ? 1u : 0u;
+    }
+    EXPECT_GT(fix ? repaired : flipped, 0u) << fix;
+    EXPECT_LT(repaired + flipped, recs.size()) << fix;
+  }
   std::remove(path.c_str());
 }
 

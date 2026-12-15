@@ -399,6 +399,7 @@ function showRun(state) {
     const link = element("a", file);
     link.href = "/api/runs/" + runId + "/" + file;
     link.download = file;
+    if (file === "scenario.adsbrec") link.textContent = "Group 05 replay · " + file;
     get("files").append(link);
   }
   get("notes").textContent = state.notes.join("\n");

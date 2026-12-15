@@ -1,10 +1,10 @@
 # Reproducing the Results
 
-Every experiment and result this project reports, with the commands that reproduce it. The commands come from the component docs and from CI (`.github/workflows/core.yml`, `.github/workflows/dst-nightly.yml`). CI is the ground truth: if a command here and a CI step disagree, the CI step is what actually runs on every push.
+This guide covers Group 09's signal recovery, decoder cross-checks, sample timing and replay. It also preserves procedures for measuring the feed infrastructure and comparing it with the Fall 2025 system. CI runs the scripted correctness checks. Offline studies identify their own inputs, reference and matching criteria.
 
-**Where the numbers come from.** Every number in the docs so far was measured on a laptop (Apple M2, macOS, or Linux in Docker Desktop's VM), usually under background load. Medians are fairly stable there; tails (p99 and above) are not. Numbers marked **Benchmark host** below must be rerun on the Linux benchmark host before they go into the final report, normally through `bench/lab/run.sh` ([last section](#benchmark-host-suite)). CI runners are shared VMs: CI checks correctness, and its timings mean nothing.
+For analytics experiments, report exact payload/time matches, missing or extra outputs, distinct aircraft and the reference used. An error relative to synthetic truth, a relative clock residual between receivers, and a camera synchronization error are separate measurements. For throughput and latency experiments, laptop medians are indicative and loaded hosts can inflate tail percentiles. Use the [benchmark-host suite](#benchmark-host-suite) when characterizing host timing.
 
-Paths are relative to the repository root unless a command starts with `cd core`. "CI limit" is the job's `timeout-minutes`, an upper bound on runtime.
+Paths are relative to the repository root unless a command first changes directory. Keep captures and generated output outside Git. Follow the university's data-access arrangements for private recordings.
 
 ## Contents
 
@@ -20,6 +20,10 @@ Paths are relative to the repository root unless a command starts with `cd core`
 10. [Before/after benchmark against the Fall 2025 system](#beforeafter-benchmark-against-the-fall-2025-system)
 11. [Live ingest against readsb](#live-ingest-against-readsb)
 12. [Synthetic IQ, demodulator, IQ live, A/B arbitration, carrier frequency](#synthetic-iq-demodulator-iq-live-ab-arbitration-carrier-frequency)
+    - [December 8 paired capture](#december-8-paired-capture)
+    - [Offline A/B IQ diversity](#offline-ab-iq-diversity)
+    - [December 9 skyline pilot](#december-9-skyline-pilot)
+    - [Experimental Kalman position and repair studies](#experimental-kalman-position-and-repair-studies)
 13. [Microbenchmarks](#microbenchmarks)
 14. [Benchmark-host suite](#benchmark-host-suite)
 15. [What needs hardware](#what-needs-hardware)
@@ -358,6 +362,12 @@ Browser stand-in with latency (gateway/README.md): `node gateway/bin/adsb-ws-cli
 
 ---
 
+## Spring 2025 Group 05 demo
+
+The [Group 05 launch and verification guide](bench/group05/README.md) retrieves
+the pinned Box source, stages its original Cesium GUI outside the checkout,
+and connects it to the gateway for replay or paced IQ.
+
 ## Before/after benchmark against the Fall 2025 system
 
 Runs the Fall 2025 pipeline as delivered (from the git tag `fall2025-final`, extracted by `bench/legacy/extract-fall2025.sh` into `bench/legacy/fall2025/`), then the new pipeline, on the same synthetic traffic through readsb v3.16.21, in Docker (bench/legacy/README.md):
@@ -403,6 +413,120 @@ The committed `report.md` predates the change that counts readsb's surface posit
 
 ---
 
+## Replay and IQ into Group 24 PostgreSQL
+
+Group 24's converter accepts our offline demodulator's Beast output directly.
+For an existing `.adsbrec`, export one receiver line first. This passes decoded
+message bytes, 12 MHz radio ticks and the signal byte in recording order. Use
+separate conversions for independent receiver clocks. TrackUpdate multicast
+and WebSocket messages carry track state and are a different interface.
+
+From this repository's root, with Python 3, CMake, Ninja and a current C++20
+compiler available:
+
+```bash
+run=$(mktemp -d /tmp/adsb-group24.XXXXXX)
+python3 -m venv "$run/venv"
+source "$run/venv/bin/activate"
+python -m pip install pyarrow==22.0.0 psycopg2-binary
+git clone https://github.com/AadyanthRao/IE421_ADSB_DB.git "$run/group24"
+git -C "$run/group24" checkout 5d6e62636cffc9cdd92f693c209b1a7f7e6702db
+cmake -G Ninja -S core -B "$run/core" -DADSB_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build "$run/core" --target adsb-synth adsb-iqsynth adsb-demod
+cmake -G Ninja -S "$run/group24/converter" -B "$run/group24/build" -DG19_CORE="$PWD/core"
+cmake --build "$run/group24/build" --target beast2parquet
+tools="$run/core/tools"
+converter="$run/group24/build/beast2parquet"
+start=2026-12-15T18:00:00.123456789Z
+
+"$tools/adsb-synth" -o "$run/demo.adsbrec" --beast "$run/reference.beast" \
+  --aircraft 20 --duration 10 --seed 3 --receiver 41.878,-87.647
+python core/scripts/adsbrec-to-beast.py "$run/demo.adsbrec" "$run/replay.beast"
+cmp "$run/reference.beast" "$run/replay.beast"
+"$converter" "$run/replay.beast" -o "$run/replay-pq" --start "$start" \
+  --receiver 41.878,-87.647 --raw --ticks
+python core/scripts/check-group24.py "$run/replay.beast" "$run/replay-pq" \
+  --start "$start" --expected-drops 10
+
+"$tools/adsb-iqsynth" -o "$run/weak" --aircraft 150 --duration 10 --tail 1 \
+  --seed 21 --noise-figure 22
+"$tools/adsb-demod" "$run/weak.sigmf-meta" --weak-bits 0 --beast "$run/weak-base.beast"
+"$tools/adsb-demod" "$run/weak.sigmf-meta" --beast "$run/weak.beast"
+python core/scripts/iq-score.py "$run/weak.sigmf-meta" "$run/weak-base.beast"
+python core/scripts/iq-score.py "$run/weak.sigmf-meta" "$run/weak.beast"
+"$converter" "$run/weak.beast" -o "$run/weak-pq" --start "$start" --raw --ticks
+python core/scripts/check-group24.py "$run/weak.beast" "$run/weak-pq" --start "$start"
+ADSB_BUILD="$run/core" python -m unittest discover -s core/scripts -p test_adsbrec.py
+```
+
+Replay produced 772 wire frames and 762 Parquet messages. Group 24 rejected
+five bad CRCs and five unconfirmed Address/Parity frames. The weak IQ fixture
+produced 1,234 messages with weak-bit recovery enabled, all of which converted.
+Against SigMF truth, matches increased from 1,136 to 1,223, while the 11
+unmatched DF11 outputs remained. The verifier checks ordered retained
+payloads, ticks, signal bytes, event times and DF17 ICAO identity.
+The same 762 replay and 1,234 weak-IQ rows were verified after loading into
+disposable PostgreSQL 17 databases, including the expected microsecond timestamps.
+
+For a disposable database, run the following in the same shell with
+PostgreSQL server and client binaries on PATH:
+
+```bash
+mkdir "$run/socket"
+initdb -D "$run/pgdata" -A trust --no-locale
+pg_ctl -D "$run/pgdata" -o "-h '' -k $run/socket" -l "$run/postgres.log" -w start
+trap 'pg_ctl -D "$run/pgdata" -w stop' EXIT
+for name in replay weak; do
+  createdb -h "$run/socket" "$name"
+  dsn="dbname=$name host=$run/socket"
+  python "$run/group24/db/load_parquet.py" "$run/$name-pq" --init --dsn "$dsn"
+  drops=0
+  if [ "$name" = replay ]; then drops=10; fi
+  python core/scripts/check-group24.py "$run/$name.beast" "$run/$name-pq" \
+    --start "$start" --expected-drops "$drops" --dsn "$dsn"
+done
+```
+
+**Time and provenance.** The demo uses a synthetic first-frame time. For real
+captures set `--start` to the first exported frame's verified UTC time. If an
+IQ recording provides sample-zero UTC and a continuous calibrated clock, use
+the first Beast frame's sample-relative tick offset to derive that anchor.
+Group 24 calculates relative event time from the Beast radio clock, clamps
+small backwards steps to the latest event time and applies its own wrap/reset
+policy. A recording's host receive clock and upstream repair flags remain in
+`.adsbrec`. Beast cannot represent them, and Group 24's `corrected` column only
+records corrections made by that converter. Keep the original input and
+capture metadata. Parquet stores nanoseconds and PostgreSQL stores
+microseconds. Use `ORDER BY msg_id` for ingestion order. For a live smoke
+test, Group 24's `live/pi_ingest.py` can connect to `adsb-beast-serve`, but its
+rotation uses wall-clock receipt time. Use the offline path for historical
+event times. When appending to an existing test database, Group 24's
+`--id-offset` avoids reusing message IDs.
+
+**Existing work reused.** Aadyanth Rao and Aryan Patel's
+[Group 24 repository](https://github.com/AadyanthRao/IE421_ADSB_DB/tree/5d6e62636cffc9cdd92f693c209b1a7f7e6702db)
+supplies `converter/src/beast2parquet.cpp`, `db/schema.sql`,
+`db/load_parquet.py`, and `db/post_load.sql`; `live/pi_ingest.py` and
+`tests/test_pipeline.py` were consulted. The inspected revision has no
+top-level license grant. This integration invokes their separate checkout
+and does not copy its implementation. Their decoder gitlink pins this
+repository at `af48290cf0db3b73d3a6ef1d30379ea75f6ca983`; their FlightAware
+`dump1090-fa` reference pins `465e06330372ab0586a6a5063c66b60a8750f2b6`
+and is not built or used here. The commands select our current decoder with
+`G19_CORE`, validated against baseline `f5f5e77`. Ryan Santosh's recording,
+Beast and decoder paths, and the team's RF improvements, supply the wire data.
+The wire and file contracts were checked against `core/include/adsb/ingest/beast.hpp`,
+`beast_import.hpp`, and `core/include/adsb/record/recording.hpp`. See
+[`NOTICE`](NOTICE) and [Apache-2.0](LICENSE) for this checkout.
+
+**New contribution.** Aniket Shandilya's integration adds the offline
+recording export, conversion checks and demonstration with AI-assisted
+development. The Spring 2025 Group 05 GUI source, revision, reuse terms,
+and frontend query/API contract remain to be supplied or verified. No Group
+05 code or substitute GUI is included.
+
+---
+
 ## Live ingest against readsb
 
 ```bash
@@ -436,9 +560,6 @@ scripts/check-carrier.sh build/release                     # transponder frequen
 `check-iq.sh` needs readsb. `check-demod.sh` without readsb runs only the absolute checks. A 2.4 MS/s `cu8` recording is 4.8 MB per second (a 30 s scene is about 144 MB).
 
 ### Synthetic IQ generator
-
-Use the [local IQ Workbench](bench/iq-gui/README.md) to configure these
-scenarios, generate recordings, and compare DF17 results in a browser.
 
 ```bash
 ./build/release/tools/adsb-iqsynth -o /tmp/scene --aircraft 150 --duration 30          # /tmp/scene.sigmf-data + .sigmf-meta
@@ -479,119 +600,88 @@ and the stock [MATLAB receiver adapter](bench/matlab/README.md).
 
 Never transmit these files over the air.
 
-#### Ground reflection Doppler
+#### Terrain shadowing
 
-Generate the same traffic at two receiver heights. The third recording
-uses the elevated geometry with the default shared Doppler. Run from
-`core/`.
-
-```bash
-mkdir -p build/ground-doppler-study
-common=(--aircraft 60 --duration 2 --seed 7 --max-range 20 \
-  --ground-reflection 0.6 --format cs16 --full-scale -43)
-for height in 10 900; do
-  ./build/release/tools/adsb-iqsynth -o "build/ground-doppler-study/height-$height" \
-    "${common[@]}" --antenna-height "$height" --ground-bounce-doppler
-done
-./build/release/tools/adsb-iqsynth -o build/ground-doppler-study/height-900-shared \
-  "${common[@]}" --antenna-height 900
-```
-
-In each enabled recording, take the absolute difference between the
-`ground` and `direct` values of `doppler_hz` in `adsb:path_truth`. Both
-heights had ground reflections for all 699 rendered messages.
-
-| Receiver height above ground | Median difference | 95th percentile | Maximum |
-|---|---:|---:|---:|
-| 10 m | 0.046 Hz | 0.405 Hz | 0.563 Hz |
-| 900 m | 4.143 Hz | 36.352 Hz | 50.731 Hz |
-
-The generator's integration check uses the elevated case to verify that
-the new model changes the samples while the payload, direct arrival time,
-direct power, and direct frequency stay fixed. The link test compares the
-predicted shift to a numerical derivative of the reflected path length.
-
-Score the two elevated recordings with `iq-score.py --df 17` and the
-[MATLAB receiver adapter](bench/matlab/README.md). Each recording contains
-502 DF17 messages. The one difference in MATLAB was a collided message.
-
-| Ground ray Doppler at 900 m | C++ matched | MATLAB R2025b matched |
-|---|---:|---:|
-| Shared with the direct ray | 336 | 250 |
-| Computed from its own path | 336 | 249 |
-
-For an independent check, use a 500 m aircraft climbing at 30 m/s, a
-1,000 m receiver, and about 1.24 km of horizontal separation. The C++
-link test uses this geometry. The transmitter frequency is 1090.13 MHz.
-In MATLAB R2025b, pass a constant complex tone on both inputs of
-`widebandTwoRayChannel` with `CombinedRaysOutput=false`. Measure each
-ray's phase change per sample after its arrival. For this short link, the
-flat-surface MATLAB reference and the effective-Earth model agreed to
-within 0.02 Hz. [MathWorks two-ray channel](https://www.mathworks.com/help/radar/ref/widebandtworaychannel-system-object.html)
-
-| Model | Direct Doppler | Ground Doppler |
-|---|---:|---:|
-| C++ effective Earth | +40.699 Hz | −83.993 Hz |
-| MATLAB flat surface | +40.713 Hz | −83.999 Hz |
-
-#### Scheduled collisions and refraction
-
-The [four-aircraft schedule](bench/iq-scenarios/collision-and-horizon.csv)
-puts two aircraft in overlapping replies at approximately 20 µs and 70 µs
-receive-time offsets, with an 8.6–8.8 dB direct-power difference. It also
-places a low aircraft about 101 km from the receiver. Run from the
-repository root. Change only `--k-factor` across the pair.
+From `core/`, make two local elevation grids and decode the same traffic
+with each. The ridge grid raises one row from 230 m to 1,200 m MSL.
 
 ```bash
-mkdir -p core/build/scheduled-study
-for k in 1.3333333333333333 3; do
-  core/build/release/tools/adsb-iqsynth -o "core/build/scheduled-study/k$k" \
-    --scenario bench/iq-scenarios/collision-and-horizon.csv --duration 2 --tail 1 \
-    --format cs16 --full-scale -43 --tx-jitter-sd 0 --ground-bounce-doppler \
-    --ground-reflection 0.35 --reflector 40.06,-88.25,250,18 --k-factor "$k"
+mkdir -p build/terrain-demo
+python3 - <<'PY'
+from pathlib import Path
+
+out = Path("build/terrain-demo")
+header = "ncols 81\nnrows 81\nxllcorner -89.291\nyllcorner 39.027\ncellsize 0.025\n"
+for name, peak in (("flat", 230), ("ridge", 1200)):
+    rows = [" ".join([str(peak if row == 34 else 230)] * 81) for row in range(81)]
+    (out / (name + ".asc")).write_text(header + "\n".join(rows) + "\n")
+PY
+for scene in flat ridge; do
+  base="build/terrain-demo/$scene"
+  build/release/tools/adsb-iqsynth -o "$base" --terrain "$base.asc" \
+    --aircraft 75 --duration 2 --max-range 45 --seed 421 --tail 1 --min-snr -100
+  build/release/tools/adsb-demod "$base.sigmf-meta" --beast "$base.beast"
+  python3 scripts/iq-score.py "$base.sigmf-meta" "$base.beast" --df 17 --clock-metrics --json
 done
 ```
 
-Use the [readsb and C++ file comparison](core/scripts/compare-iq.py)
-with `--format cs16`, and the [MATLAB receiver adapter](bench/matlab/README.md).
-Score each timestamped Beast file against its SigMF truth with
-`core/scripts/iq-score.py --df 17` (pass the metadata and Beast paths).
-The stronger reply was recovered in both collisions by all three receivers.
-At `k=3`, the low aircraft moved inside the modeled radio horizon and its
-direct-path power rose from −97.22 to −75.15 dBm. This is a sensitivity
-test of the effective-Earth approximation with an exaggerated refraction
-setting. [ITU-R P.834](https://www.itu.int/rec/R-REC-P.834-9-201712-I/en)
+All 869 direct paths were covered. The ridge added loss to 130 of them,
+up to 38.56 dB, while the flight schedule and nominal arrival times
+stayed the same. C++ matched 553 of 614 DF17 replies on the flat recording
+and 495 on the ridge recording. The [full MATLAB-language receiver](bench/matlab/RECEIVER_ANALYSIS.md#improved-receiver-profiles)
+matched 554 and 494 in GNU Octave 9.4. Both receivers had zero unmatched
+DF17 across the two recordings.
+These counts describe a synthetic obstruction. For site-specific tests,
+retain the raster and check simulated flight clearance against it.
 
-| Effective-Earth factor | C++ matched | readsb v3.16.21 matched | MATLAB R2025b matched |
-|---|---:|---:|---:|
-| 4/3 | 6/9 | 6/9 | 6/9 |
-| 3 | 7/9 | 7/9 | 7/9 |
+#### Grid resolution and two ridges
 
-#### Busy traffic with all channel effects
-
-Use seeded traffic to test aggregate behavior across many paths and
-collision geometries. This recording puts 150 aircraft within a spawn
-radius of 180 nautical miles and keeps thermal noise, Doppler, the
-effective-Earth horizon, and per-aircraft carrier variation enabled.
+Run from `core/` with the Release tools built. The study samples the same
+two triangular ridges at each raster spacing. Their crests reach 900 m
+and 1,200 m MSL, about 15 km and 32 km north of the receiver. A half-cell northward shift
+at the coarsest spacing tests sensitivity to grid alignment. The flat and
+single-ridge controls isolate the effect of each ridge.
 
 ```bash
-mkdir -p core/build/scheduled-study
-core/build/release/tools/adsb-iqsynth -o core/build/scheduled-study/traffic \
-  --format cu8 --aircraft 150 --duration 10 --seed 421 --tail 1 --max-range 180 \
-  --ground-reflection 0.4 --ground-bounce-doppler --reflector 40.06,-88.25,250,15 \
-  --tx-offset-sd 120000 --tx-drift-sd 30 --full-scale -62 --noise-figure 6
+python3 scripts/terrain-study.py build/release --seed 421 --out build/terrain-study-421
+python3 scripts/terrain-study.py build/release --seed 424 --out build/terrain-study-424
 ```
 
-The generator rendered 7,176 messages, including 1,059 tagged as
-collided. Of the 5,138 rendered DF17 messages, 797 collided.
-Use the same comparison and scoring procedures as above with `--format cu8`
-for the C++ and readsb comparison.
+Each run retains the rasters, IQ, SigMF, Beast files and scores. It verifies
+full terrain coverage and pairs transmissions by aircraft, payload and
+transmit time, checking that arrival coordinates in samples and Doppler
+agree. Ground traffic and ground reflections are disabled to isolate
+direct-path attenuation. The error below is the per-transmission absolute
+loss difference against the finest grid, using the same seed.
 
-| Receiver | DF17 matched | Collided DF17 matched | Unmatched DF17 detections |
-|---|---:|---:|---:|
-| C++ | 4,048/5,138 | 218/797 | 0 |
-| readsb v3.16.21 | 3,881/5,138 | 200/797 | 0 |
-| MATLAB R2025b | 3,390/5,138 | 144/797 | 2 late echoes |
+| Two-ridge grid | Seed 421 p99 difference | Seed 421 DF17 matches / 630 | Seed 424 p99 difference | Seed 424 DF17 matches / 638 |
+|---|---:|---:|---:|---:|
+| 0.025° | 21.40 dB | 573 | 29.16 dB | 574 |
+| 0.025°, shifted north 0.0125° | 19.74 dB | 552 | 14.31 dB | 576 |
+| 0.0125° | 13.00 dB | 553 | 4.08 dB | 561 |
+| 0.00625° | 5.42 dB | 552 | 1.62 dB | 557 |
+| 0.003125° | 2.80 dB | 549 | 0.92 dB | 557 |
+| 0.0015625°, reference | — | 543 | — | 557 |
+
+There were 886 and 887 covered direct paths, respectively, with zero
+unmatched DF17 across the study. In seed 421 the half-cell shift moved the
+matched count from 573 to 552 at the same resolution. Narrow ridges need
+a resolution and alignment check before their modeled loss is used to
+compare receivers.
+
+On seed 421, the [full MATLAB-language receiver](bench/matlab/RECEIVER_ANALYSIS.md#improved-receiver-profiles)
+in GNU Octave 9.4 matched 592 on flat terrain, 575 on the coarse grid, 555 on the
+shifted coarse grid and 546 on the finest grid. It had zero unmatched DF17 in
+the four runs. The second receiver showed a similar sensitivity to alignment.
+
+On the finest grid, 46 paths in seed 421 and eight in seed 424 had
+positive loss in both single-ridge runs. The far ridge increased loss
+relative to the near ridge on 12 paths in seed 421 and zero in seed 424.
+For every path, the two-ridge loss equaled the larger of the two
+single-ridge losses to the 0.001 dB precision of SigMF. The current model
+selects one dominant obstruction per ray. These comparisons characterize
+the simulator's sensitivity to its inputs, using its finest grid as a
+relative reference.
 
 ### Demodulator
 
@@ -608,36 +698,6 @@ python3 scripts/iq-score.py /tmp/scene.sigmf-meta /tmp/scene.beast
 |---|---|---|
 | Messages vs readsb: busy 6,332 / 6,257; weak signals 1,136 / 1,029 (+10%); impairments 2,462 / 2,391; multipath 1,364 / 1,134; starts within 0.14 samples (readsb 0.54) | core/README.md *Demodulator* | Machine-independent (readsb varies ~0.5% run to run) |
 | Speed, one thread, 2.4 MS/s, 40 s busy: 6.07 ns/sample (69× real time); readsb 5.35 ns on the same laptop | same | Laptop (A/B alternated, medians). **Benchmark host**; the plan's target is ≤ 10 cycles/sample on AVX2. Not in `bench/lab/run.sh` yet |
-
-#### Timing retry
-
-Use the [150-aircraft recording](#busy-traffic-with-all-channel-effects).
-From the repository root, decode it twice and score against SigMF truth.
-
-```bash
-base=core/build/scheduled-study/traffic
-core/build/release/tools/adsb-demod "$base.sigmf-meta" --beast "$base.default.beast"
-core/build/release/tools/adsb-demod "$base.sigmf-meta" --beast "$base.retry.beast" --timing-retry
-python3 core/scripts/iq-score.py "$base.sigmf-meta" "$base.default.beast" --df 17
-python3 core/scripts/iq-score.py "$base.sigmf-meta" "$base.retry.beast" --df 17
-```
-
-In the synthetic recording the retry matched **4,058/5,138** DF17 messages
-versus **4,048/5,138** with default settings. Both runs had zero unmatched
-DF17 and the retry retained all baseline DF17 matches.
-On the M2 laptop, the median of five interleaved release runs was 10.96
-ns/sample with the retry disabled and 12.04 ns/sample with it enabled.
-The preceding build measured 10.88 ns/sample and produced identical
-default Beast output. These are offline processing costs.
-
-On the November 30 capture, repeat on four SC16Q11 windows starting at 0,
-240, 480, and 720 seconds. Use the same timestamped readsb files generated
-by the [real IQ comparison below](#real-iq-demodulator-comparison).
-Match DF17 by payload and time within four samples after clock alignment.
-The retry matched **22,339/22,595** readsb messages versus
-**22,224/22,595** by default and retained all baseline matches. Total DF17
-output grew by 480 on these windows. readsb agreement is a cross-check on
-the capture. Only the synthetic recording has transmission truth.
 
 ### Real IQ demodulator comparison
 
@@ -682,7 +742,13 @@ reports any MATLAB-only DF17 frames and leaves the recovery rate blank.
 
 #### November 30 real IQ results
 
-The professor's `rx2_20261130_192146.sc16` contains 1,939,079,168
+The project's ADS-B capture receiver is the **HamGeek ADI Pluto+ 70 MHz–6 GHz
+SDR**, with an AD936x RF transceiver and XC7Z020 FPGA. The ADS-B recording
+uses a non-USB path. The supervisor's ATSC calibration notes specify RX2 for
+that measurement. The receiver's live output protocol and connection
+details still need confirmation. [Project SDR listing](https://www.aliexpress.us/item/3256808887083049.html) · [ATSC calibration notes](README_UPDATES.md#227-ideas-from-the-discussion-of-2026-12-02)
+
+The supervisor's `rx2_20261130_192146.sc16` contains 1,939,079,168
 SC16Q11 samples at 2.4 MS/s (807.95 seconds). SHA-256
 `f1c278a770431466d94d165d0aee11f40366fae85bd7d6f0ba0c4a66a78c0525`.
 The run used the C++ demodulator from `b60ebe1` with its default settings,
@@ -731,8 +797,22 @@ for the first-minute DF17 overlap.
 | Result (100 aircraft, `check-iq-live.sh`) | Source | Where measured |
 |---|---|---|
 | Unpaced: exactly the frames `adsb-demod` finds (3,545), from a file and from stdin | core/README.md *IQ into the live pipeline* | Machine-independent |
-| Last sample → track state, 1.7 / 6.8 / 27.3 ms blocks: p50 1.2 / 5.2 / 20 ms, p99 2.1 / 9.2 / 37 ms | same | Laptop. **Benchmark host**, then a real RTL-SDR |
+| Last sample → track state, 1.7 / 6.8 / 27.3 ms blocks: p50 1.2 / 5.2 / 20 ms, p99 2.1 / 9.2 / 37 ms | same | Laptop, paced file replay. **Benchmark host** for repeatability |
 | 100× real time, 4 buffers: 77% of blocks dropped and counted | same | Laptop (depends on demodulator speed) |
+
+On real IQ (the professor's capture of 2026-11-30, SC16Q11 at 2.4 MS/s; local only, not in the repository):
+
+```bash
+python3 core/scripts/iq-latency.py core/build/release rx2_20261130_192146.sc16 --format sc16q11 --seconds 120 --rounds 3 --out /tmp/iqlat
+```
+
+| Result (first 120 s, about 430 frames/s, 3 alternating rounds) | Source | Where measured |
+|---|---|---|
+| Last sample → feed datagram sent (`--batch-us 0`), 1.7 / 6.8 / 27.3 ms blocks: p50 1.09 / 4.56 / 16.0 ms (round to round within 0.03 ms), p99 1.98 / 8.40 / 29.5 ms | core/README.md *IQ into the live pipeline* | Laptop (M2, load 2–3). **Benchmark host**: lab step `iqlatency` |
+| Model, half a block + one block's demodulation at the unpaced speed (32.5 ns/sample, 12.8× real time): 0.99 / 3.95 / 15.8 ms | same | Laptop |
+| Subscriber, publish → applied: p50 73–83 µs | same | Laptop, loopback |
+| p99.9 / max in runs without a host stall: 4.1 / 26, 11.4 / 36, 30.7 / 51 ms; one 4,096-block run stalled 50 ms and dropped 24 of 70,313 blocks | same | Laptop: host-bound, not the pipeline's |
+| Frames: 51,354 in every run without a dropped block, equal to the unpaced run; subscriber's book equal to the publisher's in all 9 runs | same | Machine-independent (frames) |
 
 ### A/B arbitration
 
@@ -750,6 +830,222 @@ scripts/check-ab.sh build/release
 | Two IQ receivers (NF 20 dB): 744 copies matched exactly, union 1,138 frames, 16% more than the better line (979); line B's +20 ppm recovered as +20.000 ppm | core/README.md *A/B line arbitration* | Machine-independent |
 | About 25 ns per frame | same | Laptop. **Benchmark host** |
 
+### December 8 paired capture
+
+The professor's simultaneous December 8 archive has two equal-length 1090 MHz IQ members. Each member is 11,243,356,160 bytes (2,810,839,040 complex SC16Q11 samples at 2.4 MS/s, about 19 min 31 s). The receiver is the second Pluto+. For the comparison below, the two streams were decoded independently at their native sample rate.
+
+| Quantity | Result |
+|---|---:|
+| RX1 DF17/18 outputs | 126,937 |
+| RX2 DF17/18 outputs | 90,390 |
+| Exact copies present on both channels | 52,682 |
+| Deduplicated DF17/18 events | 164,645 (+29.7% relative to RX1) |
+| Distinct DF17 ICAO addresses in the union | 230 (RX1 215, RX2 157) |
+| Held-out relative RF clock-fit residual, p99 | 0.097 µs |
+
+To compare, use the same time window and sample format on both members. Decode each with `adsb-demod --format sc16q11 --rate 2400000 --beast OUTPUT.beast`. Preserve each frame's receiver line and sample-clock time. Fit the relative offset and drift from identical DF17/18 payloads and validate on held-out anchors. Deduplicate one-to-one by exact payload within a 20 µs window after alignment. The offline matcher and C++ `adsb-replay --arbitrate --arb-window-us 20` agreed when given the same aligned two-line DF17/18 recording. A 5 µs offline window yielded the same counts on this capture. The decodes reflect propagation and the receiver configuration. The yield difference alone cannot measure channel hardware quality.
+
+### Offline A/B IQ diversity
+
+The A/B arbiter combines frames after decoding. This study also combines
+two aligned sample streams before decoding, then adds new DF17 frames to
+the union of the individual decodes. Each channel is centered and scaled
+by its block median magnitude. The default combines those normalized
+magnitudes by root-mean-square. The fused SigMF file carries magnitude.
+Use the original complex channels for carrier estimation and cancellation.
+
+From the repository root, with NumPy and two 2.4 MS/s SC16Q11 clips that
+start on the same sample and have the same length:
+
+```bash
+out=core/build/iq-diversity
+mkdir -p "$out"
+python3 core/scripts/iq-diversity.py combine RX1.sc16q11 RX2.sc16q11 \
+  --format sc16q11 --rate 2400000 -o "$out/fused"
+core/build/release/tools/adsb-demod RX1.sc16q11 --format sc16q11 --rate 2400000 \
+  --weak-bits 0 --beast "$out/rx1.beast"
+core/build/release/tools/adsb-demod RX2.sc16q11 --format sc16q11 --rate 2400000 \
+  --weak-bits 0 --beast "$out/rx2.beast"
+core/build/release/tools/adsb-demod "$out/fused.sigmf-meta" --weak-bits 0 --beast "$out/fused.beast"
+```
+
+For an independent decode of the fused magnitude in MATLAB:
+
+```matlab
+addpath('bench/matlab');
+r = preambleStudyReceiver('soft', true, 1, 'sequence-and-repair', true, true);
+decodeSigmf('core/build/iq-diversity/fused.sigmf-meta', 'core/build/iq-diversity/fused.matlab.beast', r);
+```
+
+```bash
+python3 core/scripts/iq-diversity.py supplement "$out/rx1.beast" "$out/rx2.beast" \
+  "$out/fused.beast" --confirm "$out/fused.matlab.beast" -o "$out/supplemented.beast"
+```
+
+The supplement command compares exact DF17 payloads within 20 Beast ticks
+(four input samples). It retains the independent A/B union, preferring Rx1
+for duplicates, and appends new events from the fused decode. Omitting
+`--confirm` includes fused candidates from the primary decoder alone.
+
+On three 10-second windows near the start, middle, and end of the December 8
+dual-channel capture, the independent C++ union contained 4,315 DF17
+replies. Energy combining added 400 candidates. C++ and MATLAB agreed on
+375 candidates on the fused waveform. Of these, 212 were absent from all
+four individual C++ and MATLAB channel decodes. The two decoders share the
+same recording, so this is cross-decoder agreement on real IQ.
+
+On synthetic weak and multipath scenes with two IQ seeds each, energy
+combining raised truth matches from 968 to 1,330 of 6,910. All outputs in
+both comparisons matched truth. The three-second independent-noise control
+emitted zero frames. In the seed-451 weak scene, the aligned channels added
+95 truth matches. A one- or two-sample relative delay removed that gain.
+Check alignment before combining. Continue to use the individual decodes
+for the baseline feed and run diversity as an optional offline pass.
+
+### December 9 skyline pilot
+
+The reported skyline session comprises roughly 200 GB of paired IQ in timestamped chunks and a roughly three-hour video. The local RF pilot used the first matched pair, two 1 GB SC16Q11 files at 2.4 MS/s. That is 104.17 s per channel. The video preview runs about 3 h 17 min. Use a matching interval and record its actual offsets. The common filename start is a provisional timestamp reference.
+
+| Quantity in the pilot pair | Result |
+|---|---:|
+| Unique-payload RF timestamp anchors within four input samples | 4,230 of 4,251 |
+| Relative RF timestamp residual among those anchors, p99 | 83.3 ns |
+| Independent C++ DF17 union | 22,183 |
+| C++ magnitude-diversity additions | 1,584 candidates |
+| Replayed tracks with position fixes | 115 |
+
+Use the [offline diversity commands](#offline-ab-iq-diversity) with the matched pair and omit `--confirm` to repeat the unconfirmed candidate tally. Convert the supplemented Beast stream to `.adsbrec` with `adsb-beast-import` and use `adsb-decode` to produce per-frame fields for track/CPR processing. Preserve the single-channel baseline when assigning confidence. The pilot did not independently corroborate the added frames.
+
+For video association, verify start times, time scales and the phone capture, presentation and recorder timestamps. Fit camera intrinsics and pose from skyline landmarks with known coordinates. Select a clearly visible, isolated pass with a continuous ADS-B position track and sufficient pixel motion to constrain clock offset. Reserve another pass to test the fit. Report the image-plane residual and timing uncertainty. The pilot has RF alignment, with camera time offset and visual identity still open. [Camera requirements and UI](PROFESSOR_FEEDBACK.md#5-skyline-footage-and-the-spring-2025-ui)
+
+### Offline coherent diversity and angle of arrival
+
+The [paired IQ study](bench/coherent/README.md) provides commands for
+deterministic calibration and decoding comparisons, noise controls, angular
+projection tests, and a short-real-capture replay. Its combined Beast output
+contains DF17 candidates. The JSON report keeps each channel and beam separate
+for corroboration and exact-payload scoring.
+
+### Experimental Kalman position and repair studies
+
+```sh
+cmake -S core -B core/build/bench -DADSB_BUILD_BENCH=ON -DADSB_WERROR=ON
+cmake --build core/build/bench --target adsb-position-prior-study adsb-kalman-repair-study adsb-demod
+core/build/bench/bench/adsb-position-prior-study
+core/build/bench/bench/adsb-position-prior-study --beast CLEAN_CLIP.beast --innovations
+core/build/bench/bench/adsb-kalman-repair-study 911
+core/build/bench/bench/adsb-kalman-repair-study 911 --candidates
+core/build/bench/bench/adsb-kalman-repair-study 921 --degrade
+```
+
+The Beast study withholds observations to measure forecast and innovation
+coverage. The IQ study reruns the actual bounded repair search and checks
+exact transmitted bytes and timing. Use `adsb-demod --kalman-repair-nis-max N`
+to compare an experimental cutoff on raw captures. Use a separate replay with
+repairs disabled on the other receiver as the corroborating signal. See the
+[Kalman handoff and capture comparisons](core/bench/POSITION_PRIOR.md).
+The same notes give the commands to stream paired tar or ZIP captures and
+single-channel IQ into the decoder. Use the controlled real-IQ replay to
+attenuate, erase, or overlap known transmissions and score the original bytes
+against the resulting repairs.
+
+For PR #56 validation, replay the legacy and frozen fallback modes on
+identical IQ and report exact companion matches, unresolved additions, and
+baseline losses. Use the capture checksum in the handoff to identify the
+December 9 selection, since two archives used the same basename. Keep
+controlled impairment results separate from natural field estimates, and
+reserve fresh recording sessions for evaluating default promotion.
+
+### IQ capture clock accuracy
+
+Mode S timing in the generator follows the four half-microsecond preamble
+pulses and one-microsecond bit intervals in ICAO Annex 10. Adjacent active
+half-bits merge, and the nominal pulse edges are the half-amplitude points
+of the trapezoids. The simulator averages over each ADC sample aperture
+using midpoint quadrature. [ICAO Annex 10, Volume IV, §3.1.2.2.5](https://applications.icao.int/tools/ATMiKIT/story_content/external_files/story_content/external_files/Annex10_Volume%204_cons.pdf#page=33)
+
+`--ppm` sets the initial LO and ADC clock offset. Use
+`--sample-clock-drift PPM/S` to change the ADC sample rate linearly over
+physical time and `--lo-drift PPM/S` to exercise LO drift independently.
+For starting offset `p` and drift `d`, the sample index at physical time
+`t` is `Fs × t × (1 + (p + d × t / 2) × 10⁻⁶)`. For a nonzero sampling
+drift, the renderer inverts this mapping at each sample aperture and the
+SigMF annotations store both the arrival time and sample coordinate.
+`core:sample_rate` gives the nominal rate the decoder sees. [MathWorks sample-rate offset model](https://www.mathworks.com/help/comm/ref/comm.samplerateoffset-system-object.html)
+
+From the repository root after a release build:
+
+```sh
+mkdir -p core/build/clock-fidelity
+base=core/build/clock-fidelity/positive
+core/build/release/tools/adsb-iqsynth -o "$base" \
+  --seed 429 --aircraft 150 --duration 6 --rate 2400000 --format cu8 --tail 1 \
+  --ppm 20 --sample-clock-drift 25 --noise-figure 14 \
+  --ground-reflection 0.7 --reflector 40.06,-88.25,250,6
+core/build/release/tools/adsb-demod "$base.sigmf-meta" --beast "$base.cpp.beast"
+python3 core/scripts/iq-score.py "$base.sigmf-meta" "$base.cpp.beast" \
+  --df 17 --clock-metrics --json
+```
+
+Repeat with `--sample-clock-drift -25` and `0` for the negative and steady
+controls. The ±25 ppm/s settings intentionally stress timing. For the
+MATLAB-language comparison, use the full receiver from the [receiver
+analysis](bench/matlab/RECEIVER_ANALYSIS.md#improved-receiver-profiles) and
+score its Beast output with the same command.
+
+`--clock-metrics` requires Mode S Beast timestamps counted from sample zero
+at the nominal sample rate. It applies the usual four-sample match window
+without fitting away a decoder delay. Nominal errors compare the exported
+timestamp directly to physical truth. Calibrated errors apply the known
+simulation clock mapping to that timestamp first. Adjacent gap errors use
+only pairs that were consecutive in arrival truth and in the decoded
+stream. The report also counts backward emitted timestamps and any matched
+reply that arrived more than one Beast tick before a previously emitted
+match. Report loss and unmatched output alongside timing percentiles,
+which describe matched replies only. Each Beast tick is 83.33 ns.
+
+On the seed 429 captures, the full MATLAB-language receiver compared the
+decoded payload waveform at the selected timestamp and its two neighbouring
+Beast ticks. This reduced the calibrated timestamp tail while keeping the
+same DF17 matches and emitted order. The MATLAB-language runs used Octave
+9.4.
+
+| ADC drift | Decoder | DF17 matched of 3,537 | Nominal timestamp p99 | Calibrated timestamp p99 | Calibrated adjacent gap p99 |
+|---|---|---:|---:|---:|---:|
+| +25 ppm/s | C++ | 1,626 | 556.79 µs | 81.46 ns | 140.16 ns |
+| +25 ppm/s | MATLAB-language receiver | 1,706 | 556.79 µs | 81.46 ns | 140.65 ns |
+| −25 ppm/s | C++ | 1,623 | 322.21 µs | 76.98 ns | 124.43 ns |
+| −25 ppm/s | MATLAB-language receiver | 1,692 | 323.41 µs | 76.98 ns | 124.43 ns |
+
+Before the waveform fit, the MATLAB-language receiver's calibrated p99 was
+103.69 ns and 101.86 ns respectively. None of these runs produced backward
+timestamps or reordered matches. The negative-drift MATLAB-language run had
+one unmatched late copy. The default IQ and metadata regression hashes
+still pass, and the drifting fixture produced identical IQ and metadata
+with one and two rendering threads.
+
+The same timestamp fit kept all 7,873 prior matches on the 600-aircraft
+seed 424 capture, with zero unmatched outputs or reorders. At zero sample
+clock error it gave p99 and p99.9 absolute timestamp errors of 44.62 ns and
+78.58 ns, with an adjacent-gap p99 of 76.71 ns from 5,004 adjacent pairs.
+
+In a separate 2-second floating-point convergence run (seed 430, 75
+aircraft, +25 ppm/s), raising the midpoint count from 8 to 32 reduced RMS
+sample error relative to 64 points from 0.01419 to 0.00071 of full scale.
+These errors are per I or Q component across the recording. C++ matched
+289 of 567 DF17 replies at all four resolutions (8, 16, 32 and 64), with
+calibrated p99 timestamp error of 53.96 ns. Use an oversampling sweep when
+changing pulse, clock or channel settings for a timing benchmark.
+
+For HFT feed benchmarks, keep capture event time, replay release time and
+receiver processing time separate. The clock experiment measures event-time
+accuracy under a known ADC model. For NIC and host latency, use the
+release-lag and transport measurements in the [lab harness](bench/lab/README.md)
+for those stages. Nasdaq ITCH timestamps are
+nanoseconds since midnight, and MoldUDP64 separately provides sequence
+numbers. Validate order-book and exchange-specific workloads against those
+fields and representative market captures. [RFC 7679 on wire and host time](https://www.rfc-editor.org/rfc/rfc7679.html#section-3.7) · [Nasdaq TotalView-ITCH 5.0](https://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/NQTVITCHSpecification_5.0.pdf#page=2) · [MoldUDP64](https://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/moldudp64.pdf#page=3)
+
 ### Transponder carrier frequency (study method)
 
 ```bash
@@ -757,12 +1053,12 @@ cd core
 scripts/check-carrier.sh build/release
 ```
 
-16 checks on generator scenarios with known offsets, drifts, Doppler and receiver error, including a one-sided tail of high transponders and a receiver drift that changes which aircraft form the main group. **CI:** step *Carrier frequency* in job `iq`.
+17 checks on generator scenarios with known offsets, drifts, Doppler and receiver error, including a one-sided tail of high transponders, a receiver drift that changes which aircraft form the main group, and the aircraft-database grouping; plus unit tests (`core/scripts/test_carrier_study.py`). **CI:** step *Carrier frequency* in job `iq`.
 
 | Result (60 aircraft, 60 s, 2.4 MS/s, receiver +12 ppm known) | Source | Where measured |
 |---|---|---|
 | Per message: error p50 23 Hz, p95 117 Hz; Doppler error p50 0.4 Hz; per aircraft: offset error p50 6 Hz, drift error p50 0.08 Hz/s | core/README.md *Transponder frequency study* | Synthetic, machine-independent |
-| The study itself (offsets and drifts by aircraft type) | TODO | **Real recordings** (below) |
+| The study itself (offsets and drifts by aircraft type and operator) | core/README.md *Real capture*, *Who is in the tail* | The professor's capture (2026-11-30), not in the repository |
 
 On a real recording (core/README.md; keep the gain below clipping). 10 minutes at 2.4 MS/s is about 2.9 GB:
 
@@ -770,6 +1066,28 @@ On a real recording (core/README.md; keep the gain below clipping). 10 minutes a
 rtl_sdr -f 1090000000 -s 2400000 -g 30 -n 1440000000 capture.cu8
 core/build/release/tools/adsb-carrier capture.cu8 --format cu8 --rate 2.4e6 --receiver LAT,LON,ALT_M --out messages.csv
 python3 core/scripts/carrier-study.py messages.csv --rx-drift 10 --types ads/aircraft-types-by-hex.json --aircraft-out aircraft.csv
+```
+
+#### ATSC receiver calibration
+
+The [December 2 discussion notes](README_UPDATES.md#227-ideas-from-the-discussion-of-2026-12-02) report that Prof. Lariviere measured the pilot tones of eight Chicago ATSC stations from Willis Tower and the Hancock Center on his Pluto+ RX2 input. The median was **−0.084 ppm**. The station estimates differed by up to 1.2 ppm, and the median varied by about 0.005 ppm between runs. The latter is repeatability. Absolute accuracy depends on the stations' frequency references and the measurement setup.
+
+To estimate receiver error with this approach, compare the receiver's indicated pilot RF frequency with the expected pilot frequency for each station. An unshifted ATSC 1.0 8-VSB pilot is nominally 309,440.559 Hz above the lower edge of its physical RF channel. Use the precise frequency and account for any known station-specific offset. [ATSC A/54A, §8.5](https://www.atsc.org/wp-content/uploads/2015/03/a_54a_with_corr_1.pdf#page=76)
+
+For a receiver whose tuning and sample clocks share one reference, the implied clock error in ppm is `1e6 × (expected RF / indicated RF − 1)`. A reference running fast makes the receiver indicate a lower frequency, so the estimate is positive. Take the median across stations. The discussion notes provide the aggregate result. Recalculating it requires the station list, the expected and measured pilot frequencies, and the measurement settings.
+
+The [initial analysis](core/README.md#transponder-frequency-study-readme_updatesmd-225) used **−0.079 ppm**, the midpoint of the reported −0.078 to −0.080 ppm from one Willis Tower pilot near 530 MHz. The later study by type, year built and operator used the reported eight-station median for the same ADS-B recording. At 1090 MHz, `--rx-ppm -0.084` contributes about −91.6 Hz to the corrected carrier offset at band center, a shift of about −5.5 Hz from the earlier correction. Pass the signed value directly. For another recording, use the calibration for its receiver and clock setup.
+
+The commands below reproduce the study by type, year built and operator. `data/aircraft-db/SOURCE.txt` records the downloaded database. The default URL follows tar1090-db's moving `csv` branch. The results used commit `f8ae9ac` (2026-11-30, SHA-256 `71874aceee874e3bcd263a44ae794263fcd3685997c764f5b551240f1f46679f`), which the pinned URL below fetches.
+
+```bash
+AIRCRAFT_DB_URL=https://raw.githubusercontent.com/wiedehopf/tar1090-db/f8ae9ac90d6e1a83c550bf695e4bea231f706a87/aircraft.csv.gz \
+  core/scripts/fetch-aircraft-db.sh
+grep sha256 data/aircraft-db/SOURCE.txt   # 71874ace…679f
+core/build/release/tools/adsb-carrier rx2_20261130_192146.sc16 --format sc16q11 --rate 2.4e6 --center 1090e6 \
+  --receiver 41.8825,-87.6441,180 --out messages.csv
+python3 core/scripts/carrier-study.py messages.csv --rx-ppm -0.084 --min-messages 100 \
+  --aircraft-db data/aircraft-db/aircraft.csv.gz --aircraft-out aircraft.csv
 ```
 
 ---
@@ -801,6 +1119,7 @@ bench/lab/run.sh --dry-run --steps all --tx-port PORT_A --rx-port PORT_B     # s
 bench/lab/run.sh --cpus 2,3                                                  # host build test core transports
 bench/lab/run.sh --cpus 2,3 --steps xdp --tx-port PORT_A --rx-port PORT_B     # two unused NIC ports cabled together; sudo
 bench/lab/run.sh --steps legacy                                              # before/after benchmark (Docker, ~25 min)
+bench/lab/run.sh --cpus 2,3 --steps iqlatency --iq rx2_20261130_192146.sc16 --iq-format sc16q11   # IQ sample-to-wire (~32 min)
 ```
 
 | Step | Runs |
@@ -812,25 +1131,26 @@ bench/lab/run.sh --steps legacy                                              # b
 | `transports` | `adsb-tx-bench --transport all` (kernel, io_uring with and without SQPOLL) |
 | `xdp` | AF_XDP send and receive, copy then zero-copy, then 10× the rate in the best mode |
 | `legacy` | `bench/legacy/run.sh` |
+| `iqlatency` | `core/scripts/iq-latency.py` on `--iq FILE`: 120 s at real time × blocks 4,096 / 16,384 / 65,536 × 5 rounds, published with `--batch-us 0` to `adsb-feed-cli` |
 
 Options: `--quick` (every step short, to check the suite works), `--tune 2-5` (applies `core/scripts/tune-host.sh` for the run and reverts it; ask first on a shared machine), `--out DIR`, `--rate`, `--size`, `--rounds`. Results: `bench/lab/runs/<UTC time>/` (`SUMMARY.md`, one log per step, `host.json`, `microbench.json`, `legacy/`) and a `.tar.gz` of it to copy back. Check `release lag` in `core.log` before trusting any tail: a p99 far above a few µs means the host stalled the threads.
 
 Host tuning by hand: `core/scripts/tune-host.sh --dry-run --cpus 2-5` (`--apply` needs root, `--revert` undoes it, `--status` shows the state).
 
-**Not in the suite yet** (run by hand on the host, with the commands above): demodulator speed (`adsb-demod` on a generator file), IQ-live latency (`check-iq-live.sh`), feed latency over kernel UDP (`adsb-feed-cli`) and shared memory end to end (`adsb-shm-cli`), gateway latency (`check-gateway.sh`, `adsb-ws-client.mjs`), the arbiter's cost.
+**Not in the suite yet** (run by hand on the host, with the commands above): demodulator speed (`adsb-demod` on a generator file), feed latency over kernel UDP (`adsb-feed-cli`) and shared memory end to end (`adsb-shm-cli`), gateway latency (`check-gateway.sh`, `adsb-ws-client.mjs`), the arbiter's cost.
 
 ---
 
 ## What needs hardware
 
-Consistent with [TEAM.md](TEAM.md) and README_UPDATES.md §22.6.
+The [current analytics plan](README_UPDATES.md#current-analytics-plan) starts with saved or simulated input. The setups below are needed for specific live, calibration and engineering experiments.
 
-| Hardware | Experiments waiting on it |
+| Access or equipment | Experiment |
 |---|---|
-| **Linux benchmark host** (≥ 8 cores, root, isolated cores; ideally Intel RDT) | Every latency number marked **Benchmark host** above; tail analysis (explain every p99.9 outlier class); the PGO and ablation table; a 10,000-aircraft load; the noisy-neighbor isolation matrix (CAT/MBA, needs RDT) |
-| **NIC with AF_XDP zero-copy** (two ports cabled together) | AF_XDP zero-copy numbers (`bench/lab/run.sh --steps xdp`); the plan's ≥ 2× lower p99 TX target |
-| Hardware-timestamping NIC and a second host | Hardware timestamps and PTP (on hold; the professor said software/TSC timestamps are enough) |
-| **RTL-SDR** at ≥ 2.4 MS/s (the Fall 2025 Pi setup), ideally with a GPS-disciplined reference | Live `librtlsdr` run, USB transfer-size sweep, and transponder frequency measurements by aircraft type |
-| A second RTL-SDR | Real two-receiver A/B numbers |
-| Camera and a site (CMI approach path) | Minimal camera fusion (plan §13) |
-| Public Nasdaq ITCH 5.0 files (no hardware) | Workstream J |
+| Paired complex IQ and antenna spacing, orientation, timing and reference metadata | Coherent RX array calibration and angle of arrival. Existing matched capture pairs support offline frame union and noncoherent diversity. |
+| Longer calibrated IQ sessions with a documented frequency reference | Transmitter stability and classification across aircraft, operators and sessions |
+| Matched skyline media and source timestamp metadata | Verify camera pose, clocks, aircraft associations and the demonstration overlay |
+| Supervisor's Pluto+ with verified live output and capture settings | Optional live acquisition timing on the capture receiver |
+| Physical RTL-SDR and 1090 MHz antenna | Live `librtlsdr` verification and the USB transfer-size sweep on the separate lab input |
+| Linux benchmark host, supporting NIC or two hosts as required | Historical transport tails, AF_XDP zero-copy, isolation and optional live hardware timestamp experiments |
+| Alveo U55C VM with a compatible runtime and model | Optional aircraft detector acceleration after establishing a labeled baseline |

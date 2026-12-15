@@ -58,7 +58,8 @@ namespace {
                "  --noise-figure DB     (default 5)\n"
                "  --full-scale DBM      antenna-port power at ADC full scale (default -70; lower = more gain)\n"
                "  --ppm X               LO and sample-clock error (default 0)\n"
-      "  --lo-drift PPM/S      LO error grows by this per second (warm-up; the sample clock stays at --ppm)\n"
+               "  --lo-drift PPM/S      LO error grows by this per second\n"
+               "  --sample-clock-drift PPM/S  ADC clock error grows by this per second (default 0)\n"
                "  --antenna-height M    above ground (default 10)\n"
                "  --omni                isotropic antenna instead of a vertical dipole\n"
                "  --dc I,Q              DC offset, fraction of full scale\n"
@@ -76,6 +77,7 @@ namespace {
                "  --ground-bounce-doppler  use the ground ray's own Doppler and annotate each path\n"
                "  --k-factor K          effective Earth radius factor (default 1.333; larger = ducting)\n"
                "  --diffraction DB/KM   loss beyond the radio horizon (default 1)\n"
+               "  --terrain FILE       local WGS-84 Esri ASCII elevation grid (metres MSL)\n"
                "  --ground-reflection G two-ray |Gamma| (default 0.3; 0 = off)\n"
                "  --reflector LAT,LON,ALT_M,LOSS_DB   fixed reflector (repeatable, up to 6)\n"
                "  --min-snr DB          skip messages below this SNR (default -15)\n"
@@ -249,7 +251,7 @@ int main(int argc, char** argv) {
   syn.duration_s = 10.0;
   syn.keep_transmissions = true;
   adsb::sim::IqConfig cfg;
-  std::string base, data_path, meta_path, scenario_path, generated_option;
+  std::string base, data_path, meta_path, terrain_path, scenario_path, generated_option;
   bool no_meta = false, iq_seed_set = false;
   unsigned threads = std::clamp(std::thread::hardware_concurrency(), 1u, 64u);
 
@@ -304,6 +306,7 @@ int main(int argc, char** argv) {
     else if (a == "--full-scale") cfg.full_scale_dbm = num(val(), a.c_str());
     else if (a == "--ppm") cfg.rx_ppm = num(val(), a.c_str());
     else if (a == "--lo-drift") cfg.lo_drift_ppm_per_s = num(val(), a.c_str());
+    else if (a == "--sample-clock-drift") cfg.sample_clock_drift_ppm_per_s = num(val(), a.c_str());
     else if (a == "--antenna-height") cfg.antenna_height_m = num(val(), a.c_str());
     else if (a == "--omni") cfg.antenna = adsb::sim::AntennaPattern::kOmni;
     else if (a == "--dc") {
@@ -336,6 +339,7 @@ int main(int argc, char** argv) {
     else if (a == "--ground-bounce-doppler") cfg.ground_bounce_doppler = true;
     else if (a == "--k-factor") cfg.k_factor = num(val(), a.c_str());
     else if (a == "--diffraction") cfg.diffraction_db_per_km = num(val(), a.c_str());
+    else if (a == "--terrain") terrain_path = val();
     else if (a == "--ground-reflection") cfg.ground_reflection = num(val(), a.c_str());
     else if (a == "--reflector") {
       const auto v = nums(val(), "--reflector", 4);
@@ -383,6 +387,24 @@ int main(int argc, char** argv) {
   if (!ok_traffic || !adsb::sim::validate_iq_config(cfg, &why)) {
     std::fprintf(stderr, "adsb-iqsynth: %s\n", why.c_str());
     return 1;
+  }
+  if (!terrain_path.empty()) {
+    std::ifstream terrain_file(terrain_path);
+    if (!terrain_file) {
+      std::fprintf(stderr, "adsb-iqsynth: cannot read terrain grid %s\n", terrain_path.c_str());
+      return 1;
+    }
+    cfg.terrain = adsb::sim::TerrainGrid::read(terrain_file, why);
+    if (!cfg.terrain) {
+      std::fprintf(stderr, "adsb-iqsynth: %s: %s\n", terrain_path.c_str(), why.c_str());
+      return 1;
+    }
+    const auto elevation = cfg.terrain->elevation_m(syn.receiver_lat, syn.receiver_lon);
+    if (!elevation) {
+      std::fprintf(stderr, "adsb-iqsynth: terrain grid has no elevation at the receiver\n");
+      return 1;
+    }
+    syn.receiver_alt_m = static_cast<std::int32_t>(std::lround(*elevation));
   }
   const auto t0 = std::chrono::steady_clock::now();
   adsb::sim::SynthOutput traffic;

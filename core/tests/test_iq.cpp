@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -280,6 +281,107 @@ TEST(IqLink, AircraftMountUsesEachPathsDepartureAngle) {
   }
 }
 
+TEST(IqTerrain, ReadsNorthFirstGridAndInterpolatesCellCentres) {
+  std::istringstream input("NCOLS 2\nNROWS 2\nXLLCENTER -1\nYLLCENTER 0\nCELLSIZE 1\n"
+                           "NODATA_VALUE -9999\n30 -9999\n10 20\n");
+  std::string why;
+  const auto grid = TerrainGrid::read(input, why);
+  ASSERT_TRUE(grid) << why;
+  EXPECT_EQ(grid->elevation_m(0.0, -1.0), 10.0);
+  EXPECT_EQ(grid->elevation_m(0.0, -0.5), 15.0);
+  EXPECT_EQ(grid->elevation_m(0.5, -1.0), 20.0);
+  EXPECT_EQ(grid->elevation_m(1.0, -1.0), 30.0);
+  EXPECT_FALSE(grid->elevation_m(0.5, -0.5));
+  EXPECT_FALSE(grid->elevation_m(0.0, -1.6));
+}
+
+TEST(IqTerrain, RejectsMalformedGrids) {
+  const std::string header = "ncols 2 nrows 2 xllcorner 0 yllcorner 0 cellsize 1 ";
+  for (const char* data : {"0 1 2", "0 1 2 3 4", "0 1 invalid 3", "0 1 30000 3"}) {
+    std::istringstream input(header + data);
+    std::string why;
+    EXPECT_FALSE(TerrainGrid::read(input, why)) << data;
+    EXPECT_FALSE(why.empty());
+  }
+}
+
+TEST(IqTerrain, RidgeAddsKnifeEdgeLossAndShadowsSmoothGroundBounce) {
+  const Site site{0.0, 0.0, 0.0, 10.0};
+  Emitter aircraft;
+  aircraft.lat = 0.08;
+  aircraft.alt_m = 500.0;
+  IqConfig cfg = clean_config();
+  cfg.ground_reflection = 0.5;
+  cfg.reflectors = {{0.07, 0.0, 600.0, 8.0}};
+  const auto reference = compute_link(site, aircraft, cfg);
+  ASSERT_EQ(reference.n_paths, 3);
+  const std::string header = "ncols 2 nrows 9 xllcorner -0.005 yllcorner -0.005 cellsize 0.01 ";
+  std::istringstream flat(header + "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0");
+  std::string why;
+  cfg.terrain = TerrainGrid::read(flat, why);
+  ASSERT_TRUE(cfg.terrain) << why;
+  const auto flat_link = compute_link(site, aircraft, cfg);
+  EXPECT_EQ(flat_link.terrain_loss_db, 0.0);
+  EXPECT_DOUBLE_EQ(flat_link.power_dbm, reference.power_dbm);
+  ASSERT_EQ(flat_link.n_paths, reference.n_paths);
+  EXPECT_DOUBLE_EQ(flat_link.paths[1].amplitude, reference.paths[1].amplitude);
+  EXPECT_DOUBLE_EQ(flat_link.paths[2].amplitude, reference.paths[2].amplitude);
+
+  std::istringstream ridge(header + "0 0 0 0 0 0 0 0 400 400 0 0 0 0 0 0 0 0");
+  cfg.terrain = TerrainGrid::read(ridge, why);
+  ASSERT_TRUE(cfg.terrain) << why;
+  const auto blocked = compute_link(site, aircraft, cfg);
+  const double d = reference.ground_distance_m;
+  const double bulge = d * d / (8.0 * cfg.k_factor * 6'371'000.0);
+  const double v = (400.0 - (500.0 + 10.0) / 2.0 + bulge) * std::sqrt(8.0 * cfg.center_hz / (kC * d));
+  const double expected = 6.9 + 20.0 * std::log10(std::hypot(1.0, v - 0.1) + v - 0.1);
+  ASSERT_TRUE(blocked.terrain_loss_db);
+  EXPECT_NEAR(*blocked.terrain_loss_db, expected, 1e-6);
+  EXPECT_NEAR(reference.power_dbm - blocked.power_dbm, expected, 1e-6);
+  EXPECT_DOUBLE_EQ(blocked.range_m, reference.range_m);
+  EXPECT_DOUBLE_EQ(blocked.baseband_hz, reference.baseband_hz);
+  ASSERT_EQ(blocked.n_paths, 2);
+  EXPECT_DOUBLE_EQ(blocked.paths[1].delay_s, reference.paths[2].delay_s);
+  EXPECT_LT(blocked.paths[1].amplitude, reference.paths[2].amplitude);
+
+  aircraft.lat = 0.09;
+  EXPECT_FALSE(compute_link(site, aircraft, cfg).terrain_loss_db);
+}
+
+TEST(IqTerrain, IncompleteProfileUsesTheExistingPropagationModel) {
+  IqConfig cfg = clean_config();
+  const Site site{0.0, 0.0, 0.0, 10.0};
+  Emitter aircraft;
+  aircraft.lat = 0.02;
+  aircraft.alt_m = 100.0;
+  const auto reference = compute_link(site, aircraft, cfg);
+  std::istringstream input("ncols 2 nrows 3 xllcenter 0 yllcenter 0 cellsize 0.01 "
+                           "0 0 -9999 -9999 0 0");
+  std::string why;
+  cfg.terrain = TerrainGrid::read(input, why);
+  ASSERT_TRUE(cfg.terrain) << why;
+  const auto incomplete = compute_link(site, aircraft, cfg);
+  EXPECT_FALSE(incomplete.terrain_loss_db);
+  EXPECT_DOUBLE_EQ(incomplete.power_dbm, reference.power_dbm);
+}
+
+TEST(IqTerrain, LocalProfileDoesNotTakeTheLongWayAroundTheAntimeridian) {
+  IqConfig cfg = clean_config();
+  const Site site{0.0, -179.0, 0.0, 10.0};
+  Emitter aircraft;
+  aircraft.lon = 179.0;
+  aircraft.alt_m = 500.0;
+  const auto reference = compute_link(site, aircraft, cfg);
+  std::istringstream input("ncols 4 nrows 2 xllcorner -180 yllcorner -90 cellsize 90 "
+                           "0 400 400 0 0 400 400 0");
+  std::string why;
+  cfg.terrain = TerrainGrid::read(input, why);
+  ASSERT_TRUE(cfg.terrain) << why;
+  const auto link = compute_link(site, aircraft, cfg);
+  EXPECT_FALSE(link.terrain_loss_db);
+  EXPECT_DOUBLE_EQ(link.power_dbm, reference.power_dbm);
+}
+
 TEST(IqLink, DopplerSignAndSize) {
   IqConfig cfg = clean_config();
   Site site{40.0, -88.0, 0.0, 10.0};
@@ -538,6 +640,7 @@ TEST(IqLink, ConfigValidation) {
   EXPECT_TRUE(bad([](IqConfig& c) { c.noise_figure_db = 1e300; }));
   EXPECT_TRUE(bad([](IqConfig& c) { c.tail_s = 1e14; }));
   EXPECT_TRUE(bad([](IqConfig& c) { c.sample_rate_hz = std::nan(""); }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.sample_clock_drift_ppm_per_s = 26; }));
   EXPECT_TRUE(bad([](IqConfig& c) { c.tx_power_max_dbm = c.tx_power_min_dbm - 1; }));
   EXPECT_TRUE(bad([](IqConfig& c) { c.tx_shadow_db = -1; }));
   EXPECT_TRUE(bad([](IqConfig& c) { c.reflectors.push_back({40, -88, 100, -3}); }));
@@ -594,6 +697,36 @@ TEST(IqWaveform, PulseTimingAndAmplitude) {
   const double t_tx = 0.0002;
   EXPECT_NEAR(m.arrival_s, t_tx + m.link.range_m / kC, 1e-12);
   EXPECT_NEAR(m.sample_pos, m.arrival_s * fs, 1e-6);
+}
+
+TEST(IqWaveform, SamplingClockDriftMovesWaveformAndTruthTogether) {
+  SynthConfig syn = one_message_synth();
+  syn.duration_s = 0.21;
+  const auto frame = df17();
+  const SynthOutput traffic = traffic_of({transmission(syn, frame, 0.5, 30000, 0.2)});
+  for (double drift : {-25.0, 25.0}) {
+    IqConfig cfg = clean_config(8e6);
+    cfg.rx_ppm = 20.0;
+    cfg.sample_clock_drift_ppm_per_s = drift;
+    const IqPlan plan = plan_iq(syn, traffic, cfg);
+    ASSERT_EQ(plan.messages.size(), 1u);
+    const auto to_index = [&](double seconds) {
+      return cfg.sample_rate_hz * seconds * (1.0 + (cfg.rx_ppm + 0.5 * drift * seconds) * 1e-6);
+    };
+    const IqMessage& m = plan.messages[0];
+    EXPECT_EQ(plan.total_samples, static_cast<std::uint64_t>(std::ceil(to_index(syn.duration_s))));
+    EXPECT_NEAR(m.sample_pos, to_index(m.arrival_s), 1e-8);
+    EXPECT_GT(std::abs(m.sample_pos - m.arrival_s * cfg.sample_rate_hz * (1.0 + cfg.rx_ppm * 1e-6)), 3.0);
+    const std::string meta = sigmf_meta(syn, cfg, plan);
+    EXPECT_NE(meta.find("\"sample_clock_drift_ppm_per_s\": " + std::to_string(static_cast<int>(drift))), std::string::npos);
+    EXPECT_NE(meta.find("\"adsb:arrival_s\": "), std::string::npos);
+    const auto iq = render_all(plan, cfg);
+    const double amp = m.link.paths[0].amplitude;
+    EXPECT_NEAR(mag(iq, to_index(m.arrival_s + 0.25e-6)), amp, amp * 0.01);
+    EXPECT_LT(mag(iq, to_index(m.arrival_s + 0.75e-6)), amp * 1e-4);
+    const double local_rate = cfg.sample_rate_hz * (1.0 + (cfg.rx_ppm + drift * m.arrival_s) * 1e-6);
+    EXPECT_EQ(slice(iq, m.sample_pos, local_rate, m.len), std::vector<std::uint8_t>(frame.bytes, frame.bytes + frame.len));
+  }
 }
 
 TEST(IqWaveform, CarrierFrequencyIsWhatTheTruthSays) {

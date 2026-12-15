@@ -105,6 +105,7 @@ inline state::FrameMeta meta_of(const record::Record& r) {
   m.rx_ns = r.rx_ns;
   m.radio_ts = r.radio_ts;
   m.line = r.line;
+  m.repaired = r.changed_upstream();
   return m;
 }
 

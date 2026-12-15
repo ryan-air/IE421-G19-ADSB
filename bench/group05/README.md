@@ -1,0 +1,200 @@
+# Spring 2025 Group 05 GUI integration
+
+Group 05's active demo is the Cesium **ATC Collision Tracker**, with the
+conflict panel, yellow prediction cones, and aircraft type filter. Its Express
+`server.js` serves `public/index.html`, the Cesium package and `/config`.
+`public/config-fetch.js` loads `public/atc_collision_tracker.js`. The original
+tracker starts 50 randomly generated aircraft and advances their positions on
+a timer. It has no aircraft database, track retrieval endpoint, WebSocket
+consumer, or historical replay input. Its optional Flask isolation forest
+provides anomaly training and scoring. The aircraft feed does not use it.
+
+The adapter stages the original application outside this repository. It
+replaces the simulation input with the existing Group 09 WebSocket feed and
+hands positions to Group 05's existing entity renderer and collision view.
+Group 24 is the parallel archival path for the same Beast messages.
+
+```text
+IQ → adsb-demod → Beast → adsb-beast-import → .adsbrec
+                  │                             ↓
+                  │                        adsb-publish
+                  │                             ↓
+                  │                       Group 09 gateway → Group 05 Cesium
+                  └→ Group 24 beast2parquet → load_parquet.py → PostgreSQL
+```
+
+The live path is `adsb-live --iq ... --publish` into the same gateway. Recorded
+Beast output from coherent diversity can be substituted for the first Beast
+file. The Group 24 loader can preserve its raw payloads, ticks, and Beast
+signal bytes in the archive. The track feed exposes ADS-B integrity fields
+but carries no per-frame Beast signal byte or upstream RF method flag.
+Retain a coherent report and its source Beast alongside the archive for
+candidate provenance.
+
+## Launch
+
+Requires Node 22+, Python 3, curl, CMake and a C++20 compiler. Run from the
+Group 09 checkout. On macOS with an older system C++ library, select a recent
+Clang when configuring CMake.
+
+```bash
+run=$(mktemp -d /tmp/adsb-group05.XXXXXX)
+python3 bench/group05/fetch-source.py "$run/group05"
+npm --prefix "$run/group05" ci --no-audit --no-fund
+node bench/group05/prepare.mjs "$run/group05" "$run/staged"
+node --test bench/group05/track-adapter.test.mjs
+
+cmake -S core -B "$run/core" -DADSB_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build "$run/core" --target adsb-iqsynth adsb-demod adsb-beast-import adsb-publish adsb-live -j 4
+tools="$run/core/tools"
+"$tools/adsb-iqsynth" -o "$run/chicago" --receiver 41.88,-87.63 \
+  --aircraft 12 --duration 12 --seed 421 --max-range 9 --ground 0 \
+  --full-scale -40 --format cf32 --threads 4
+"$tools/adsb-demod" "$run/chicago.sigmf-meta" --beast "$run/chicago.beast"
+"$tools/adsb-beast-import" "$run/chicago.beast" -o "$run/chicago.adsbrec" \
+  --receiver 41.88,-87.63 --start 2026-12-15T18:00:00Z
+
+node gateway/bin/adsb-gateway.mjs --feed 127.0.0.1:41900 &
+gateway_pid=$!
+PORT=8001 node "$run/staged/server.js" &
+gui_pid=$!
+trap 'kill "$gui_pid" "$gateway_pid" 2>/dev/null || true' EXIT
+
+# Open http://127.0.0.1:8001/ before publishing. Keep this shell open.
+"$tools/adsb-publish" "$run/chicago.adsbrec" --feed 127.0.0.1:41900 \
+  --bind 127.0.0.1 --speed 0.7
+```
+
+Use `--no-flush` for a demo that holds the final scene after the replay. Without
+it, the default replay sends deletes and the tracker clears the aircraft.
+Restart the publisher to replay again. For direct, live-style IQ with the same
+GUI and gateway:
+
+```bash
+"$tools/adsb-live" --iq "$run/chicago.sigmf-meta" --receiver 41.88,-87.63 \
+  --publish 127.0.0.1:41900
+```
+
+The demo defaults to [Esri World Imagery](https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer)
+with attribution. An optional `CESIUM_ION_TOKEN` uses the original Cesium ion
+imagery. Stage with `GROUP05_OFFLINE_IMAGERY=1` for bundled Natural Earth.
+The stage uses Group 05's original cargo model as its generic marker. Set
+`GROUP05_TYPE_LOOKUP=/path/to/types.json` at staging time to use a local
+JSON object of uppercase ICAO address to type designator, such as
+`{"A0481C":"B738"}`. Keep registry data outside this checkout. The pinned
+[tar1090 registry](../../REPRODUCING.md#atsc-receiver-calibration) provides
+those fields. Group 05's existing table maps known designators to its
+original categories. Unmapped types can fall back to broadcast light or
+rotary-wing categories, or remain Unknown.
+
+For the recorded demo, open
+`http://127.0.0.1:8001/?replay=1&conflict=1` while replay runs. The checkbox
+adds a clearly labeled pair of synthetic head-on aircraft to demonstrate
+the conflict panel. Synthetic and recorded aircraft are compared separately.
+The staged CPA check includes head-on traffic, evaluates up to the selected
+prediction horizon, applies the distance threshold, and converts metres to
+nautical miles for display. It checks pairs across the demo's track set
+and displays a heuristic score. This small replay visualization has no
+operational collision-warning validation.
+
+To replay coherent output, reproduce the fixture in PR #59 and import its
+`combined.beast` through the same decoder/state path:
+
+```bash
+"$tools/adsb-beast-import" "$coherent_results/equal-31/result/combined.beast" \
+  -o "$run/coherent.adsbrec" --receiver 40.04,-88.28
+"$tools/adsb-publish" "$run/coherent.adsbrec" --feed 127.0.0.1:41900 \
+  --bind 127.0.0.1 --speed 0.2
+```
+
+For Group 24 archiving, use the same `chicago.beast`, an explicit first-frame
+UTC anchor, and `--raw --ticks` as in [PR #58](https://github.com/ryan-air/IE421-G19-ADSB/pull/58).
+Run the existing loader against a disposable database. The browser connects
+only to the Group 09 gateway.
+
+## Semantics and verification
+
+- The adapter carries the exact wire event timestamp as a decimal string of
+  nanoseconds, separate from browser receipt time. Radio-clock replay and
+  live host-clock time have different origins. The displayed positions follow
+  the publisher's paced state updates. Group 24 anchors Beast to UTC
+  separately. The GUI does not extrapolate observed positions between updates.
+- ICAO, callsign, track, heading reference, speed, vertical rate, altitude
+  and its reference come from the track feed. Unknown callsigns display
+  the identifier. An absent position or altitude is withheld. Missing
+  kinematics suppress the cone and conflict inputs for that track. The
+  original renderer plots both pressure and GNSS altitude as height after
+  converting feet to metres. Preserve the source reference for interpretation.
+- The aircraft filter uses the exact type lookup where available, then the
+  two unambiguous Group 05 label fallbacks described above. Unknown is
+  separately selectable.
+- The existing feed client applies snapshots and track deletes, and the
+  adapter removes expired or evicted entities and cones. Feed status is
+  displayed in the GUI. Group 05's optional anomaly service and simulation
+  timer are outside the adapted feed path.
+- The adapter unit tests cover field precision, invalid positions, and missing
+  kinematics. Chromium verified 11 simultaneous aircraft, labels, Cesium
+  entity coordinates, repeated movement with advancing wire event time, and
+  replay-end deletion using the actual Group 05 application. The same 829
+  decoded messages from 12 aircraft loaded into disposable PostgreSQL through
+  Group 24. A separate paced-IQ test also showed 11 simultaneous aircraft.
+  The 222-event coherent fixture from PR #59 also replayed and showed four
+  simultaneous positioned aircraft at the browser check. No physical
+  receiver was used.
+- A 20-second real RX2 excerpt already recorded on the Pluto+ yielded
+  7,921 Beast messages for 88 addresses, all loaded in a disposable Group
+  24 PostgreSQL database. Chromium displayed positioned aircraft from
+  that excerpt with satellite tiles and the original type filters. The
+  separate controlled head-on pair verified the conflict panel.
+
+With the gateway and GUI still running and no active publisher, reproduce
+the optional Chromium check and capture a screenshot:
+
+```bash
+npm install --prefix "$run/browser" --no-audit --no-fund playwright@1.66.0
+"$run/browser/node_modules/.bin/playwright" install chromium --only-shell
+PLAYWRIGHT_DIR="$run/browser" node bench/group05/check-browser.mjs \
+  "$tools" "$run/chicago.adsbrec" "$run/group05.png"
+```
+
+Camera association remains separate. The skyline pilot provides provisional
+timing. The Group 05 renderer has Cesium entity and line primitives that could
+draw calibrated camera rays or AoA constraints, but its feed input has no
+optical-ray or RF angular measurement contract. Treat a two-antenna AoA
+projection as a constraint, with reference and uncertainty, before associating
+it with a displayed track.
+
+## Existing work reused
+
+- **Spring 2025 Group 05**, Jonathan Wang, Maison Wu, Bartu Koksal and Kaan
+  Yigit. [University Box source](https://uofi.box.com/s/qqd16fa4m19wyxwuj3we8ispogu9pxbg),
+  `group_05_project-main.zip`, file version `2949181057590`. Box reports archive
+  SHA-1 `0b636349aa7a927da952df1ef0de39f13362276a`. The selective download emits
+  per-entry SHA-256 checksums. Original tracker SHA-256 is
+  `90247ce45184f9403def6983dea2eb14eeedb8a5fa7264ba99d4a5bf0955547a`.
+  No Git origin or revision was in the inspected source. `package.json`
+  declares ISC. There is no standalone license in the archive listing or
+  separate verified license for the model asset. Source and assets stay in
+  the external checkout. The staging edits target `server.js`,
+  `public/index.html` and `public/atc_collision_tracker.js`; `config-fetch.js`
+  and the fallback aircraft model are used unchanged.
+- **Group 24**, Aadyanth Rao and Aryan Patel. [Pinned checkout](https://github.com/AadyanthRao/IE421_ADSB_DB/tree/5d6e62636cffc9cdd92f693c209b1a7f7e6702db).
+  `converter/src/beast2parquet.cpp`, `db/load_parquet.py`, `db/schema.sql`
+  and `db/post_load.sql` are used unchanged from a separate checkout.
+  No top-level license grant was found at that revision.
+- **Group 09.** Ryan Santosh's C++ decoder, recording tools, publisher, gateway
+  and browser feed expose live and replayed tracks. Philip Westling's RF
+  validation and diversity work inform the upstream pipeline. Aniket's [PR #58](https://github.com/ryan-air/IE421-G19-ADSB/pull/58)
+  covers Group 24 archival compatibility and [PR #59](https://github.com/ryan-air/IE421-G19-ADSB/pull/59)
+  covers coherent DF17 output. This branch starts at `6fc4f5e` and uses the
+  existing Beast and track interfaces. See [repository attribution](../../NOTICE)
+  and [Apache-2.0 license](../../LICENSE).
+- The Group 05 lockfile selects CesiumJS 1.129.0 (Apache-2.0), Express 5.1.0
+  (MIT), and dotenv 16.5.0 (BSD-2-Clause). Optional verification uses
+  Playwright 1.66.0 (Apache-2.0).
+
+## New contribution
+
+Aniket Shandilya implemented external source retrieval, testable staging and
+track mapping, and exercised the integrated browser and archival paths with
+AI-assisted development.

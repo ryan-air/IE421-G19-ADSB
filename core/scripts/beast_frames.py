@@ -1,6 +1,12 @@
 """Decode timestamped messages from a Beast byte stream."""
 
 
+def encode_beast(kind, tick, signal, payload):
+    """Encode one Beast frame, including escapes inside the body."""
+    body = tick.to_bytes(6, "big") + bytes((signal,)) + payload
+    return bytes((0x1A, kind)) + body.replace(b"\x1a", b"\x1a\x1a")
+
+
 def parse_beast(data):
     """Return (timestamp, HEX) for Mode S and Mode A/C frames."""
     return [(timestamp, payload) for timestamp, payload, _ in beast_frames(data)]

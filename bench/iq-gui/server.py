@@ -229,6 +229,17 @@ def run_tool(command, directory, log, output=None, *, env=None):
         raise ValueError(detail or f"{Path(command[0]).name} exited with code {result.returncode}.")
 
 
+def export_replay(tools, directory, receiver):
+    """Package baseline decoder output for the existing track replay pipeline."""
+    importer = tools / "adsb-beast-import"
+    if not importer.is_file() or not (directory / "cpp.beast").stat().st_size:
+        return None
+    filename = "scenario.adsbrec"
+    run_tool([str(importer), "cpp.beast", "-o", filename, "--source", "synthetic-iq",
+              "--receiver", ",".join(map(str, receiver))], directory, "replay.log")
+    return filename
+
+
 def score(directory, receiver, beast):
     name = f"{receiver}.json"
     run_tool([sys.executable, str(SCRIPTS / "iq-score.py"), "scenario.sigmf-meta", beast, "--df", "17", "--json"],
@@ -326,6 +337,12 @@ class App:
                           *(["--timing-retry"] if retry else [])], directory, f"{stem}.log")
                 scores[name] = score(directory, stem, f"{stem}.beast")
                 files += [f"{stem}.beast", f"{stem}.json"]
+            try:
+                replay = export_replay(self.tools, directory, receiver_position)
+                if replay:
+                    files.append(replay)
+            except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+                notes.append(f"Replay export: {error}")
             if options["readsb"]:
                 self.update(run_id, stage="Comparing readsb")
                 try:

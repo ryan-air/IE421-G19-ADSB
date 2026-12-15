@@ -28,6 +28,24 @@ constexpr double kFpmToMps = 0.3048 / 60.0;
 constexpr double kFtToM = 0.3048;
 constexpr double kGroundAntennaM = 3.0;  // transponder antenna of a taxiing aircraft
 
+struct SampleClock {
+  double initial_hz;
+  double slope_hz_per_s;
+
+  explicit SampleClock(const IqConfig& cfg)
+      : initial_hz(cfg.sample_rate_hz * (1.0 + cfg.rx_ppm * 1e-6)),
+        slope_hz_per_s(cfg.sample_rate_hz * (cfg.sample_clock_drift_ppm_per_s * 1e-6)) {}
+
+  double sample_at(double time_s) const {
+    return time_s * initial_hz + (0.5 * slope_hz_per_s * time_s) * time_s;
+  }
+
+  // Stable inverse of sample_at, including when the drift is close to zero.
+  double time_at(double sample) const {
+    return 2.0 * sample / (initial_hz + std::sqrt(initial_hz * initial_hz + 2.0 * slope_hz_per_s * sample));
+  }
+};
+
 struct Vec3 {
   double x = 0, y = 0, z = 0;
 };
@@ -99,6 +117,64 @@ double tx_antenna_gain_db(const IqConfig& cfg, double from_h, double to_h, doubl
 
 double fspl_db(double range_m, double freq_hz) {
   return 20.0 * pm::log10(4.0 * pm::kPi * std::max(range_m, 1.0) * freq_hz / kC);
+}
+
+struct TerrainPoint {
+  double lat, lon, alt_m;
+};
+
+struct TerrainEffect {
+  double loss_db = 0.0;
+  bool obstructed = false;
+};
+
+std::optional<TerrainEffect> terrain_effect(const TerrainGrid& grid, TerrainPoint a, TerrainPoint b,
+                                            double distance, double earth_radius, double freq_hz,
+                                            double flat_alt_m) {
+  if (distance <= 0.0 || std::abs(a.lon - b.lon) > 180.0 ||
+      !grid.elevation_m(a.lat, a.lon) || !grid.elevation_m(b.lat, b.lon)) return std::nullopt;
+  // Sample at least twice per cell along either raster axis. This straight
+  // geographic profile is a local approximation for a regional grid.
+  const double span = std::max(std::abs(b.lat - a.lat), std::abs(b.lon - a.lon));
+  const double cell = grid.cell_size_deg();
+  const auto steps = static_cast<std::size_t>(std::max(2.0, std::ceil(2.0 * span / cell)));
+  double worst = -1.0, flat_worst = -1.0;
+  auto sample = [&](double t) {
+    if (!(t > 0.0 && t < 1.0)) return true;
+    const auto elevation = grid.elevation_m(a.lat + t * (b.lat - a.lat), a.lon + t * (b.lon - a.lon));
+    if (!elevation) return false;
+    const double d1 = t * distance, d2 = (1.0 - t) * distance;
+    const double bulge = d1 * d2 / (2.0 * earth_radius);
+    const double ray_m = a.alt_m + t * (b.alt_m - a.alt_m) - bulge;
+    const double scale = std::sqrt(2.0 * freq_hz * distance / (kC * d1 * d2));
+    worst = std::max(worst, (*elevation - ray_m) * scale);
+    flat_worst = std::max(flat_worst, (flat_alt_m - ray_m) * scale);
+    return true;
+  };
+  for (std::size_t i = 1; i < steps; ++i) {
+    if (!sample(static_cast<double>(i) / static_cast<double>(steps))) return std::nullopt;
+  }
+  // Catch narrow ridge crests at the grid's interpolation breakpoints even
+  // when no regularly spaced sample lands on a cell centre.
+  auto sample_centres = [&](double from, double to, double lower_edge) {
+    const double first = (from - lower_edge) / cell - 0.5;
+    const double last = (to - lower_edge) / cell - 0.5;
+    for (double i = std::floor(std::min(first, last)) + 1.0; i < std::max(first, last); i += 1.0) {
+      if (!sample((i - first) / (last - first))) return false;
+    }
+    return true;
+  };
+  if (!sample_centres(a.lat, b.lat, grid.south_deg()) || !sample_centres(a.lon, b.lon, grid.west_deg())) {
+    return std::nullopt;
+  }
+  // ITU-R P.526 single knife edge. Subtract the loss of the same profile
+  // with level ground so Earth's curvature is not charged a second time.
+  auto knife_edge_db = [](double v) {
+    if (v <= -0.78) return 0.0;
+    const double x = v - 0.1;
+    return 6.9 + 20.0 * pm::log10(std::sqrt(1.0 + x * x) + x);
+  };
+  return TerrainEffect{std::max(0.0, knife_edge_db(worst) - knife_edge_db(flat_worst)), worst > 0.0};
 }
 
 double frac(double x) { return x - std::floor(x); }
@@ -403,6 +479,7 @@ bool validate_iq_config(const IqConfig& c, std::string* why) {
       !in(c.antenna_height_m, 0, 1000, "antenna height") || !in(c.cable_loss_db, 0, 100, "cable loss") ||
       !in(c.noise_figure_db, 0, 50, "noise figure") || !in(c.full_scale_dbm, -200, 50, "full scale") ||
       !in(c.rx_ppm, -1000, 1000, "ppm") || !in(c.lo_drift_ppm_per_s, -1, 1, "LO drift") ||
+      !in(c.sample_clock_drift_ppm_per_s, -25, 25, "sample clock drift") ||
       !in(c.dc_i, -1, 1, "DC offset I") || !in(c.dc_q, -1, 1, "DC offset Q") ||
       !in(c.iq_gain_imbalance, -0.5, 0.5, "IQ gain imbalance") || !in(c.iq_phase_deg, -45, 45, "IQ phase") ||
       !in(c.tx_power_min_dbm, -50, 90, "tx power min") || !in(c.tx_power_max_dbm, c.tx_power_min_dbm, 90, "tx power max") ||
@@ -469,13 +546,29 @@ LinkResult compute_link(const Site& site, const Emitter& e, const IqConfig& cfg)
   r.doppler_hz = cfg.doppler ? -f_tx * r.range_rate_mps / kC : 0.0;
   r.baseband_hz = baseband(r.range_rate_mps);
 
-  const double amp = std::sqrt(pm::db_to_power(r.power_dbm - cfg.full_scale_dbm));
+  const TerrainPoint receiver{site.lat, site.lon, site.ground_alt_m + h_r};
+  const TerrainPoint transmitter{e.lat, e.lon, e.alt_m};
+  auto terrain_on = [&](TerrainPoint a, TerrainPoint b, double distance) -> std::optional<TerrainEffect> {
+    if (!cfg.terrain) return std::nullopt;
+    return terrain_effect(*cfg.terrain, a, b, distance, re, f_tx, site.ground_alt_m);
+  };
+  const auto terrain = terrain_on(receiver, transmitter, d);
+  const double clear_amp = std::sqrt(pm::db_to_power(r.power_dbm - cfg.full_scale_dbm));
+  if (terrain) {
+    r.terrain_loss_db = terrain->loss_db;
+    r.path_loss_db += terrain->loss_db;
+    r.power_dbm -= terrain->loss_db;
+  }
+  const double amp = terrain && terrain->loss_db > 0.0
+                         ? std::sqrt(pm::db_to_power(r.power_dbm - cfg.full_scale_dbm))
+                         : clear_amp;
   r.paths[r.n_paths++] = {0.0, amp, 0.0, r.baseband_hz};
 
   // Two-ray ground bounce over the same effective (k R) Earth as the horizon:
   // specular point, path difference and divergence factor. None beyond the
-  // horizon (the ground hides the reflection point).
-  if (cfg.ground_reflection > 0 && d <= r.horizon_m) {
+  // horizon (the ground hides the reflection point). Suppress this smooth
+  // surface approximation when terrain blocks even the direct ray.
+  if ((!terrain || !terrain->obstructed) && cfg.ground_reflection > 0 && d <= r.horizon_m) {
     const bool own_doppler = cfg.doppler && cfg.ground_bounce_doppler;
     const double d_rate = own_doppler ? ground_range_rate(site, e) : 0.0;
     const double h_t_rate = own_doppler && e.alt_m - site.ground_alt_m > 0.5 ? e.vel_up_mps : 0.0;
@@ -484,7 +577,7 @@ LinkResult compute_link(const Site& site, const Emitter& e, const IqConfig& cfg)
       const double rx_gain_delta = antenna_gain_db(cfg.antenna, -b.grazing_rad) - r.antenna_gain_db;
       const double tx_gain_delta = tx_antenna_gain_db(cfg, h_t, 0.0, b.tx_distance_m, re) - r.tx_antenna_gain_db;
       const double g = std::sqrt(pm::db_to_power(rx_gain_delta + tx_gain_delta));
-      r.paths[r.n_paths++] = {b.delta_m / kC, amp * cfg.ground_reflection * b.divergence * g,
+      r.paths[r.n_paths++] = {b.delta_m / kC, clear_amp * cfg.ground_reflection * b.divergence * g,
                               delay_phase(b.delta_m), baseband(r.range_rate_mps + b.delta_rate_mps)};
       r.has_ground_reflection = true;
     }
@@ -506,8 +599,11 @@ LinkResult compute_link(const Site& site, const Emitter& e, const IqConfig& cfg)
     const double beyond1 = std::max(0.0, dt - std::sqrt(2.0 * re * h_t) - std::sqrt(2.0 * re * h_p));
     const double beyond2 = std::max(0.0, dr - std::sqrt(2.0 * re * h_r) - std::sqrt(2.0 * re * h_p));
     const double tx_gain = tx_antenna_gain_db(cfg, h_t, h_p, dt, re);
-    const double p_dbm = e.power_dbm + antenna_gain_db(cfg.antenna, el_r) + tx_gain - fspl_db(total, f_tx) -
-                         refl.loss_db - cfg.diffraction_db_per_km * (beyond1 + beyond2) / 1000.0 - cfg.cable_loss_db;
+    double p_dbm = e.power_dbm + antenna_gain_db(cfg.antenna, el_r) + tx_gain - fspl_db(total, f_tx) -
+                   refl.loss_db - cfg.diffraction_db_per_km * (beyond1 + beyond2) / 1000.0 - cfg.cable_loss_db;
+    const TerrainPoint reflector{refl.lat, refl.lon, refl.alt_m};
+    if (const auto leg = terrain_on(transmitter, reflector, dt)) p_dbm -= leg->loss_db;
+    if (const auto leg = terrain_on(reflector, receiver, dr)) p_dbm -= leg->loss_db;
     const double rdot_leg = l1 > 0 ? dot(v, leg1) / l1 : 0.0;  // the reflector does not move
     r.paths[r.n_paths++] = {(total - r.range_m) / kC, std::sqrt(pm::db_to_power(p_dbm - cfg.full_scale_dbm)),
                             delay_phase(total - r.range_m), baseband(rdot_leg)};
@@ -518,13 +614,13 @@ LinkResult compute_link(const Site& site, const Emitter& e, const IqConfig& cfg)
 IqPlan plan_iq(const SynthConfig& synth, const SynthOutput& traffic, const IqConfig& cfg,
                std::span<const IqTransmitter> fixed_transmitters) {
   IqPlan plan;
-  const double fs_act = cfg.sample_rate_hz * (1.0 + cfg.rx_ppm * 1e-6);
+  const SampleClock clock(cfg);
   plan.noise_dbm = -174.0 + pm::power_to_db(cfg.sample_rate_hz) + cfg.noise_figure_db;
   plan.noise_sigma = std::sqrt(pm::db_to_power(plan.noise_dbm - cfg.full_scale_dbm) / 2.0);
   // At least the traffic's duration plus the tail; extended below so every
   // message ends inside the recording.
   plan.total_samples =
-      static_cast<std::uint64_t>(std::ceil((std::max(0.0, synth.duration_s) + std::max(0.0, cfg.tail_s)) * fs_act));
+      static_cast<std::uint64_t>(std::ceil(clock.sample_at(std::max(0.0, synth.duration_s) + std::max(0.0, cfg.tail_s))));
 
   Site site{synth.receiver_lat, synth.receiver_lon, static_cast<double>(synth.receiver_alt_m),
             cfg.antenna_height_m};
@@ -564,6 +660,9 @@ IqPlan plan_iq(const SynthConfig& synth, const SynthOutput& traffic, const IqCon
     e.lat = tr.lat;
     e.lon = tr.lon;
     e.alt_m = tr.on_ground ? synth.receiver_alt_m + kGroundAntennaM : tr.alt_ft * kFtToM;
+    if (tr.on_ground && cfg.terrain) {
+      e.alt_m = cfg.terrain->elevation_m(e.lat, e.lon).value_or(synth.receiver_alt_m) + kGroundAntennaM;
+    }
     double st, ct;
     pm::sincos(tr.track_deg * kDeg, st, ct);
     e.vel_east_mps = tr.ground_speed_kt * kKtToMps * st;
@@ -575,6 +674,10 @@ IqPlan plan_iq(const SynthConfig& synth, const SynthOutput& traffic, const IqCon
 
     IqMessage m;
     m.link = compute_link(site, e, cfg);
+    if (m.link.terrain_loss_db) {
+      ++plan.stats.terrain_covered;
+      if (*m.link.terrain_loss_db > 0.0) ++plan.stats.terrain_attenuated;
+    }
     if (cfg.lo_drift_ppm_per_s != 0.0) {
       // The LO is higher by center * drift * t: every path's baseband is lower.
       const double shift = cfg.center_hz * cfg.lo_drift_ppm_per_s * 1e-6 * t;
@@ -602,15 +705,16 @@ IqPlan plan_iq(const SynthConfig& synth, const SynthOutput& traffic, const IqCon
     m.lon = tr.lon;
     m.alt_ft = tr.alt_ft;
     m.tx_offset_hz = e.carrier_offset_hz;
-    m.observed_hz = m.link.baseband_hz / (1.0 + cfg.rx_ppm * 1e-6);
     m.phase0 = phase0;
     m.arrival_s = t + m.link.range_m / kC;
-    m.sample_pos = m.arrival_s * fs_act;
+    const double sample_rate_ratio = 1.0 + (cfg.rx_ppm + cfg.sample_clock_drift_ppm_per_s * m.arrival_s) * 1e-6;
+    m.observed_hz = m.link.baseband_hz / sample_rate_ratio;
+    m.sample_pos = clock.sample_at(m.arrival_s);
     double max_delay = 0.0;
     for (int p = 0; p < m.link.n_paths; ++p) max_delay = std::max(max_delay, m.link.paths[p].delay_s);
-    m.first_sample = static_cast<std::int64_t>(std::floor((m.arrival_s - edge) * fs_act)) - 1;
+    m.first_sample = static_cast<std::int64_t>(std::floor(clock.sample_at(m.arrival_s - edge))) - 1;
     m.last_sample = static_cast<std::int64_t>(
-                        std::ceil((m.arrival_s + max_delay + message_duration_s(m) + edge) * fs_act)) + 1;
+                        std::ceil(clock.sample_at(m.arrival_s + max_delay + message_duration_s(m) + edge))) + 1;
     m.first_sample = std::max<std::int64_t>(m.first_sample, 0);
     plan.total_samples = std::max(plan.total_samples, static_cast<std::uint64_t>(m.last_sample) + 1);
     if (mode_ac) ++plan.stats.modeac_replies;
@@ -653,8 +757,8 @@ std::size_t render_iq_chunk(const IqPlan& plan, const IqConfig& cfg, std::uint64
   thread_local std::vector<double> acc;
   acc.assign(2 * n, 0.0);
 
-  const double fs_act = cfg.sample_rate_hz * (1.0 + cfg.rx_ppm * 1e-6);
-  const double dt = 1.0 / fs_act;
+  const SampleClock clock(cfg);
+  const double dt = 1.0 / clock.initial_hz;
   const int k_over = std::clamp(cfg.oversample, 1, 64);
   const double dsub = dt / k_over;
   const double rise = std::max(cfg.rise_us, 1e-3) * 1e-6;
@@ -685,6 +789,17 @@ std::size_t render_iq_chunk(const IqPlan& plan, const IqConfig& cfg, std::uint64
       const double scale = path.amplitude / k_over;
       int q = 0;  // first pulse that has not ended yet
       for (std::int64_t s = s_begin; s <= s_end; ++s) {
+        double step = dsub;
+        if (clock.slope_hz_per_s != 0.0) {
+          // Integrate over this sample's own aperture. Anchor the carrier
+          // at its first sub-sample so chunk boundaries cannot move it.
+          const double index = static_cast<double>(s);
+          const double left = clock.time_at(index - 0.5);
+          step = (clock.time_at(index + 0.5) - left) / k_over;
+          trel = left - ta + step / 2;
+          pm::sincos(m.phase0 + path.phase_rad + pm::kTwoPi * path.freq_hz * trel, pi, pr);
+          pm::sincos(pm::kTwoPi * path.freq_hz * step, ri, rr);
+        }
         double si = 0.0, sq = 0.0;
         for (int k = 0; k < k_over; ++k) {
           while (q < np && trel > pulses[q].b + fall / 2) ++q;
@@ -698,7 +813,7 @@ std::size_t render_iq_chunk(const IqPlan& plan, const IqConfig& cfg, std::uint64
           const double nr = pr * rr - pi * ri;
           pi = pr * ri + pi * rr;
           pr = nr;
-          trel += dsub;
+          trel += step;
         }
         const auto idx = static_cast<std::size_t>(s - static_cast<std::int64_t>(n0));
         acc[2 * idx] += si * scale;
@@ -778,7 +893,8 @@ std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPl
   j.s.reserve(512 + plan.messages.size() * 700);
   j.add("{\n  \"global\": {\n");
   j.add("    \"core:datatype\": \"%s\",\n", sigmf_datatype(cfg.format));
-  j.add("    \"core:sample_rate\": %.3f,\n", cfg.sample_rate_hz);
+  const bool drifting = cfg.sample_clock_drift_ppm_per_s != 0.0;
+  j.add(drifting ? "    \"core:sample_rate\": %.17g,\n" : "    \"core:sample_rate\": %.3f,\n", cfg.sample_rate_hz);
   j.add("    \"core:version\": \"1.0.0\",\n");
   j.add("    \"core:num_channels\": 1,\n");
   j.add("    \"core:recorder\": \"adsb-iqsynth\",\n");
@@ -789,14 +905,17 @@ std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPl
   j.add("    \"core:extensions\": [{\"name\": \"adsb\", \"version\": \"0.1.0\", \"optional\": true}],\n");
   if (scheduled) j.add("    \"adsb:traffic_source\": \"schedule\",\n");
   j.add("    \"adsb:receiver\": {\"lat\": %.7f, \"lon\": %.7f, \"ground_alt_m\": %d, \"antenna_height_m\": %.2f, "
-        "\"antenna\": \"%s\", \"cable_loss_db\": %.2f, \"noise_figure_db\": %.2f, \"full_scale_dbm\": %.2f, "
-        "\"ppm\": %.4f, \"lo_drift_ppm_per_s\": %.6f, \"dc_i\": %.5f, \"dc_q\": %.5f, \"iq_gain_imbalance\": %.5f, "
-        "\"iq_phase_deg\": %.4f},\n",
+        "\"antenna\": \"%s\", \"cable_loss_db\": %.2f, \"noise_figure_db\": %.2f, \"full_scale_dbm\": %.2f, ",
         synth.receiver_lat, synth.receiver_lon, synth.receiver_alt_m, cfg.antenna_height_m,
         cfg.antenna == AntennaPattern::kDipole ? "vertical dipole" : "omni", cfg.cable_loss_db,
-        cfg.noise_figure_db, cfg.full_scale_dbm, cfg.rx_ppm, cfg.lo_drift_ppm_per_s, cfg.dc_i, cfg.dc_q,
-        cfg.iq_gain_imbalance,
-        cfg.iq_phase_deg);
+        cfg.noise_figure_db, cfg.full_scale_dbm);
+  if (drifting) {
+    j.add("\"ppm\": %.17g, \"sample_clock_drift_ppm_per_s\": %.17g, ", cfg.rx_ppm, cfg.sample_clock_drift_ppm_per_s);
+  } else {
+    j.add("\"ppm\": %.4f, ", cfg.rx_ppm);
+  }
+  j.add("\"lo_drift_ppm_per_s\": %.6f, \"dc_i\": %.5f, \"dc_q\": %.5f, \"iq_gain_imbalance\": %.5f, "
+        "\"iq_phase_deg\": %.4f},\n", cfg.lo_drift_ppm_per_s, cfg.dc_i, cfg.dc_q, cfg.iq_gain_imbalance, cfg.iq_phase_deg);
   j.add("    \"adsb:noise\": {\"enabled\": %s, \"dbm\": %.3f, \"sigma_fs\": %.8f},\n", cfg.noise ? "true" : "false",
         plan.noise_dbm, plan.noise_sigma);
   j.add("    \"adsb:channel\": {\"doppler\": %s, \"k_factor\": %.6f, \"diffraction_db_per_km\": %.3f, "
@@ -813,6 +932,14 @@ std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPl
   if (cfg.tx_antenna != TxAntenna::kOmni) {
     j.add("    \"adsb:tx_antenna\": {\"mount\": \"%s\", \"shadow_db\": %.3f},\n",
           cfg.tx_antenna == TxAntenna::kTop ? "top" : "bottom", cfg.tx_shadow_db);
+  }
+  if (cfg.terrain) {
+    j.add("    \"adsb:terrain\": {\"model\": \"single-knife-edge\", \"cell_size_deg\": %.17g, "
+          "\"west_deg\": %.17g, \"south_deg\": %.17g, "
+          "\"direct_covered\": %llu, \"direct_attenuated\": %llu},\n",
+          cfg.terrain->cell_size_deg(), cfg.terrain->west_deg(), cfg.terrain->south_deg(),
+          static_cast<unsigned long long>(plan.stats.terrain_covered),
+          static_cast<unsigned long long>(plan.stats.terrain_attenuated));
   }
   j.add("    \"adsb:generator\": {\"seed\": %llu, ", static_cast<unsigned long long>(cfg.seed));
   if (!scheduled) {
@@ -877,6 +1004,7 @@ std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPl
     }
     j.add("\"adsb:hex\": \"%s\", \"adsb:icao\": \"%06X\", \"adsb:tx_ns\": %llu, \"adsb:sample_pos\": %.4f, ", hex,
           m.icao, static_cast<unsigned long long>(m.tx_ns), m.sample_pos);
+    if (drifting) j.add("\"adsb:arrival_s\": %.12f, ", m.arrival_s);
     j.add("\"adsb:snr_db\": %.2f, \"adsb:power_dbm\": %.2f, \"adsb:range_m\": %.1f, \"adsb:elevation_deg\": %.3f, "
           "\"adsb:range_rate_mps\": %.3f, ",
           m.snr_db, m.link.power_dbm, m.link.range_m, m.link.elevation_deg, m.link.range_rate_mps);
@@ -886,6 +1014,10 @@ std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPl
     j.add("\"adsb:tx_offset_hz\": %.3f, \"adsb:doppler_hz\": %.3f, \"adsb:observed_hz\": %.3f, "
           "\"adsb:paths\": %d, \"adsb:collided\": %s, ",
           m.tx_offset_hz, m.link.doppler_hz, m.observed_hz, m.link.n_paths, m.collided ? "true" : "false");
+    if (cfg.terrain) {
+      if (m.link.terrain_loss_db) j.add("\"adsb:terrain_loss_db\": %.3f, ", *m.link.terrain_loss_db);
+      else j.add("\"adsb:terrain_loss_db\": null, ");
+    }
     if (cfg.ground_bounce_doppler) {
       j.add("\"adsb:path_truth\": [");
       for (int p = 0; p < m.link.n_paths; ++p) {

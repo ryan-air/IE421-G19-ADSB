@@ -90,3 +90,12 @@ __pycache__/
 
 # Public aircraft database (core/scripts/fetch-aircraft-db.sh): no licence stated, not committed
 data/aircraft-db/
+
+# Private Box metadata, receiver captures and local profile estimates
+/data/box-rx-pull/
+/bench/matlab/CAPTURE_PROFILE.json
+/*.sc16
+/*_rx[12].dat
+/*_rx1_rx2*.zip
+/*_rx1_and_rx2.tar.gz
+/*_beast_binary.tar.bz2

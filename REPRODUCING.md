@@ -912,6 +912,14 @@ Use the [offline diversity commands](#offline-ab-iq-diversity) with the matched 
 
 For video association, verify start times, time scales and the phone capture, presentation and recorder timestamps. Fit camera intrinsics and pose from skyline landmarks with known coordinates. Select a clearly visible, isolated pass with a continuous ADS-B position track and sufficient pixel motion to constrain clock offset. Reserve another pass to test the fit. Report the image-plane residual and timing uncertainty. The pilot has RF alignment, with camera time offset and visual identity still open. [Camera requirements and UI](PROFESSOR_FEEDBACK.md#5-skyline-footage-and-the-spring-2025-ui)
 
+### Offline coherent diversity and angle of arrival
+
+The [paired IQ study](bench/coherent/README.md) provides commands for
+deterministic calibration and decoding comparisons, noise controls, angular
+projection tests, and a short-real-capture replay. Its combined Beast output
+contains DF17 candidates. The JSON report keeps each channel and beam separate
+for corroboration and exact-payload scoring.
+
 ### Experimental Kalman position and repair studies
 
 ```sh

@@ -3,8 +3,12 @@
 Use a browser to configure synthetic 1090 MHz traffic, generate an IQ recording,
 and compare decoded DF17 messages against the exact transmission truth. The
 workbench runs the repository's release tools on the same computer. The C++
-generator uses Python 3 and the release tools. The MATLAB generator uses an
+generator uses Python 3.9+ and the release tools. The MATLAB generator uses an
 optional local MATLAB installation.
+
+**[Launch and use the IQ Workbench](USER_GUIDE.md)** for a first-time build,
+a nine-message example, a guide to the scores, and a dashboard replay.
+The quick start below uses the project's full release build.
 
 ## Start the workbench
 
@@ -18,7 +22,7 @@ python3 bench/iq-gui/server.py
 Open http://127.0.0.1:8765. A server started with
 `--readsb /path/to/readsb` also offers the pinned v3.16.21 receiver comparison
 for 2.4 MS/s cu8 and cs16 files. Use `--build PATH` if the CMake tools are in a
-different build directory. To enable the MATLAB generator, pass the path to
+different build directory. Point it to the directory containing `tools/`. To enable the MATLAB generator, pass the path to
 the MATLAB executable when starting the server.
 
 ```bash
@@ -92,12 +96,15 @@ recordings with the corridor scorer. [MATLAB generation](../matlab/WAVEFORM_GENE
 
 ## Optional Group 05 dashboard panel
 
+For a complete sequence with a test gateway and a fleet over Chicago, see
+[Open the workbench in Group 05](USER_GUIDE.md#open-the-workbench-in-group-05).
+
 The dashboard runs independently by default. To embed the workbench,
 start the workbench with the exact local origin of the dashboard. Include
 `--matlab` for MATLAB support and `--terrain` if a local grid is available.
 
 ```bash
-python3 bench/iq-gui/server.py --dashboard-origin http://127.0.0.1:8001 --matlab /path/to/MATLAB/bin/matlab
+python3 bench/iq-gui/server.py --dashboard-origin http://127.0.0.1:8001
 ```
 
 In a separate shell, follow the [Group 05 launch guide](../group05/README.md#launch).

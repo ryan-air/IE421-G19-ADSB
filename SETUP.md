@@ -46,6 +46,9 @@ The [IQ Workbench](bench/iq-gui/README.md) uses Python 3.9+ and the C++ tools. B
 
 ### Receiver data
 
+For authorized course recordings, see the [on-demand Box workflow](data/BOX_IQ_PULL.md).
+The automated checks use generated fixtures and need no Box account or radio.
+
 The project uses the **HamGeek ADI Pluto+ 70 MHz–6 GHz SDR** as its ADS-B
 capture receiver. The listed configuration has an AD936x RF transceiver
 and an XC7Z020 FPGA. [AliExpress item `3256808887083049`](https://www.aliexpress.us/item/3256808887083049.html)
@@ -107,6 +110,31 @@ cmake --preset debug && cmake --build --preset debug -j && ctest --preset debug
 Expected result: `100% tests passed, 0 tests failed` (about 410 tests by November 2026; the count grows with every feature).
 
 The first configure takes a minute because it downloads the test frameworks. Later builds are incremental. Add `-G Ninja` after `--preset debug` on the first configure if you installed Ninja.
+
+### Analytics checks
+
+Run these commands from the repository root with Node 22 and Python 3.11+
+on macOS or Linux. Use an activated virtual environment for NumPy.
+The [analytics workflow](.github/workflows/analytics.yml) runs these checks
+on relevant pull requests and pushes to `main`.
+
+```bash
+python3 -m pip install numpy==2.2.4
+export ADSB_BUILD=core/build/analytics
+cmake -S core -B "$ADSB_BUILD" -DADSB_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build "$ADSB_BUILD" --parallel 4 --target adsb-iqsynth adsb-demod adsb-beast-import adsb-replay
+node --test bench/group05/*.test.mjs
+python3 -m unittest discover -s bench/iq-gui -v
+python3 -m unittest discover -s bench/coherent -v
+python3 -m unittest discover -s core/bench -p test_forecast_studies.py -v
+python3 -m unittest discover -s core/scripts -p test_box_rx_pull.py -v
+unset ADSB_BUILD
+```
+
+Without `ADSB_BUILD`, Python skips the two tests that call compiled tools.
+The Group 05 tests exercise track conversion and panel behavior offline.
+For the browser walkthrough, see [Group 05](bench/group05/README.md).
+The [MATLAB suite](bench/matlab/README.md#automated-tests) runs as a separate job.
 
 ---
 

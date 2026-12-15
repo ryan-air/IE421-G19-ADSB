@@ -64,6 +64,8 @@ For recorded IQ, follow the [readsb comparison](REPRODUCING.md#real-iq-demodulat
 | Document | What it covers |
 |---|---|
 | [IQ Workbench user guide](bench/iq-gui/USER_GUIDE.md) | Build, launch, compare generators, interpret results and replay decoded aircraft in Group 05 |
+| [Analytics checks](SETUP.md#analytics-checks) | Reproduce the automated Workbench, Group 05, coherent IQ, forecast and MATLAB checks |
+| [Offline forecast studies](core/bench/KALMAN_ROUND2.md), [preamble study](core/bench/PREAMBLE_BIT_CONFIDENCE.md), [collision recovery](bench/matlab/README.md#optional-rf-experiments) | Experimental results, controls and reproduction steps |
 | [Current project plan](README_UPDATES.md) | Analytics priorities, deliverables, and the earlier pipeline design |
 | [Professor feedback and research tracker](PROFESSOR_FEEDBACK.md) | Supervisor requests, the three reference screenshots, supporting results, and open questions |
 | [Reproducing the results](REPRODUCING.md) | Synthetic scenarios, capture controls, decoder comparisons, alignment, and benchmarks |

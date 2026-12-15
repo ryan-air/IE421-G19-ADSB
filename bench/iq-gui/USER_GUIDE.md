@@ -13,11 +13,11 @@ that list, called *truth*. Everything in the first exercise runs locally.
 
 ## Build and launch
 
-Use a checkout containing `bench/iq-gui/server.py`. To try [PR #44](https://github.com/ryan-air/IE421-G19-ADSB/pull/44)
-before merge, clone the branch into a new directory.
+The Workbench is included on `main`. If you already have the current checkout,
+start in its root directory. For a fresh checkout, run
 
 ```bash
-git clone --branch codex/iq-scenario-gui https://github.com/ryan-air/IE421-G19-ADSB.git adsb-workbench
+git clone --branch main https://github.com/ryan-air/IE421-G19-ADSB.git adsb-workbench
 cd adsb-workbench
 ```
 

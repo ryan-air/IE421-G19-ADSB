@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
 import mimetypes
+import os
 from pathlib import Path
 import re
 import secrets
@@ -18,12 +19,13 @@ import sys
 from threading import Lock, Thread
 from urllib.parse import urlsplit
 
+from generators import CPP_ONLY, FORMATS, SAMPLE_BYTES, SEEDED_FIELDS, cpp_args, matlab_command, read_recording, write_schedule
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 CORE = ROOT / "core"
 SCRIPTS = CORE / "scripts"
 FIXTURE = HERE.parent / "iq-scenarios" / "collision-and-horizon.csv"
-FORMATS = {"cu8": 2, "cs8": 2, "cs16": 4, "cf32": 8}
 MAX_IQ_BYTES = 1024**3
 
 # The numeric controls provide the browser schema and the server's validation rules.
@@ -66,8 +68,6 @@ FIELDS = {
         "iq_phase": ("IQ phase error (°)", 0, -45, 45),
     },
 }
-VIRTUAL = {"latitude", "longitude", "tx_min_power", "tx_max_power", "dc_i", "dc_q", "iq_gain", "iq_phase"}
-SEEDED = {"aircraft", "max_range", "ground", "tx_offset_sd", "tx_drift_sd", "tx_min_power", "tx_max_power"}
 ROW_FIELDS = {
     "tx_us": ("Transmit time (µs)", 0, 0, 120_000_000),
     "lat_deg": ("Latitude (°)", 40.04, -90, 90),
@@ -95,10 +95,10 @@ PRESETS = {
     "Busy airspace": {},
     "Weak signals": {"noise_figure": 22},
     "Scheduled collisions": COLLISION,
-    "Radio horizon": COLLISION | {"k_factor": 3},
+    "Radio horizon": COLLISION | {"generator": "cpp", "k_factor": 3},
     "Ground-echo Doppler": {"aircraft": 60, "duration": 2, "seed": 7, "max_range": 20, "format": "cs16",
                            "full_scale": -43, "antenna_height": 900, "ground_reflection": 0.6, "reflectors": []},
-    "Carrier stability": {"aircraft": 60, "duration": 60, "tx_drift_sd": 0.5, "ppm": 12, "carrier": True},
+    "Carrier stability": {"generator": "cpp", "aircraft": 60, "duration": 60, "tx_drift_sd": 0.5, "ppm": 12, "carrier": True},
 }
 
 
@@ -133,65 +133,95 @@ def records(data, key, fields, limit):
 def configure(data):
     if not isinstance(data, dict):
         raise ValueError("Enter scenario settings before running.")
+    generator = data.get("generator", "cpp")
     mode = data.get("mode", "seeded")
     fmt = data.get("format", "cu8")
     antenna = data.get("antenna", "omni")
-    if mode not in ("seeded", "schedule") or fmt not in tuple(FORMATS) or antenna not in ("omni", "bottom", "top"):
-        raise ValueError("Choose a valid traffic mode, sample format and aircraft antenna.")
-    settings = {key: number(data, key, spec) for group in FIELDS.values() for key, spec in group.items()}
+    capture_profile = data.get("capture_profile", "none")
+    if generator not in ("cpp", "matlab") or mode not in ("seeded", "schedule") or fmt not in tuple(FORMATS) or antenna not in ("omni", "bottom", "top"):
+        raise ValueError("Choose a valid generator, traffic mode, sample format and aircraft antenna.")
+    if capture_profile not in ("none", "rx1", "rx2"):
+        raise ValueError("Choose a valid capture RF profile.")
+    fields = {key: spec for group in FIELDS.values() for key, spec in group.items()}
+    settings = {key: number(data, key, spec) for key, spec in fields.items()}
     for key in ("aircraft", "seed", "receiver_altitude"):
         if settings[key] != int(settings[key]):
             raise ValueError(f"{key.replace('_', ' ').capitalize()} requires a whole number.")
+        settings[key] = int(settings[key])
     if settings["tx_max_power"] < settings["tx_min_power"] and mode == "seeded":
         raise ValueError("Maximum transmitter power must be at least the minimum power.")
+    if capture_profile != "none" and (generator != "matlab" or settings["rate"] != 2400000):
+        raise ValueError("Capture RF profiles use the MATLAB generator at 2.4 MS/s.")
+    if generator == "matlab":
+        if settings["seed"] >= 2**32:
+            raise ValueError("MATLAB seeds must be at most 4294967295.")
+        unsupported = [fields[key][0] for key in sorted(CPP_ONLY & fields.keys())
+                       if key in data and settings[key] != fields[key][1]]
+        if antenna != "omni":
+            unsupported.append("Aircraft antenna")
+        if unsupported:
+            raise ValueError("Use C++ for these settings: " + ", ".join(unsupported) + ".")
+    clock_ratio = 1 + (settings["ppm"] if generator == "cpp" else 0) / 1e6
     estimated_samples = math.ceil((settings["duration"] + settings["tail"] + 0.1) *
-                                  settings["rate"] * (1 + settings["ppm"] / 1e6))
-    if estimated_samples * FORMATS[fmt] > MAX_IQ_BYTES:
+                                  settings["rate"] * clock_ratio)
+    if estimated_samples * SAMPLE_BYTES[FORMATS[fmt]] > MAX_IQ_BYTES:
         raise ValueError("Estimated IQ size exceeds 1 GiB. Shorten the run or lower its sample rate.")
-    args = ["--format", fmt, "--tx-antenna", antenna]
-    for key, value in settings.items():
-        if key not in VIRTUAL and (mode == "seeded" or key not in SEEDED):
-            args += ["--" + key.replace("_", "-"), str(value)]
-    args += ["--receiver", f'{settings["latitude"]},{settings["longitude"]}']
-    args += ["--dc", f'{settings["dc_i"]},{settings["dc_q"]}',
-             "--iq-imbalance", f'{settings["iq_gain"]},{settings["iq_phase"]}']
-    if not flag(data, "noise", True):
-        args += ["--no-noise"]
-    if mode == "seeded":
-        args += ["--tx-power", f'{settings["tx_min_power"]},{settings["tx_max_power"]}']
-    if not flag(data, "doppler", True):
-        args += ["--no-doppler"]
-    if flag(data, "ground_doppler", True):
-        args += ["--ground-bounce-doppler"]
     reflectors = [values for values, _ in records(data, "reflectors", REFLECTOR_FIELDS, 6)]
-    for row in reflectors:
-        args += ["--reflector", ",".join(str(x) for x in row.values())]
     schedule = []
     if mode == "schedule":
         for values, row in records(data, "schedule", ROW_FIELDS, 1000):
             value = row.get("hex", "")
             if not isinstance(value, str) or not re.fullmatch(r"[0-9A-Fa-f]{28}", value):
                 raise ValueError("Every scheduled frame needs 28 hexadecimal digits for its DF17 payload.")
-            if values["tx_us"] >= settings["duration"] * 1e6:
+            tx_ns = math.floor(values["tx_us"] * 1000 + 0.5)
+            duration_ns = math.floor(settings["duration"] * 1e9 + 0.5)
+            if tx_ns >= duration_ns:
                 raise ValueError("Every scheduled transmit time must be before the scenario ends.")
             schedule.append(values | {"hex": value.upper()})
         if not schedule:
             raise ValueError("Add at least one scheduled reply.")
         schedule.sort(key=lambda row: row["tx_us"])
-        args += ["--scenario", "schedule.csv"]
+        validate_schedule(schedule)
     options = {key: flag(data, key) for key in ("carrier", "readsb", "retry")}
     if options["readsb"] and (settings["rate"] != 2400000 or fmt not in ("cu8", "cs16")):
         raise ValueError("The readsb comparison uses cu8 or cs16 at 2.4 MS/s.")
-    return args, schedule, options
+    return settings | options | {
+        "generator": generator, "mode": mode, "format": fmt, "antenna": antenna,
+        "noise": flag(data, "noise", True), "doppler": flag(data, "doppler", True),
+        "ground_doppler": flag(data, "ground_doppler", True),
+        "reflectors": reflectors, "schedule": schedule, "capture_profile": capture_profile,
+    }
 
 
-def run_tool(command, directory, log, output=None):
+def validate_schedule(schedule):
+    transmitters = {}
+    for row in schedule:
+        payload = int(row["hex"], 16)
+        address = row["hex"][2:8]
+        if payload >> 107 != 17 or address == "000000":
+            raise ValueError("Scheduled frames must be DF17 with a nonzero aircraft address.")
+        remainder = payload
+        for bit in range(111, 23, -1):
+            if remainder & (1 << bit):
+                remainder ^= 0x1FFF409 << (bit - 24)
+        if remainder:
+            raise ValueError("Scheduled DF17 frames need a valid CRC.")
+        rf = tuple(row[name] for name in ("power_dbm", "offset_hz", "drift_hz_per_s"))
+        tx_ns = math.floor(row["tx_us"] * 1000 + 0.5)
+        if address in transmitters:
+            previous_rf, previous_tx = transmitters[address]
+            if previous_rf != rf or tx_ns - previous_tx < 120000:
+                raise ValueError("Each aircraft needs fixed RF settings and at least 120 µs between replies.")
+        transmitters[address] = (rf, tx_ns)
+
+
+def run_tool(command, directory, log, output=None, *, env=None):
     with (directory / log).open("wb") as stderr:
         if output:
             with (directory / output).open("wb") as stdout:
-                result = subprocess.run(command, cwd=directory, stdout=stdout, stderr=stderr, timeout=180)
+                result = subprocess.run(command, cwd=directory, stdout=stdout, stderr=stderr, timeout=180, env=env)
         else:
-            result = subprocess.run(command, cwd=directory, stdout=stderr, stderr=stderr, timeout=180)
+            result = subprocess.run(command, cwd=directory, stdout=stderr, stderr=stderr, timeout=180, env=env)
     if result.returncode:
         with (directory / log).open("rb") as report:
             report.seek(max(0, report.seek(0, 2) - 1800))
@@ -214,19 +244,30 @@ def score(directory, receiver, beast):
 
 
 class App:
-    def __init__(self, build, output, readsb):
+    def __init__(self, build, output, readsb, matlab=None, capture_profile=None):
         self.tools = build / "tools"
         self.output = output
         self.readsb = readsb
+        self.matlab = matlab
+        self.capture_profile = capture_profile
         self.active = False
         self.runs = {}
         self.lock = Lock()
 
     def start(self, data):
-        args, schedule, options = configure(data)
+        options = configure(data)
         if options["readsb"] and not self.readsb:
             raise ValueError("Start the GUI with the path to readsb v3.16.21 to enable this comparison.")
-        for name in ("adsb-iqsynth", "adsb-demod", *(("adsb-carrier",) if options["carrier"] else ())):
+        if options["generator"] == "matlab" and not self.matlab:
+            raise ValueError("Start the workbench with --matlab PATH to generate with MATLAB.")
+        if options["capture_profile"] != "none" and not self.capture_profile:
+            raise ValueError("Start the workbench with --capture-profile PATH to use a local RF profile.")
+        required = ["adsb-demod"]
+        if options["generator"] == "cpp":
+            required.append("adsb-iqsynth")
+        if options["carrier"]:
+            required.append("adsb-carrier")
+        for name in required:
             if not (self.tools / name).is_file():
                 raise ValueError(f"Build {name} first or point the GUI at your CMake build directory.")
         run_id = secrets.token_hex(8)
@@ -236,38 +277,47 @@ class App:
             directory = self.output / run_id
             directory.mkdir()
             self.active = True
-            self.runs[run_id] = {"status": "running", "stage": "Generating IQ", "scores": {}, "files": [], "notes": []}
-        Thread(target=self.execute, args=(run_id, directory, data, args, schedule, options), daemon=True).start()
+            self.runs[run_id] = {"status": "running", "stage": "Generating IQ", "generator": options["generator"], "scores": {}, "files": [], "notes": []}
+        Thread(target=self.execute, args=(run_id, directory, options), daemon=True).start()
         return run_id
 
     def update(self, run_id, **changes):
         with self.lock:
             self.runs[run_id].update(changes)
 
-    def execute(self, run_id, directory, data, args, schedule, options):
+    def execute(self, run_id, directory, options):
         files = []
         scores = {}
         notes = []
-        status, stage = "ready", "Run complete"
+        status, stage = "error", "Run failed"
         try:
-            (directory / "settings.json").write_text(json.dumps(data, indent=2) + "\n")
+            (directory / "settings.json").write_text(json.dumps(options, indent=2) + "\n")
             files.append("settings.json")
+            schedule = options["schedule"]
             if schedule:
-                with (directory / "schedule.csv").open("w", newline="") as file:
-                    writer = csv.DictWriter(file, fieldnames=[*ROW_FIELDS, "hex"])
-                    writer.writeheader()
-                    writer.writerows(schedule)
+                write_schedule(directory, schedule, ROW_FIELDS)
                 files.append("schedule.csv")
-            run_tool([str(self.tools / "adsb-iqsynth"), "-o", "scenario", *args], directory, "generator.log")
+            if options["generator"] == "matlab":
+                (directory / "matlab-scenario.json").write_text(json.dumps({"version": 1} | options) + "\n")
+                files.append("matlab-scenario.json")
+                env = os.environ | {
+                    "ADSB_WORKBENCH_MATLAB": str(HERE.parent / "matlab"),
+                    "ADSB_WORKBENCH_CAPTURE_PROFILE": str(self.capture_profile or ""),
+                }
+                run_tool(matlab_command(self.matlab, directory), directory, "generator.log", env=env)
+            else:
+                fields = [key for group in FIELDS.values() for key in group]
+                run_tool([str(self.tools / "adsb-iqsynth"), "-o", "scenario", *cpp_args(options, fields)],
+                         directory, "generator.log")
+            metadata, receiver_position, size = read_recording(directory, options, MAX_IQ_BYTES)
             files += ["scenario.sigmf-meta", "scenario.sigmf-data", "generator.log"]
-            metadata = json.loads((directory / "scenario.sigmf-meta").read_text())
             global_info = metadata["global"]
             positions = {}
             for frame in metadata["annotations"]:
                 positions.setdefault(frame["adsb:icao"], [frame["adsb:lat"], frame["adsb:lon"], frame["adsb:alt_ft"]])
             source = global_info["adsb:receiver"]
-            self.update(run_id, stats=global_info["adsb:stats"], receiver=[source["lat"], source["lon"]],
-                        positions=list(positions.values())[:5000], bytes=(directory / "scenario.sigmf-data").stat().st_size)
+            self.update(run_id, stats=global_info["adsb:stats"], receiver=receiver_position,
+                        positions=list(positions.values())[:5000], bytes=size)
             for name in ("C++", *(("C++ timing retry",) if options["retry"] else ())):
                 retry = name != "C++"
                 stem = "retry" if retry else "cpp"
@@ -291,14 +341,17 @@ class App:
             if options["carrier"]:
                 self.update(run_id, stage="Estimating carrier frequency")
                 try:
-                    run_tool([str(self.tools / "adsb-carrier"), "scenario.sigmf-meta", "--out", "carriers.csv"],
-                             directory, "carrier.log")
+                    carrier_command = [str(self.tools / "adsb-carrier"), "scenario.sigmf-meta", "--out", "carriers.csv"]
+                    if "origin_lla" in source:
+                        lat, lon, alt = source["origin_lla"]
+                        carrier_command += ["--receiver", f'{lat},{lon},{alt+source["height_m"]}']
+                    run_tool(carrier_command, directory, "carrier.log")
                     command = [sys.executable, str(SCRIPTS / "carrier-study.py"), "carriers.csv", "--truth",
                                "scenario.sigmf-meta", "--aircraft-out", "aircraft.csv", "--json"]
-                    if source["lo_drift_ppm_per_s"]:
+                    if source.get("lo_drift_ppm_per_s", 0) or source.get("lo_drift_hz_per_s", 0):
                         command += ["--rx-drift", "10"]
                     else:
-                        command += ["--rx-ppm", str(source["ppm"])]
+                        command += ["--rx-ppm", str(source.get("ppm", source.get("lo_offset_hz", 0) / 1090))]
                     run_tool(command, directory, "study.log", "carrier.json")
                     metrics = json.loads((directory / "carrier.json").read_text())["metrics"]
                     self.update(run_id, carrier={key: value for key, value in metrics.items()
@@ -306,7 +359,8 @@ class App:
                     files += ["carriers.csv", "aircraft.csv", "carrier.json"]
                 except (OSError, ValueError, subprocess.TimeoutExpired) as error:
                     notes.append(f"Carrier study: {error}")
-        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+            status, stage = "ready", "Run complete"
+        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
             files.extend(name for name in ("generator.log", "cpp.log", "retry.log")
                          if name not in files and (directory / name).is_file())
             status, stage = "error", str(error)
@@ -377,7 +431,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(HERE / assets[path])
         if path == "/api/schema":
             return self.respond({"groups": FIELDS, "schedule": ROW_FIELDS, "reflector": REFLECTOR_FIELDS,
-                                 "fixture": fixture(), "presets": PRESETS, "readsb": bool(self.app.readsb)})
+                                 "fixture": fixture(), "presets": PRESETS, "readsb": bool(self.app.readsb),
+                                 "matlab": bool(self.app.matlab), "matlabProfile": bool(self.app.capture_profile),
+                                 "cppOnly": sorted(CPP_ONLY),
+                                 "seededOnly": sorted(SEEDED_FIELDS)})
         match = re.fullmatch(r"/api/runs/([0-9a-f]{16})(?:/([a-z][a-z0-9.-]+))?", path)
         if match:
             run_id, filename = match.groups()
@@ -421,12 +478,20 @@ def main():
     parser.add_argument("--build", type=Path, default=CORE / "build/release")
     parser.add_argument("--output", type=Path, default=CORE / "build/iq-gui")
     parser.add_argument("--readsb", type=Path)
+    parser.add_argument("--matlab", type=Path, help="MATLAB executable for the optional MATLAB generator")
+    parser.add_argument("--capture-profile", type=Path, help="Local RF profile JSON for MATLAB generation")
     args = parser.parse_args()
     if args.readsb and not args.readsb.is_file():
         parser.error("--readsb must point to the readsb v3.16.21 executable")
+    if args.matlab and (not args.matlab.is_file() or not os.access(args.matlab, os.X_OK)):
+        parser.error("--matlab must point to a MATLAB executable")
+    if args.capture_profile and (not args.matlab or not args.capture_profile.is_file()):
+        parser.error("--capture-profile requires --matlab and a local profile file")
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    app = App(args.build.resolve(), output, args.readsb.resolve() if args.readsb else None)
+    app = App(args.build.resolve(), output, args.readsb.resolve() if args.readsb else None,
+              args.matlab.resolve() if args.matlab else None,
+              args.capture_profile.resolve() if args.capture_profile else None)
     with ThreadingHTTPServer(("127.0.0.1", args.port), partial(Handler, app=app)) as server:
         print(f"Open http://127.0.0.1:{server.server_port}", flush=True)
         try:

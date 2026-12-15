@@ -150,6 +150,10 @@ function buildPanels() {
     panel.dataset.panel = name;
     const fields = element("div", undefined, "fields");
     if (name === "Traffic") {
+      const generator = selection("generator", [["cpp", "C++"], ["matlab", "MATLAB"]]);
+      generator.options[1].disabled = !schema.matlab;
+      generator.addEventListener("change", applyMode);
+      fields.append(field("IQ generator", generator));
       const mode = selection("mode", [["seeded", "Seeded air traffic"], ["schedule", "Scheduled DF17 replies"]]);
       mode.addEventListener("change", applyMode);
       fields.append(field("Traffic source", mode));
@@ -158,6 +162,7 @@ function buildPanels() {
     panel.append(fields);
     const choices = element("div", undefined, "choices");
     if (name === "Traffic") {
+      if (!schema.matlab) panel.append(element("p", "Start the workbench with --matlab PATH to enable MATLAB generation.", "caption"));
       editors.schedule = tableEditor("Reply schedule", schema.schedule, "schedule", 1000);
       panel.append(editors.schedule.root);
     }
@@ -173,6 +178,10 @@ function buildPanels() {
       panel.append(choices);
     }
     if (name === "Receiver") {
+      const profile = selection("capture_profile", [["none", "Scenario settings"], ["rx1", "Local RX1 profile"], ["rx2", "Local RX2 profile"]]);
+      for (const option of Array.from(profile.options).slice(1)) option.disabled = !schema.matlabProfile;
+      profile.addEventListener("change", applyMode);
+      fields.append(field("Capture RF profile", profile));
       fields.append(field("IQ format", selection("format", [["cu8", "cu8 · unsigned 8-bit"], ["cs8", "cs8 · signed 8-bit"],
         ["cs16", "cs16 · signed 16-bit"], ["cf32", "cf32 · 32-bit float"]])));
       const readsb = checkbox("readsb", "Compare with readsb");
@@ -188,32 +197,49 @@ function buildPanels() {
 
 function applyMode() {
   const scheduled = form.elements.mode.value === "schedule";
+  const matlab = form.elements.generator.value === "matlab";
   editors.schedule.root.hidden = !scheduled;
   editors.schedule.root.querySelectorAll("input").forEach((input) => { input.disabled = !scheduled; });
-  for (const name of ["aircraft", "ground", "max_range", "tx_offset_sd", "tx_drift_sd", "tx_min_power", "tx_max_power"]) {
-    form.elements[name].disabled = scheduled;
-    form.elements[name].closest("label").hidden = scheduled;
+  const seededOnly = new Set(schema.seededOnly);
+  const cppOnly = new Set(schema.cppOnly);
+  const measured = matlab && form.elements.capture_profile.value !== "none";
+  const profileControlled = new Set(["tx_offset_sd", "tx_drift_sd", "tx_min_power", "tx_max_power", "noise_figure"]);
+  form.elements.capture_profile.disabled = !matlab;
+  form.elements.capture_profile.closest("label").hidden = !matlab;
+  for (const name of new Set([...seededOnly, ...cppOnly, ...profileControlled])) {
+    const hidden = (scheduled && seededOnly.has(name)) || (matlab && cppOnly.has(name)) ||
+      (measured && profileControlled.has(name));
+    form.elements[name].disabled = hidden;
+    form.elements[name].closest("label").hidden = hidden;
   }
+  form.elements.seed.max = matlab ? 4294967295 : schema.groups.Traffic.seed[3];
 }
 
 function applySettings(preset) {
+  const generator = preset.generator ?? "cpp";
+  if (!["cpp", "matlab"].includes(generator)) throw new Error("The saved setup uses an unknown IQ generator.");
+  if (generator === "matlab" && !schema.matlab) throw new Error("Start the workbench with --matlab PATH before opening this setup.");
+  if (preset.capture_profile && preset.capture_profile !== "none" && !schema.matlabProfile) {
+    throw new Error("Start the workbench with --capture-profile PATH before opening this setup.");
+  }
+  form.elements.generator.value = generator;
   for (const entries of Object.values(schema.groups)) {
     for (const [key, spec] of Object.entries(entries)) form.elements[key].value = preset[key] ?? spec[1];
   }
-  for (const [name, value] of Object.entries({mode: "seeded", antenna: "omni", format: "cu8"})) {
+  for (const [name, value] of Object.entries({mode: "seeded", antenna: "omni", format: "cu8", capture_profile: "none"})) {
     form.elements[name].value = preset[name] ?? value;
   }
   for (const [name, value] of Object.entries({doppler: true, ground_doppler: true, noise: true, carrier: false, retry: false, readsb: false})) {
     form.elements[name].checked = preset[name] ?? value;
   }
-  editors.schedule.set(preset.schedule ?? schema.fixture);
+  editors.schedule.set(preset.schedule?.length ? preset.schedule : schema.fixture);
   editors.reflectors.set(preset.reflectors ?? [{lat: 40.06, lon: -88.25, alt: 250, loss: 15}]);
   applyMode();
 }
 
 function applyPreset() {
   const preset = schema.presets[get("preset").value];
-  if (preset) applySettings(preset);
+  if (preset) applySettings({generator: form.elements.generator.value || "cpp", ...preset});
 }
 
 function config() {
@@ -338,7 +364,8 @@ function signalBreakdown(result) {
 }
 
 function showRun(state) {
-  get("state-label").textContent = {ready: "Complete", running: "Running", error: "Failed"}[state.status];
+  const generator = state.generator === "matlab" ? "MATLAB" : "C++";
+  get("state-label").textContent = generator + " generator · " + {ready: "Complete", running: "Running", error: "Failed"}[state.status];
   get("form-status").textContent = state.stage;
   get("empty").hidden = state.status !== "running";
   get("empty").textContent = state.status === "running" ? state.stage + "…" : "";

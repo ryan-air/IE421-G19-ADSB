@@ -88,18 +88,19 @@ def score_by_hex(truth, decoded):
     return list(remaining.elements()), None
 
 
-def score_by_time(truth, decoded, ticks_per_sample, tolerance=4.0):
+def score_by_time(truth, decoded, ticks_per_sample, tolerance=4.0, *, offset=None):
     by_hex = collections.defaultdict(list)
     for a in truth:
         a["_hit"] = False
         by_hex[a["adsb:hex"]].append(a)
     # Constant offset of the decoder's timestamps (its reference point in the
     # message), from hexes that occur exactly once in the truth.
-    diffs = sorted(ts / ticks_per_sample - by_hex[h][0]["adsb:sample_pos"]
-                   for ts, h in decoded if len(by_hex.get(h, ())) == 1)
-    if not diffs:
-        return [h for _, h in decoded], None
-    offset = diffs[len(diffs) // 2]
+    if offset is None:
+        diffs = sorted(ts / ticks_per_sample - by_hex[h][0]["adsb:sample_pos"]
+                       for ts, h in decoded if len(by_hex.get(h, ())) == 1)
+        if not diffs:
+            return [h for _, h in decoded], None
+        offset = diffs[len(diffs) // 2]
     false, errors, late_copies = [], [], 0
     for ts, h in decoded:
         pos = ts / ticks_per_sample - offset

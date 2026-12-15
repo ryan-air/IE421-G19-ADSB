@@ -28,6 +28,23 @@ CRC status and reception time. The transceiver example shows packet generation
 using a software model with a hardware deployment path. Its aircraft-count parameter sets a packet rate. This harness uses the project's scenario generator for
 multi-aircraft motion, propagation, overlapping replies and per-message truth.
 
+## Automated tests
+
+From the project root in MATLAB R2025b, run
+
+```matlab
+addpath('bench/matlab');
+results = runtests('bench/matlab');
+assert(numel(results) >= 7, 'Expected all seven ADS-B tests.');
+assertSuccess(results);
+```
+
+[TestAdsb](TestAdsb.m) exposes the standalone functions to the MATLAB test
+runner. The first six checks exercise IQ generation and reception. The
+collision test also needs Optimization Toolbox and DSP System Toolbox.
+The [GitHub workflow](../../.github/workflows/analytics.yml) installs these
+on its MATLAB runner. The C++ and browser workflows work without MATLAB.
+
 ## First comparison
 
 From the repository root, after building the release preset:
@@ -229,6 +246,28 @@ phases on failed candidates and track unmatched output and late copies.
 
 The experimental MATLAB collision study fits a strong, CRC-verified DF17 waveform in original complex IQ and searches the residual for overlaps. The local pilot tested 54 collisions per condition. Across direct, two-ray, RF-compression and ADC-clipping conditions it added 41 matches to synthetic truth (30, 3, 8 and 0 respectively). None of the four comparisons added unmatched outputs over its baseline. The same trial added no readsb-matched frames on the two short real-capture clips. Keep cancellation opt-in while validating on more independent recordings.
 
-The collision and guarded DC-removal results are from a local prototype. A shared implementation can use Optimization Toolbox for waveform fitting, Fixed-Point Designer for the clipping control, DSP System Toolbox for DC correction, and Parallel Computing Toolbox for independent sweeps.
+Run [the overlap sweep](runCollisionSweep.m) with Optimization Toolbox.
+Each grid contains 54 pairs, or 108 transmitted replies. The direct model
+uses one path. The other models test propagation and hardware effects separately.
+
+```matlab
+addpath('bench/matlab');
+out = tempname;
+summary = runCollisionSweep(out, 0, "direct");
+disp(summary.cancellation)
+```
+
+Use `runCollisionSweep(tempname, 0)` for all four models. Two-ray propagation
+uses Phased Array System Toolbox, compression uses RF Toolbox, RF Blockset
+and Simulink, and clipping uses Fixed-Point Designer. Positive worker counts
+use Parallel Computing Toolbox. The separate [template benchmark](benchmarkCollisionTemplate.m)
+requires MATLAB Coder and a configured MEX compiler.
+
+For a 2.4 MS/s recording, pass a fresh [collisionStudyReceiver()](collisionStudyReceiver.m)
+to [decodeSigmf](decodeSigmf.m). The receiver fits a waveform only for a
+hard-decision CRC pass and preserves the original receiver's packets.
+The runner calls `DecodeFinal` on the last block to flush pending overlaps.
+Set `Cancel=false` for the baseline. Guarded DC removal is disabled by
+default and uses DSP System Toolbox when a finite `DCThreshold` is set.
 
 For calibrated multi-channel experiments, the professor highlighted **Phased Array System Toolbox** for steering, array and channel models. Angle-of-arrival tests need phase-coherent IQ and known array geometry. The offline magnitude-combining comparison above is the baseline. See the [RF toolbox shortlist](../../PROFESSOR_FEEDBACK.md#matlab-rf-tools-from-the-screenshot).

@@ -3,6 +3,8 @@ function count = decodeSigmf(metaFile, beastFile, receiver)
 % receiver has SampleRate, SamplesPerFrame, and a Decode(iq, seconds)
 % function returning a struct array with RawBits, CRCError, and Time.
 % Time is the packet time in seconds from the start of the recording.
+% Optional DecodeFinal receives the last block without padding so a
+% receiver with lookahead can release pending packets at end of file.
 meta = jsondecode(fileread(metaFile));
 % MATLAB keeps this key; Octave prefixes it because it is a keyword.
 if isfield(meta, 'global')
@@ -66,15 +68,19 @@ end
 closeOutput = onCleanup(@() fclose(output));
 
 count = 0;
-for first = 0:receiver.SamplesPerFrame:(data.bytes / (2 * bytes) - 1)
+samples = data.bytes / (2 * bytes);
+for first = 0:receiver.SamplesPerFrame:(samples - 1)
     raw = fread(input, [2, receiver.SamplesPerFrame], [precision '=>single']);
     raw = (raw - bias) / scale;
     iq = complex(raw(1, :), raw(2, :)).';
-    % The example PHY expects fixed-size input frames. Feed silence for
-    % the unused portion of the last frame, and discard detections there.
     stopTime = (first + numel(iq)) / sampleRate;
-    iq(end+1:receiver.SamplesPerFrame, 1) = 0;
-    packets = receiver.Decode(iq, first / sampleRate);
+    if first + numel(iq) == samples && isfield(receiver, 'DecodeFinal')
+        packets = receiver.DecodeFinal(iq, first / sampleRate);
+    else
+        % The example PHY expects fixed-size frames. Discard padding detections.
+        iq(end+1:receiver.SamplesPerFrame, 1) = 0;
+        packets = receiver.Decode(iq, first / sampleRate);
+    end
     for packet = reshape(packets, 1, [])
         if packet.CRCError || ~isfinite(packet.Time) || packet.Time < 0 || packet.Time >= stopTime
             continue

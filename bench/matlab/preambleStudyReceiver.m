@@ -9,6 +9,8 @@ function receiver = preambleStudyReceiver(gate, retryPhases, minContrast, recove
 % retrySequence permits a second fit at a phase with a hard DF17 header.
 % retimeEchoes verifies earlier arrivals and refines other timestamps by a
 % whole-payload fit over adjacent Beast ticks.
+% Decode can also return a mask for packets found by hard decisions with
+% a valid CRC, for use as cancellation donors.
 if nargin < 3
     minContrast = 0.75;
 end
@@ -78,8 +80,9 @@ counters = emptyStatistics();
 receiver = struct('SampleRate', sampleRate, 'SamplesPerFrame', 2^16, ...
     'Decode', @decode, 'Statistics', @statistics);
 
-    function packets = decode(iq, time)
+    function [packets, hard] = decode(iq, time)
         packets = struct('RawBits', {}, 'CRCError', {}, 'Time', {});
+        hard = false(1,0);
         if time == 0
             tail = [];
             history = [];
@@ -203,6 +206,7 @@ receiver = struct('SampleRate', sampleRate, 'SamplesPerFrame', 2^16, ...
             end
         end
 
+        hardCandidate = winningPhase ~= 0;
         if useSequence
             % Try the strongest gated phase, then a plausible alternate
             % only if its hard-decision header already indicated DF17.
@@ -268,6 +272,9 @@ receiver = struct('SampleRate', sampleRate, 'SamplesPerFrame', 2^16, ...
                 continue;
             end
             packets(end + 1) = struct('RawBits', bits, 'CRCError', false, 'Time', stamp); %#ok<AGROW>
+            if nargout > 1
+                hard(end + 1) = hardCandidate(index); %#ok<AGROW>
+            end
             lastTime(end + 1) = stamp;
             lastPayload(:, end + 1) = bits;
             lastOutputTick = tick;

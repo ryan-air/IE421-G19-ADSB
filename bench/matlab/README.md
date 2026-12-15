@@ -30,7 +30,11 @@ multi-aircraft motion, propagation, overlapping replies and per-message truth.
 
 ## Automated tests
 
-From the project root in MATLAB R2025b, run
+These seven tests are optional on developer machines. The [standard analytics
+checks](../../SETUP.md#analytics-checks) run without MATLAB. GitHub Actions
+runs this suite separately on a hosted runner.
+
+To run the suite locally, start MATLAB R2025b in the project root and run
 
 ```matlab
 addpath('bench/matlab');

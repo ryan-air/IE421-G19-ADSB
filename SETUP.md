@@ -134,7 +134,10 @@ unset ADSB_BUILD
 Without `ADSB_BUILD`, Python skips the two tests that call compiled tools.
 The Group 05 tests exercise track conversion and panel behavior offline.
 For the browser walkthrough, see [Group 05](bench/group05/README.md).
-The [MATLAB suite](bench/matlab/README.md#automated-tests) runs as a separate job.
+**MATLAB is optional locally.** All commands above run without MATLAB or
+a MathWorks license. GitHub Actions installs MATLAB on its own runner for
+the separate [MATLAB suite](bench/matlab/README.md#automated-tests).
+You only need a local installation to run that suite or the MATLAB experiments yourself.
 
 ---
 

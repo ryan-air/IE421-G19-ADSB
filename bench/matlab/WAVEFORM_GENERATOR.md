@@ -75,7 +75,8 @@ local elevations and independent measurements.
 ## Workbench scenario
 
 Start the [IQ workbench](../iq-gui/README.md) with `--matlab PATH` and
-choose **MATLAB** under **IQ generator**. Both backends accept the same
+choose **MATLAB generator** under **IQ source**. Share both SigMF files to
+let teammates [analyze the waveform without MATLAB](../iq-gui/USER_GUIDE.md#import-a-recording). Both backends accept the same
 explicit scheduled replies and write SigMF for the common decoder and
 scorer. Each has its own model for seeded traffic.
 

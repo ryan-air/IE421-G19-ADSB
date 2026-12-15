@@ -131,12 +131,15 @@ python3 -m unittest discover -s core/scripts -p test_box_rx_pull.py -v
 unset ADSB_BUILD
 ```
 
-Without `ADSB_BUILD`, Python skips the two tests that call compiled tools.
+Without `ADSB_BUILD`, Python skips tests that call compiled tools.
 The Group 05 tests exercise track conversion and panel behavior offline.
 For the browser walkthrough, see [Group 05](bench/group05/README.md).
 **MATLAB is optional locally.** All commands above run without MATLAB or
 a MathWorks license. GitHub Actions installs MATLAB on its own runner for
-the separate [MATLAB suite](bench/matlab/README.md#automated-tests).
+the separate [MATLAB suite](bench/matlab/README.md#automated-tests) and checks
+C++ recovery on two MATLAB-generated recordings. You can also
+[import a shared SigMF pair](bench/iq-gui/USER_GUIDE.md#import-a-recording)
+on the standard offline setup.
 You only need a local installation to run that suite or the MATLAB experiments yourself.
 
 ---

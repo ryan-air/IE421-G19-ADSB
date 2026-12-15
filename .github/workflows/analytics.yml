@@ -68,6 +68,14 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare collision and horizon schedules
+        run: |
+          cmake -S core -B core/build/reference -DADSB_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build core/build/reference --parallel 4 --target adsb-demod adsb-beast-import
+          python bench/iq-gui/check_matlab.py core/build/matlab-iq
       - uses: matlab-actions/setup-matlab@v3
         with:
           release: R2025b
@@ -79,3 +87,7 @@ jobs:
             results = runtests('bench/matlab');
             assert(numel(results) >= 7, 'Expected all seven ADS-B tests.');
             assertSuccess(results);
+            runAdsbScenarioSigmf('core/build/matlab-iq/collisions.json','core/build/matlab-iq/collisions');
+            runAdsbScenarioSigmf('core/build/matlab-iq/horizon.json','core/build/matlab-iq/horizon');
+      - name: Import MATLAB IQ and check C++ recovery against transmission truth
+        run: python bench/iq-gui/check_matlab.py core/build/matlab-iq --verify core/build/reference

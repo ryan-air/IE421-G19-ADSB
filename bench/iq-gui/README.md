@@ -4,7 +4,10 @@ Use a browser to configure synthetic 1090 MHz traffic, generate an IQ recording,
 and compare decoded DF17 messages against the exact transmission truth. The
 workbench runs the repository's release tools on the same computer. The C++
 generator uses Python 3.9+ and the release tools. The MATLAB generator uses an
-optional local MATLAB installation.
+optional local MATLAB installation. Anyone with the C++ tools can
+[import MATLAB-generated IQ](USER_GUIDE.md#import-a-recording) without MATLAB.
+Choose **Import IQ recording** under **IQ source**, select the matching
+`.sigmf-meta` and `.sigmf-data` files together, then click **Analyze recording**.
 
 **[Launch and use the IQ Workbench](USER_GUIDE.md)** for a first-time build,
 a nine-message example, a guide to the scores, and a dashboard replay.
@@ -31,7 +34,7 @@ python3 bench/iq-gui/server.py --matlab /path/to/MATLAB/bin/matlab
 
 ## Set up and compare a run
 
-1. Select **C++** or **MATLAB** under **IQ generator**, then choose a preset.
+1. Select **C++ generator** or **MATLAB generator** under **IQ source**, then choose a preset.
    **Radio horizon** and **Carrier stability** keep the selected generator.
 2. Edit the values in **Traffic**, **Channel**, **Transponder**, and
    **Receiver**. For a scheduled run, edit the reply rows or add an aircraft

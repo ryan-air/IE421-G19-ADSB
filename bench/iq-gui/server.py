@@ -21,12 +21,16 @@ from urllib.parse import urlsplit
 
 from generators import CPP_ONLY, FORMATS, SAMPLE_BYTES, SEEDED_FIELDS, cpp_args, matlab_command, read_recording, write_schedule
 
+from recordings import MAX_META_BYTES, numeric, receiver_position, save_pair, validate_pair
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 CORE = ROOT / "core"
 SCRIPTS = CORE / "scripts"
 FIXTURE = HERE.parent / "iq-scenarios" / "collision-and-horizon.csv"
 MAX_IQ_BYTES = 1024**3
+sys.path.insert(0, str(SCRIPTS))
+from beast_frames import parse_beast
 
 # The numeric controls provide the browser schema and the server's validation rules.
 FIELDS = {
@@ -227,14 +231,16 @@ def run_tool(command, directory, log, output=None, *, env=None):
         raise ValueError(detail or f"{Path(command[0]).name} exited with code {result.returncode}.")
 
 
-def export_replay(tools, directory, receiver):
+def export_replay(tools, directory, receiver, source="synthetic-iq"):
     """Package baseline decoder output for the existing track replay pipeline."""
     importer = tools / "adsb-beast-import"
     if not importer.is_file() or not (directory / "cpp.beast").stat().st_size:
         return None
     filename = "scenario.adsbrec"
-    run_tool([str(importer), "cpp.beast", "-o", filename, "--source", "synthetic-iq",
-              "--receiver", ",".join(map(str, receiver))], directory, "replay.log")
+    args = [str(importer), "cpp.beast", "-o", filename, "--source", source]
+    if receiver:
+        args.extend(["--receiver", ",".join(map(str, receiver))])
+    run_tool(args, directory, "replay.log")
     return filename
 
 
@@ -254,6 +260,17 @@ def score(directory, receiver, beast):
                          "Add an isolated reply with its own payload and try again.")
     return {"matched": data["df"].get("DF17", [0])[0], "truth": data["messages"],
             "unmatched": data["false"], "bands": data["bands"]}
+
+
+def decode_result(directory, stem, truth, scores, files, name):
+    beast = f"{stem}.beast"
+    files.append(beast)
+    if truth:
+        scores[name] = score(directory, stem, beast)
+        files.append(f"{stem}.json")
+    else:
+        packets = parse_beast((directory / beast).read_bytes())
+        scores[name] = {"decoded": sum(len(h) == 28 and int(h[:2], 16) >> 3 == 17 for _, h in packets)}
 
 
 class App:
@@ -279,6 +296,21 @@ class App:
             raise ValueError("Start the workbench with --capture-profile PATH to use a local RF profile.")
         if options["terrain"] and not self.terrain:
             raise ValueError("Start the workbench with --terrain PATH to use an elevation grid.")
+        return self.launch(options)
+
+    def import_recording(self, raw, stream, size, data):
+        if not isinstance(data, dict) or set(data) - {"retry", "carrier", "readsb"}:
+            raise ValueError("Only receiver options are supported for imported recordings.")
+        options = {key: flag(data, key) for key in ("retry", "carrier", "readsb")}
+        meta, truth = validate_pair(raw, size, MAX_IQ_BYTES)
+        info = meta["global"]
+        if options["readsb"] and (not self.readsb or info["core:sample_rate"] != 2400000
+                                  or info["core:datatype"] not in ("cu8", "ci16_le")):
+            raise ValueError("The readsb comparison needs readsb and cu8 or cs16 at 2.4 MS/s.")
+        options.update(generator="import", truth=truth)
+        return self.launch(options, (raw, stream, size, meta))
+
+    def launch(self, options, upload=None):
         required = ["adsb-demod"]
         if options["generator"] == "cpp":
             required.append("adsb-iqsynth")
@@ -294,58 +326,96 @@ class App:
             directory = self.output / run_id
             directory.mkdir()
             self.active = True
-            self.runs[run_id] = {"status": "running", "stage": "Generating IQ", "generator": options["generator"], "scores": {}, "files": [], "notes": []}
-        Thread(target=self.execute, args=(run_id, directory, options), daemon=True).start()
+        try:
+            # Finish reading the HTTP body before returning control to the request handler.
+            meta = None
+            if upload:
+                raw, stream, size, meta = upload
+                save_pair(directory, raw, stream, size, meta["global"].get("core:sha512"))
+            with self.lock:
+                self.runs[run_id] = {"status": "running", "stage": "Reading IQ" if upload else "Generating IQ",
+                                     "generator": options["generator"], "scores": {}, "files": [], "notes": [],
+                                     "truth": options.get("truth", True)}
+            Thread(target=self.execute, args=(run_id, directory, options, meta), daemon=True).start()
+        except Exception:
+            with self.lock:
+                self.runs.pop(run_id, None)
+                self.active = False
+            shutil.rmtree(directory, ignore_errors=True)
+            raise
         return run_id
 
     def update(self, run_id, **changes):
         with self.lock:
             self.runs[run_id].update(changes)
 
-    def execute(self, run_id, directory, options):
+    def generate(self, directory, options, files):
+        (directory / "settings.json").write_text(json.dumps(options, indent=2) + "\n")
+        files.append("settings.json")
+        schedule = options["schedule"]
+        if schedule:
+            write_schedule(directory, schedule, ROW_FIELDS)
+            files.append("schedule.csv")
+        if options["generator"] == "matlab":
+            (directory / "matlab-scenario.json").write_text(json.dumps({"version": 2} | options) + "\n")
+            files.append("matlab-scenario.json")
+            env = os.environ | {
+                "ADSB_WORKBENCH_MATLAB": str(HERE.parent / "matlab"),
+                "ADSB_WORKBENCH_TERRAIN": str(self.terrain or ""),
+                "ADSB_WORKBENCH_CAPTURE_PROFILE": str(self.capture_profile or ""),
+            }
+            run_tool(matlab_command(self.matlab, directory), directory, "generator.log", env=env)
+        else:
+            fields = [key for group in FIELDS.values() for key in group]
+            run_tool([str(self.tools / "adsb-iqsynth"), "-o", "scenario", *cpp_args(options, fields, self.terrain)],
+                     directory, "generator.log")
+        files.append("generator.log")
+        return read_recording(directory, options, MAX_IQ_BYTES)
+
+    def execute(self, run_id, directory, options, metadata=None):
         files = []
         scores = {}
         notes = []
         status, stage = "error", "Run failed"
+        truth = options.get("truth", True)
         try:
-            (directory / "settings.json").write_text(json.dumps(options, indent=2) + "\n")
-            files.append("settings.json")
-            schedule = options["schedule"]
-            if schedule:
-                write_schedule(directory, schedule, ROW_FIELDS)
-                files.append("schedule.csv")
-            if options["generator"] == "matlab":
-                (directory / "matlab-scenario.json").write_text(json.dumps({"version": 2} | options) + "\n")
-                files.append("matlab-scenario.json")
-                env = os.environ | {
-                    "ADSB_WORKBENCH_MATLAB": str(HERE.parent / "matlab"),
-                    "ADSB_WORKBENCH_TERRAIN": str(self.terrain or ""),
-                    "ADSB_WORKBENCH_CAPTURE_PROFILE": str(self.capture_profile or ""),
-                }
-                run_tool(matlab_command(self.matlab, directory), directory, "generator.log", env=env)
+            if metadata is None:
+                metadata, receiver, size = self.generate(directory, options, files)
             else:
-                fields = [key for group in FIELDS.values() for key in group]
-                run_tool([str(self.tools / "adsb-iqsynth"), "-o", "scenario", *cpp_args(options, fields, self.terrain)],
-                         directory, "generator.log")
-            metadata, receiver_position, size = read_recording(directory, options, MAX_IQ_BYTES)
-            files += ["scenario.sigmf-meta", "scenario.sigmf-data", "generator.log"]
+                receiver = receiver_position(metadata["global"])
+                size = (directory / "scenario.sigmf-data").stat().st_size
+            files += ["scenario.sigmf-meta", "scenario.sigmf-data"]
             global_info = metadata["global"]
             positions = {}
-            for frame in metadata["annotations"]:
-                positions.setdefault(frame["adsb:icao"], [frame["adsb:lat"], frame["adsb:lon"], frame["adsb:alt_ft"]])
-            source = global_info["adsb:receiver"]
-            self.update(run_id, stats=global_info["adsb:stats"], receiver=receiver_position,
-                        positions=list(positions.values())[:5000], bytes=size, terrain=global_info.get("adsb:terrain"))
+            frames = metadata.get("annotations", [])
+            if receiver and truth:
+                for frame in frames:
+                    coords = [frame.get(k) for k in ("adsb:lat", "adsb:lon", "adsb:alt_ft")]
+                    if all(map(numeric, coords)) and isinstance(frame.get("adsb:icao"), str):
+                        positions.setdefault(frame["adsb:icao"], coords)
+                    if len(positions) == 5000:
+                        break
+            source = global_info.get("adsb:receiver", {})
+            stats = global_info.get("adsb:stats", {}).copy()
+            stats.setdefault("rendered", len(frames))
+            stats.setdefault("transmissions", len(frames))
+            if "collided" not in stats:
+                stats["collided"] = sum(bool(f.get("adsb:collided")) for f in frames)
+            self.update(run_id, stats=stats, receiver=receiver, positions=list(positions.values()), bytes=size,
+                        rate=global_info["core:sample_rate"], datatype=global_info["core:datatype"],
+                        terrain=global_info.get("adsb:terrain"))
+            iq = ["scenario.sigmf-meta", "--format", global_info["core:datatype"],
+                  "--rate", str(global_info["core:sample_rate"])]
             for name in ("C++", *(("C++ timing retry",) if options["retry"] else ())):
                 retry = name != "C++"
                 stem = "retry" if retry else "cpp"
                 self.update(run_id, stage=f"Decoding with {name}")
-                run_tool([str(self.tools / "adsb-demod"), "scenario.sigmf-meta", "--beast", f"{stem}.beast",
+                run_tool([str(self.tools / "adsb-demod"), *iq, "--beast", f"{stem}.beast",
                           *(["--timing-retry"] if retry else [])], directory, f"{stem}.log")
-                scores[name] = score(directory, stem, f"{stem}.beast")
-                files += [f"{stem}.beast", f"{stem}.json"]
+                decode_result(directory, stem, truth, scores, files, name)
             try:
-                replay = export_replay(self.tools, directory, receiver_position)
+                replay = export_replay(self.tools, directory, receiver,
+                                       "imported-iq" if options["generator"] == "import" else "synthetic-iq")
                 if replay:
                     files.append(replay)
             except (OSError, ValueError, subprocess.TimeoutExpired) as error:
@@ -358,29 +428,31 @@ class App:
                               "--demod", str(self.tools / "adsb-demod"), "--readsb", str(self.readsb),
                               "--out", "readsb-check", "--min-recall", "0"], directory, "readsb.log")
                     shutil.copyfile(directory / "readsb-check/readsb.beast", directory / "readsb.beast")
-                    scores["readsb"] = score(directory, "readsb", "readsb.beast")
-                    files += ["readsb.beast", "readsb.json"]
+                    decode_result(directory, "readsb", truth, scores, files, "readsb")
                 except (OSError, ValueError, subprocess.TimeoutExpired) as error:
                     notes.append(f"readsb comparison: {error}")
             if options["carrier"]:
                 self.update(run_id, stage="Estimating carrier frequency")
                 try:
-                    carrier_command = [str(self.tools / "adsb-carrier"), "scenario.sigmf-meta", "--out", "carriers.csv"]
+                    carrier_command = [str(self.tools / "adsb-carrier"), *iq, "--out", "carriers.csv"]
                     if "origin_lla" in source:
                         lat, lon, alt = source["origin_lla"]
-                        carrier_command += ["--receiver", f'{lat},{lon},{alt+source["height_m"]}']
+                        carrier_command += ["--receiver", f'{lat},{lon},{alt+source.get("height_m", 0)}']
                     run_tool(carrier_command, directory, "carrier.log")
-                    command = [sys.executable, str(SCRIPTS / "carrier-study.py"), "carriers.csv", "--truth",
-                               "scenario.sigmf-meta", "--aircraft-out", "aircraft.csv", "--json"]
+                    files.append("carriers.csv")
+                    command = [sys.executable, str(SCRIPTS / "carrier-study.py"), "carriers.csv",
+                               "--aircraft-out", "aircraft.csv", "--json"]
+                    if truth and "adsb:transmitters" in global_info:
+                        command += ["--truth", "scenario.sigmf-meta"]
                     if source.get("lo_drift_ppm_per_s", 0) or source.get("lo_drift_hz_per_s", 0):
                         command += ["--rx-drift", "10"]
-                    else:
+                    elif "ppm" in source or "lo_offset_hz" in source:
                         command += ["--rx-ppm", str(source.get("ppm", source.get("lo_offset_hz", 0) / 1090))]
                     run_tool(command, directory, "study.log", "carrier.json")
                     metrics = json.loads((directory / "carrier.json").read_text())["metrics"]
                     self.update(run_id, carrier={key: value for key, value in metrics.items()
                                                  if type(value) is int or (type(value) is float and math.isfinite(value))})
-                    files += ["carriers.csv", "aircraft.csv", "carrier.json"]
+                    files += ["aircraft.csv", "carrier.json"]
                 except (OSError, ValueError, subprocess.TimeoutExpired) as error:
                     notes.append(f"Carrier study: {error}")
             status, stage = "ready", "Run complete"
@@ -399,6 +471,8 @@ class App:
             state = self.runs.get(run_id)
             if self.active or not state or state["status"] != "ready":
                 raise ValueError("A completed run is required for MATLAB scoring.")
+            if not state.get("truth", True):
+                raise ValueError("Scoring requires ADS-B transmission truth.")
             self.active = True
         try:
             if len(raw) < 2 or raw[:2] not in (b"\x1a2", b"\x1a3"):
@@ -456,7 +530,8 @@ class Handler(BaseHTTPRequestHandler):
         if path in assets:
             return self.send_file(HERE / assets[path])
         if path == "/api/schema":
-            return self.respond({"groups": FIELDS, "schedule": ROW_FIELDS, "reflector": REFLECTOR_FIELDS,
+            return self.respond({"maxIQ": MAX_IQ_BYTES, "maxMeta": MAX_META_BYTES,
+                                 "groups": FIELDS, "schedule": ROW_FIELDS, "reflector": REFLECTOR_FIELDS,
                                  "fixture": fixture(), "presets": PRESETS, "readsb": bool(self.app.readsb),
                                  "matlab": bool(self.app.matlab), "matlabProfile": bool(self.app.capture_profile),
                                  "terrain": bool(self.app.terrain),
@@ -480,10 +555,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond({"error": "Use the local application to submit a run."}, HTTPStatus.FORBIDDEN)
         path = urlsplit(self.path).path
         matlab = re.fullmatch(r"/api/runs/([0-9a-f]{16})/matlab", path)
-        if path != "/api/runs" and not matlab:
+        if path not in ("/api/runs", "/api/import") and not matlab:
             return self.respond({"error": "This operation was not found."}, HTTPStatus.NOT_FOUND)
         try:
             size = int(self.headers.get("Content-Length", "0"))
+            if path == "/api/import":
+                if self.headers.get_content_type() != "application/octet-stream":
+                    raise ValueError("Expected a SigMF file pair.")
+                split = int(self.headers.get("X-SigMF-Meta-Bytes", "0"))
+                if not 0 < split <= MAX_META_BYTES or not 0 < size - split <= MAX_IQ_BYTES:
+                    raise ValueError("Select a nonempty pair with at most 32 MiB of metadata and 1 GiB of IQ.")
+                options = json.loads(self.headers.get("X-IQ-Options", "{}"))
+                self.connection.settimeout(60)
+                run = self.app.import_recording(self.rfile.read(split), self.rfile, size - split, options)
+                return self.respond({"id": run}, HTTPStatus.ACCEPTED)
             if not 0 < size <= (8_000_000 if matlab else 1_000_000):
                 raise ValueError("This submission is empty or too large.")
             expected_type = "application/octet-stream" if matlab else "application/json"
@@ -495,7 +580,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.respond({"id": matlab[1]})
             else:
                 self.respond({"id": self.app.start(json.loads(data))}, HTTPStatus.ACCEPTED)
-        except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+        except (ValueError, OSError, OverflowError, RecursionError, subprocess.TimeoutExpired) as error:
             self.respond({"error": str(error)}, HTTPStatus.BAD_REQUEST)
 
 

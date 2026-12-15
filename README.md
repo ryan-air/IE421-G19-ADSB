@@ -4,7 +4,7 @@ IE 421, University of Illinois Urbana-Champaign, **Group 09**. Advised by Prof. 
 
 We use recorded 1090 MHz radio samples to find aircraft messages buried in noise, interference, and overlapping replies. Our main measure is how many **valid transmissions and distinct aircraft** we can recover, with false or unresolved results reported alongside the gains. Sample timestamps support matching, Doppler analysis, receiver alignment, and video correlation. The feed and its latency benchmarks remain available as engineering baselines.
 
-**[Launch the IQ Workbench](bench/iq-gui/USER_GUIDE.md)** to try a nine-message collision experiment in your browser. Choose C++ or MATLAB, vary the radio conditions, and see which transmissions the decoder recovered. The first run needs no radio hardware, recorded data, or database.
+**[Launch the IQ Workbench](bench/iq-gui/USER_GUIDE.md)** to try a nine-message collision experiment in your browser. Generate IQ with C++ or [import a MATLAB recording](bench/iq-gui/USER_GUIDE.md#import-a-recording) and see which transmissions the decoder recovered. Both paths work without a MATLAB installation. The first run needs no radio hardware, recorded data, or database.
 
 ## How it fits together
 

@@ -3,6 +3,7 @@
 import {cp, mkdir, readFile, realpath, symlink, writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {join, resolve} from 'node:path';
+import {workbenchPanel} from './workbench-panel.mjs';
 
 const [source, destination, socket = 'ws://127.0.0.1:8080/gateway/ws'] = process.argv.slice(2);
 if (!source || !destination) throw new Error('usage: prepare.mjs GROUP05_SOURCE NEW_STAGE [GATEWAY_WS_URL]');
@@ -142,6 +143,7 @@ index = replaceOnce(index, '<script src="config-fetch.js"></script>',
   `<label style="position:absolute;bottom:65px;left:10px;background:#151515;color:white;padding:6px;z-index:2">
       <input id="group05-controlled-conflict" type="checkbox"> Show controlled conflict (synthetic aircraft)
     </label>
+    ${workbenchPanel(process.env.GROUP05_IQ_WORKBENCH)}
     <script src="live-feed.js"></script>
     <script src="gateway-address.js"></script>
     <script src="track-adapter.js"></script>

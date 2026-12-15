@@ -17,6 +17,19 @@ let publisher;
 try {
   await page.goto('http://127.0.0.1:8001/');
   await page.waitForFunction(() => window.__gateway?.synced);
+  const workbench = page.locator('#group05-iq-open');
+  if (await workbench.count()) {
+    const panel = page.locator('#group05-iq-panel');
+    assert.equal(await panel.locator('iframe').getAttribute('src'), null);
+    await workbench.click();
+    const aircraft = panel.frameLocator('iframe').locator('input[name="aircraft"]');
+    await aircraft.fill('17');
+    await panel.locator('#group05-iq-close').click();
+    await workbench.click();
+    assert.equal(await aircraft.inputValue(), '17');
+    await panel.locator('#group05-iq-close').click();
+    assert.ok(await page.evaluate(() => window.__gateway?.synced));
+  }
   publisher = spawn(tools + (mode === 'live' ? '/adsb-live' : '/adsb-publish'), mode === 'live'
     ? ['--iq', file, '--publish', '127.0.0.1:41900', '--receiver', '41.88,-87.63']
     : [file, '--feed', '127.0.0.1:41900', '--bind', '127.0.0.1', '--speed', mode === 'coherent' ? '0.2' : '0.7'], {stdio: 'inherit'});

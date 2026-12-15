@@ -168,7 +168,13 @@ function buildPanels() {
     }
     if (name === "Channel") {
       choices.append(checkbox("doppler", "Geometry-derived Doppler", true), checkbox("ground_doppler", "Independent ground-echo Doppler", true));
+      const terrain = checkbox("terrain", "Use local terrain elevations");
+      terrain.querySelector("input").disabled = !schema.terrain;
+      terrain.querySelector("input").addEventListener("change", applyMode);
+      choices.append(terrain);
       panel.append(choices);
+      if (!schema.terrain) panel.append(element("p", "Start with --terrain PATH to enable elevation data.", "caption"));
+      else panel.append(element("p", "Terrain supplies the ground altitude. Paths outside the grid use smooth Earth.", "caption"));
       editors.reflectors = tableEditor("Fixed reflectors", schema.reflector, "reflectors", 6);
       panel.append(editors.reflectors.root);
     }
@@ -212,6 +218,8 @@ function applyMode() {
     form.elements[name].disabled = hidden;
     form.elements[name].closest("label").hidden = hidden;
   }
+  form.elements.receiver_altitude.disabled = form.elements.terrain.checked;
+  form.elements.receiver_altitude.closest("label").hidden = form.elements.terrain.checked;
   form.elements.seed.max = matlab ? 4294967295 : schema.groups.Traffic.seed[3];
 }
 
@@ -222,6 +230,7 @@ function applySettings(preset) {
   if (preset.capture_profile && preset.capture_profile !== "none" && !schema.matlabProfile) {
     throw new Error("Start the workbench with --capture-profile PATH before opening this setup.");
   }
+  if (preset.terrain && !schema.terrain) throw new Error("Start with --terrain PATH to reopen this scenario.");
   form.elements.generator.value = generator;
   for (const entries of Object.values(schema.groups)) {
     for (const [key, spec] of Object.entries(entries)) form.elements[key].value = preset[key] ?? spec[1];
@@ -229,7 +238,7 @@ function applySettings(preset) {
   for (const [name, value] of Object.entries({mode: "seeded", antenna: "omni", format: "cu8", capture_profile: "none"})) {
     form.elements[name].value = preset[name] ?? value;
   }
-  for (const [name, value] of Object.entries({doppler: true, ground_doppler: true, noise: true, carrier: false, retry: false, readsb: false})) {
+  for (const [name, value] of Object.entries({terrain: false, doppler: true, ground_doppler: true, noise: true, carrier: false, retry: false, readsb: false})) {
     form.elements[name].checked = preset[name] ?? value;
   }
   editors.schedule.set(preset.schedule?.length ? preset.schedule : schema.fixture);
@@ -375,6 +384,11 @@ function showRun(state) {
     row.append(metric(state.stats.rendered, "Rendered messages"), metric(state.stats.collided, "Collided messages"),
       metric(Math.round(state.bytes / 1048576), "IQ size (MiB)"));
     get("outcomes").append(row);
+    if (state.terrain) {
+      const {direct_covered: covered, direct_attenuated: attenuated} = state.terrain;
+      get("outcomes").append(element("p", "Terrain coverage " + covered + " / " + state.stats.transmissions +
+        " transmissions · " + attenuated + " attenuated", "caption"));
+    }
     geometry(state.positions, state.receiver);
   }
   if (Object.keys(state.scores).length) get("outcomes").append(resultTable(state.scores));

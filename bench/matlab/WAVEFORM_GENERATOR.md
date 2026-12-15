@@ -6,15 +6,16 @@ SigMF IQ file and a truth file. Use a fresh output prefix for each run.
 ```matlab
 addpath(fullfile(pwd, 'bench', 'matlab'));
 stats = generateAdsbFleetSigmf(tempname, AircraftCount=150, Duration=2, Seed=421, ...
-    GroundReflection=-0.4, Reflectors=[200 -100 80 12 180]);
+    Propagation="earth", GroundReflection=-0.4, Reflectors=[200 -100 80 12 180]);
 testGenerateAdsbSigmf
 testGenerateAdsbFleetSigmf
 testGenerateAdsbPairSigmf
+testAdsbEarthPaths
 ```
 
 The fleet generator emits DF17 airborne position and velocity messages.
-It models regional Cartesian propagation, Doppler, transmitter carrier
-offset and drift, flat-ground and fixed-reflector paths, receiver
+It models Doppler, transmitter carrier offset and drift, ground and
+fixed-reflector paths, receiver
 oscillator error and noise. Aircraft can follow seeded paths or a user
 trajectory. Overlapping bursts add coherently. Annotated truth includes
 payloads, fractional sample positions, channel power, carrier and paths.
@@ -32,9 +33,44 @@ payloads, fractional sample positions, channel power, carrier and paths.
 | `Format` | SigMF `cf32_le`, `cu8`, `ci8` or `ci16_le`. |
 
 The shaped renderer averages each sample aperture and joins adjacent active
-half-chips into a continuous pulse. Its waveforms use an ideal ADC sample
-clock and a simple regional propagation model. The file-based workflow is
-suited to offline receiver experiments.
+half-chips into a continuous pulse. `ClockPpm` sets constant sample clock error.
+The file retains the nominal sample rate and records actual arrival seconds
+and fractional sample positions separately. The workbench uses the same ppm
+error for the receiver oscillator. Standalone callers set `RxLOHz` independently.
+
+## Earth propagation and terrain
+
+Version 2 workbench scenarios use `Propagation="earth"`. Standalone calls
+default to `"regional"` for compatibility with earlier experiments and version 1
+requests. In Earth mode the generator computes WGS-84 slant range and projects
+the aircraft velocity onto each ray for Doppler. A moving specular reflection
+can have a different Doppler shift from the direct path. Set
+`GroundDoppler=false` to reuse direct-path Doppler for the ground echo.
+
+- `KFactor` (default 4/3) changes the effective Earth radius for clearance and
+  horizon calculations. `DiffractionDbPerKm` (default 1) controls excess loss
+  beyond the horizon. Arrival time uses physical slant range.
+- `TxAntenna` accepts `"omni"`, `"top"` or `"bottom"`. Mounted antennas use a
+  dipole pattern with up to `TxShadowDb` of fuselage loss. Reception uses a
+  vertical dipole and `CableLossDb` (default 1).
+- For terrain, pass `Terrain=readAdsbTerrain("region.asc")` and supply the
+  receiver ground elevation in `Origin(3)`. Use a north-first Esri ASCII grid
+  in geographic degrees with elevations in metres above sea level. The
+  workbench derives the ground elevation at the receiver from the grid.
+
+The model samples interpolated elevations along each leg and applies
+[ITU-R P.526](https://www.itu.int/rec/R-REC-P.526/en) single knife-edge loss
+above the smooth Earth reference. Obstructions suppress the smooth ground
+bounce. Both legs of a fixed reflection are evaluated. Missing coverage or
+a no-data gap leaves the smooth Earth estimate in place and sets
+`terrain_covered` to false. Inspect `adsb:path_details` for per-path gain,
+Doppler and loss. This approximation omits multiple-edge diffraction,
+building geometry and time-varying atmospheric profiles.
+
+`testAdsbEarthPaths` checks Doppler from the phase of rendered IQ and terrain
+loss from sample energy. It also exercises a synthetic ridge, coverage gaps,
+antenna mounting and a change in radio horizon. Field validation requires
+local elevations and independent measurements.
 
 ## Workbench scenario
 
@@ -49,9 +85,10 @@ A downloaded MATLAB request also works directly in base MATLAB.
 stats = runAdsbScenarioSigmf("matlab-scenario.json", tempname);
 ```
 
-For a request selecting a local capture profile, supply that profile as
-the third argument. The workbench uses the file configured with
-`--capture-profile`. To fit a local profile, pass per-aircraft carrier
+Pass the capture profile as the third argument and the terrain grid as the
+fourth when selected. For a terrain-only run, use
+`runAdsbScenarioSigmf("matlab-scenario.json", tempname, "", "region.asc")`.
+To fit a local profile, pass per-aircraft carrier
 fits from `carrier-study.py --aircraft-out` to
 [`fitCaptureProfile.py`](fitCaptureProfile.py), along with one or more
 `--pair LABEL RX1 RX2` windows in SC16Q11 and optional `--holdout` windows.

@@ -19,6 +19,14 @@ arguments
     options.ReceiverHeightM (1,1) double {mustBeNonnegative,mustBeFinite} = 10
     options.Reflectors (:,5) double {mustBeReal,mustBeFinite} = zeros(0,5)
     options.GroundReflection (1,1) double {mustBeReal,mustBeInRange(options.GroundReflection,-1,1)} = 0
+    options.Propagation (1,1) string {mustBeMember(options.Propagation,["regional","earth"])} = "regional"
+    options.Terrain struct = struct([])
+    options.KFactor (1,1) double {mustBePositive,mustBeFinite} = 4/3
+    options.DiffractionDbPerKm (1,1) double {mustBeNonnegative,mustBeFinite} = 1
+    options.TxAntenna (1,1) string {mustBeMember(options.TxAntenna,["omni","bottom","top"])} = "omni"
+    options.TxShadowDb (1,1) double {mustBeNonnegative,mustBeFinite} = 15
+    options.CableLossDb (1,1) double {mustBeNonnegative,mustBeFinite} = 1
+    options.ClockPpm (1,1) double {mustBeInRange(options.ClockPpm,-1000,1000)} = 0
     options.Doppler (1,1) logical = true
     options.GroundDoppler (1,1) logical = true
     options.DcOffset (1,2) double {mustBeReal,mustBeFinite} = [0 0]
@@ -45,7 +53,11 @@ assert(options.NoisePowerDbm ~= Inf && all(options.Reflectors(:,4) >= 0), ...
 
 model = struct('lightSpeed',299792458, 'carrier',1090e6, 'chip',0.5e-6, ...
     'duration',120e-6, 'rise',80e-9, 'fall',120e-9, 'aperturePoints',8);
-sampleCount = max(1, ceil((options.Duration + options.Tail)*options.SampleRate));
+assert(options.Propagation=="earth" || (isempty(options.Terrain) && options.TxAntenna=="omni"), ...
+    'adsb:Propagation','Terrain and mounted antennas require Propagation="earth".');
+model.clockRatio = 1+options.ClockPpm*1e-6;
+model.sampleHz = options.SampleRate*model.clockRatio;
+sampleCount = max(1, ceil((options.Duration + options.Tail)*model.sampleHz));
 assert(isfinite(sampleCount) && sampleCount <= flintmax, 'adsb:SampleCount', 'Capture is too long.');
 stream = RandStream('mt19937ar', 'Seed', options.Seed);
 aircraft = options.Aircraft;
@@ -85,7 +97,7 @@ end
 
 function sampleCount = captureLength(sampleCount, events, options)
 if ~isempty(events)
-    sampleCount = max(sampleCount, max([events.last]) + 1 + ceil(options.Tail*options.SampleRate));
+    sampleCount = max(sampleCount, max([events.last]) + 1 + ceil(options.Tail*options.SampleRate*(1+options.ClockPpm*1e-6)));
 end
 assert(isfinite(sampleCount) && sampleCount <= flintmax, 'adsb:SampleCount', 'Capture is too long.');
 end
@@ -110,13 +122,29 @@ globalInfo.adsb__receiver = struct('origin_lla',options.Origin, ...
     'lo_drift_hz_per_s',options.RxLODriftHzPerSec, 'noise_dbm',options.NoisePowerDbm, ...
     'full_scale_dbm',options.FullScaleDbm);
 globalInfo.adsb__channel = struct('doppler',options.Doppler, ...
-    'ground_reflection',options.GroundReflection, 'reflectors',options.Reflectors);
+    'ground_reflection',options.GroundReflection, 'reflectors',options.Reflectors, ...
+    'ground_doppler',options.GroundDoppler,'propagation',options.Propagation);
+if options.Propagation=="earth"
+    globalInfo.adsb__channel.k_factor = options.KFactor;
+    globalInfo.adsb__channel.diffraction_db_per_km = options.DiffractionDbPerKm;
+    globalInfo.adsb__channel.tx_antenna = options.TxAntenna;
+    globalInfo.adsb__channel.tx_shadow_db = options.TxShadowDb;
+    globalInfo.adsb__channel.rx_antenna = 'vertical dipole';
+    globalInfo.adsb__channel.cable_loss_db = options.CableLossDb;
+    globalInfo.adsb__stats.beyond_horizon = nnz([annotations.adsb__beyond_horizon_m]>0);
+    if ~isempty(options.Terrain)
+        globalInfo.adsb__terrain = struct('model','single-knife-edge','cell_size_deg',options.Terrain.step, ...
+            'direct_covered',nnz([annotations.adsb__terrain_covered]), ...
+            'direct_attenuated',nnz([annotations.adsb__terrain_loss_db]>0));
+    end
+end
 if ~isempty(profileInfo)
     globalInfo.adsb__capture_profile = profileInfo;
 end
 if isfield(options,'Receiver')
     globalInfo.adsb__receiver = options.Receiver;
 end
+globalInfo.adsb__receiver.ppm = options.ClockPpm;
 tx = cell(size(aircraft,1),1);
 for k = 1:numel(tx)
     tx{k} = struct('icao',dec2hex(aircraft(k,1),6), 'position_enu_m',aircraft(k,2:4), ...
@@ -279,6 +307,16 @@ if paired
     annotation.adsb__event_id = 0;
     annotation.adsb__overlaps = {};
 end
+if o.Propagation=="earth"
+    annotation.adsb__terrain_loss_db = 0;
+    annotation.adsb__terrain_covered = false;
+    annotation.adsb__beyond_horizon_m = 0;
+    m.receiverLla = localLla(o.Origin,rx);
+    m.reflectorLla = zeros(size(o.Reflectors,1),3);
+    for k = 1:size(o.Reflectors,1)
+        m.reflectorLla(k,:) = localLla(o.Origin,o.Reflectors(k,1:3));
+    end
+end
 events = repmat(event, size(emissions));
 annotations = repmat(annotation, size(emissions));
 for k = 1:numel(emissions)
@@ -288,7 +326,7 @@ for k = 1:numel(emissions)
     p = e.position;
     lla = e.lla;
     assert(norm(p-rx) >= 1, 'adsb:Range', 'Aircraft must be at least one meter from the receiver.');
-    paths = propagationPaths(p, e.velocity, rx, t, a, e.phase, o, m);
+    paths = propagationPaths(e,rx,o,m);
     direct = paths(1);
     event.first = min([paths.first]);
     event.last = max([paths.last]);
@@ -303,7 +341,7 @@ for k = 1:numel(emissions)
     annotation.adsb__type_code = e.type;
     annotation.adsb__tx_ns = round(t*1e9);
     annotation.adsb__arrival_s = direct.arrival_s;
-    annotation.adsb__sample_pos = direct.arrival_s * o.SampleRate;
+    annotation.adsb__sample_pos = direct.arrival_s * m.sampleHz;
     annotation.adsb__snr_db = direct.power_dbm - o.NoisePowerDbm;
     if o.NoisePowerDbm == -Inf
         % Use a finite high-SNR value for the existing scorer's top band.
@@ -314,7 +352,12 @@ for k = 1:numel(emissions)
     annotation.adsb__range_rate_mps = direct.range_rate_mps;
     annotation.adsb__tx_offset_hz = a(9) + a(10)*t;
     annotation.adsb__doppler_hz = direct.doppler_hz;
-    annotation.adsb__observed_hz = direct.offset_hz;
+    annotation.adsb__observed_hz = direct.offset_hz/m.clockRatio;
+    if o.Propagation=="earth"
+        annotation.adsb__terrain_loss_db = direct.terrain_loss_db;
+        annotation.adsb__terrain_covered = direct.terrain_covered;
+        annotation.adsb__beyond_horizon_m = direct.beyond_horizon_m;
+    end
     annotation.adsb__paths = numel(paths);
     if paired
         annotation.adsb__event_id = k;
@@ -371,7 +414,7 @@ dlon = atan2(sin(theta)*sin(distance)*cos(lat0), cos(distance)-sin(lat0)*sin(lat
 lla = [rad2deg(latitude), mod(origin(2)+rad2deg(dlon)+180,360)-180, origin(3)+p(3)];
 end
 
-function paths = propagationPaths(p,v,rx,t,a,phase,o,m)
+function [pathRange,rate,loss,phaseShift,kind] = regionalPaths(p,v,rx,o)
 delta = p-rx;
 distance = norm(delta);
 ground = o.GroundReflection ~= 0 && p(3) >= 0;
@@ -407,7 +450,25 @@ for k = 1:fixedCount
     loss(index) = r(4);
     phaseShift(index) = r(5)/360;
 end
-lambda = m.lightSpeed/m.carrier;
+end
+
+function paths = propagationPaths(e,rx,o,m)
+a = e.aircraft;
+t = e.time;
+phase = e.phase;
+if o.Propagation=="earth"
+    lambda = m.lightSpeed/(m.carrier+a(9)+a(10)*t);
+    rays = adsbEarthPaths(e.lla,e.velocity,m.receiverLla,m.reflectorLla,o,lambda);
+    pathRange = [rays.range_m];
+    rate = [rays.range_rate_mps];
+    loss = [rays.loss_db];
+    phaseShift = [rays.phase];
+    kind = {rays.kind};
+else
+    lambda = m.lightSpeed/m.carrier;
+    [pathRange,rate,loss,phaseShift,kind] = regionalPaths(e.position,e.velocity,rx,o);
+end
+distance = pathRange(1);
 delay = 0;
 gainDb = 0;
 phaseCycles = 0;
@@ -424,16 +485,24 @@ for k = 1:numel(pathRange)
     baseband = a(9) + a(10)*t + doppler - (o.RxLOHz + o.RxLODriftHzPerSec*antennaArrival);
     cycles = phase + (a(9)+0.5*a(10)*t)*t ...
         - (o.RxLOHz+0.5*o.RxLODriftHzPerSec*antennaArrival)*antennaArrival ...
-        - pathRange(k)/lambda + phaseShift(k) + phaseCycles;
+        - pathRange(k)*m.carrier/m.lightSpeed + phaseShift(k) + phaseCycles;
     % Store inclusive sample bounds including the pulse edges and ADC aperture.
-    first = max(0,ceil((arrival-m.rise/2)*o.SampleRate-0.5));
-    last = floor((arrival+m.duration+m.fall/2)*o.SampleRate+0.5);
+    first = max(0,ceil((arrival-m.rise/2)*m.sampleHz-0.5));
+    last = floor((arrival+m.duration+m.fall/2)*m.sampleHz+0.5);
     path = struct('kind',kind{k}, 'arrival_s',arrival, ...
         'excess_delay_s',(pathRange(k)-distance)/m.lightSpeed, 'range_m',pathRange(k), ...
         'range_rate_mps',rate(k), 'power_dbm',power, 'doppler_hz',doppler, 'offset_hz',baseband, ...
         'drift_hz_per_s',a(10)-o.RxLODriftHzPerSec, ...
         'first',first, 'last',last, 'amplitude',10^((power-o.FullScaleDbm)/20), ...
         'phase_cycles',mod(cycles,1));
+    if o.Propagation=="earth"
+        path.terrain_loss_db = rays(k).terrain_loss_db;
+        path.terrain_covered = rays(k).terrain_covered;
+        path.beyond_horizon_m = rays(k).beyond_horizon_m;
+        path.horizon_loss_db = rays(k).horizon_loss_db;
+        path.tx_gain_db = rays(k).tx_gain_db;
+        path.rx_gain_db = rays(k).rx_gain_db;
+    end
     if isfield(o,'Receiver')
         path.antenna_arrival_s = antennaArrival;
     end
@@ -462,8 +531,8 @@ for first = 0:o.ChunkSamples:count-1
         for path = events(k).paths
             indexes = max(first,path.first):min(last,path.last);
             if ~isempty(indexes)
-                elapsed = indexes/o.SampleRate - path.arrival_s;
-                waveform = renderPath(elapsed, events(k).chips, path, o, m);
+                elapsed = indexes/m.sampleHz - path.arrival_s;
+                waveform = renderPath(elapsed, events(k).chips, path, m);
                 slots = indexes-first+1;
                 iq(slots) = iq(slots) + waveform;
             end
@@ -592,10 +661,10 @@ stats = [stats{:}];
 clear cleanup
 end
 
-function iq = renderPath(elapsed,chips,path,o,m)
+function iq = renderPath(elapsed,chips,path,m)
 % Adjacent half-chips can both contribute near their pulse edges.
 aperture = ((0:m.aperturePoints-1).' + 0.5)/m.aperturePoints - 0.5;
-t = elapsed + aperture/o.SampleRate;
+t = elapsed + aperture/m.sampleHz;
 chip = floor(t/m.chip);
 envelope = zeros(size(t));
 for neighbor = -1:1

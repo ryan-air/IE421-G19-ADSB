@@ -95,10 +95,10 @@ PRESETS = {
     "Busy airspace": {},
     "Weak signals": {"noise_figure": 22},
     "Scheduled collisions": COLLISION,
-    "Radio horizon": COLLISION | {"generator": "cpp", "k_factor": 3},
+    "Radio horizon": COLLISION | {"k_factor": 3},
     "Ground-echo Doppler": {"aircraft": 60, "duration": 2, "seed": 7, "max_range": 20, "format": "cs16",
                            "full_scale": -43, "antenna_height": 900, "ground_reflection": 0.6, "reflectors": []},
-    "Carrier stability": {"generator": "cpp", "aircraft": 60, "duration": 60, "tx_drift_sd": 0.5, "ppm": 12, "carrier": True},
+    "Carrier stability": {"aircraft": 60, "duration": 60, "tx_drift_sd": 0.5, "ppm": 12, "carrier": True},
 }
 
 
@@ -157,11 +157,9 @@ def configure(data):
             raise ValueError("MATLAB seeds must be at most 4294967295.")
         unsupported = [fields[key][0] for key in sorted(CPP_ONLY & fields.keys())
                        if key in data and settings[key] != fields[key][1]]
-        if antenna != "omni":
-            unsupported.append("Aircraft antenna")
         if unsupported:
             raise ValueError("Use C++ for these settings: " + ", ".join(unsupported) + ".")
-    clock_ratio = 1 + (settings["ppm"] if generator == "cpp" else 0) / 1e6
+    clock_ratio = 1 + settings["ppm"] / 1e6
     estimated_samples = math.ceil((settings["duration"] + settings["tail"] + 0.1) *
                                   settings["rate"] * clock_ratio)
     if estimated_samples * SAMPLE_BYTES[FORMATS[fmt]] > MAX_IQ_BYTES:
@@ -187,7 +185,7 @@ def configure(data):
         raise ValueError("The readsb comparison uses cu8 or cs16 at 2.4 MS/s.")
     return settings | options | {
         "generator": generator, "mode": mode, "format": fmt, "antenna": antenna,
-        "noise": flag(data, "noise", True), "doppler": flag(data, "doppler", True),
+        "terrain": flag(data, "terrain"), "noise": flag(data, "noise", True), "doppler": flag(data, "doppler", True),
         "ground_doppler": flag(data, "ground_doppler", True),
         "reflectors": reflectors, "schedule": schedule, "capture_profile": capture_profile,
     }
@@ -242,8 +240,12 @@ def export_replay(tools, directory, receiver):
 
 def score(directory, receiver, beast):
     name = f"{receiver}.json"
-    run_tool([sys.executable, str(SCRIPTS / "iq-score.py"), "scenario.sigmf-meta", beast, "--df", "17", "--json"],
-             directory, f"{receiver}-score.log", name)
+    command = [sys.executable, str(SCRIPTS / "iq-score.py"), "scenario.sigmf-meta", beast, "--df", "17", "--json"]
+    # adsb-demod timestamps start at sample zero. An isolated reflected copy
+    # must never set the time origin for all other decoded transmissions.
+    if receiver in ("cpp", "retry"):
+        command.append("--clock-metrics")
+    run_tool(command, directory, f"{receiver}-score.log", name)
     data = json.loads((directory / name).read_text())
     if data["matching"] != "time" and data["decoded"]:
         raise ValueError("Supply timestamped Beast frames for this comparison.")
@@ -255,12 +257,14 @@ def score(directory, receiver, beast):
 
 
 class App:
-    def __init__(self, build, output, readsb, matlab=None, capture_profile=None):
+    def __init__(self, build, output, readsb, matlab=None, capture_profile=None, terrain=None, dashboard_origin=None):
         self.tools = build / "tools"
         self.output = output
         self.readsb = readsb
         self.matlab = matlab
         self.capture_profile = capture_profile
+        self.terrain = terrain
+        self.dashboard_origin = dashboard_origin
         self.active = False
         self.runs = {}
         self.lock = Lock()
@@ -273,6 +277,8 @@ class App:
             raise ValueError("Start the workbench with --matlab PATH to generate with MATLAB.")
         if options["capture_profile"] != "none" and not self.capture_profile:
             raise ValueError("Start the workbench with --capture-profile PATH to use a local RF profile.")
+        if options["terrain"] and not self.terrain:
+            raise ValueError("Start the workbench with --terrain PATH to use an elevation grid.")
         required = ["adsb-demod"]
         if options["generator"] == "cpp":
             required.append("adsb-iqsynth")
@@ -309,16 +315,17 @@ class App:
                 write_schedule(directory, schedule, ROW_FIELDS)
                 files.append("schedule.csv")
             if options["generator"] == "matlab":
-                (directory / "matlab-scenario.json").write_text(json.dumps({"version": 1} | options) + "\n")
+                (directory / "matlab-scenario.json").write_text(json.dumps({"version": 2} | options) + "\n")
                 files.append("matlab-scenario.json")
                 env = os.environ | {
                     "ADSB_WORKBENCH_MATLAB": str(HERE.parent / "matlab"),
+                    "ADSB_WORKBENCH_TERRAIN": str(self.terrain or ""),
                     "ADSB_WORKBENCH_CAPTURE_PROFILE": str(self.capture_profile or ""),
                 }
                 run_tool(matlab_command(self.matlab, directory), directory, "generator.log", env=env)
             else:
                 fields = [key for group in FIELDS.values() for key in group]
-                run_tool([str(self.tools / "adsb-iqsynth"), "-o", "scenario", *cpp_args(options, fields)],
+                run_tool([str(self.tools / "adsb-iqsynth"), "-o", "scenario", *cpp_args(options, fields, self.terrain)],
                          directory, "generator.log")
             metadata, receiver_position, size = read_recording(directory, options, MAX_IQ_BYTES)
             files += ["scenario.sigmf-meta", "scenario.sigmf-data", "generator.log"]
@@ -328,7 +335,7 @@ class App:
                 positions.setdefault(frame["adsb:icao"], [frame["adsb:lat"], frame["adsb:lon"], frame["adsb:alt_ft"]])
             source = global_info["adsb:receiver"]
             self.update(run_id, stats=global_info["adsb:stats"], receiver=receiver_position,
-                        positions=list(positions.values())[:5000], bytes=size)
+                        positions=list(positions.values())[:5000], bytes=size, terrain=global_info.get("adsb:terrain"))
             for name in ("C++", *(("C++ timing retry",) if options["retry"] else ())):
                 retry = name != "C++"
                 stem = "retry" if retry else "cpp"
@@ -421,7 +428,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", media)
         self.send_header("Content-Length", str(size))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+        parent = self.app.dashboard_origin or "'none'"
+        self.send_header("Content-Security-Policy",
+                         f"default-src 'self'; object-src 'none'; frame-ancestors {parent}; base-uri 'none'")
         self.send_header("X-Content-Type-Options", "nosniff")
 
     def respond(self, value, status=HTTPStatus.OK):
@@ -450,6 +459,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond({"groups": FIELDS, "schedule": ROW_FIELDS, "reflector": REFLECTOR_FIELDS,
                                  "fixture": fixture(), "presets": PRESETS, "readsb": bool(self.app.readsb),
                                  "matlab": bool(self.app.matlab), "matlabProfile": bool(self.app.capture_profile),
+                                 "terrain": bool(self.app.terrain),
                                  "cppOnly": sorted(CPP_ONLY),
                                  "seededOnly": sorted(SEEDED_FIELDS)})
         match = re.fullmatch(r"/api/runs/([0-9a-f]{16})(?:/([a-z][a-z0-9.-]+))?", path)
@@ -489,6 +499,14 @@ class Handler(BaseHTTPRequestHandler):
             self.respond({"error": str(error)}, HTTPStatus.BAD_REQUEST)
 
 
+def dashboard_origin(value):
+    # Restrict framing to a single local origin. API requests stay same-origin.
+    match = re.fullmatch(r"http://(127[.]0[.]0[.]1|localhost):([1-9][0-9]{0,4})", value)
+    if not match or int(match[2]) > 65535:
+        raise argparse.ArgumentTypeError("Use a local origin such as http://127.0.0.1:8001")
+    return value
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
@@ -497,7 +515,11 @@ def main():
     parser.add_argument("--readsb", type=Path)
     parser.add_argument("--matlab", type=Path, help="MATLAB executable for the optional MATLAB generator")
     parser.add_argument("--capture-profile", type=Path, help="Local RF profile JSON for MATLAB generation")
+    parser.add_argument("--terrain", type=Path, help="Local Esri ASCII elevation grid for either generator")
+    parser.add_argument("--dashboard-origin", type=dashboard_origin, help="Allow this local dashboard to embed the UI")
     args = parser.parse_args()
+    if args.terrain and not args.terrain.is_file():
+        parser.error("--terrain must point to a local Esri ASCII elevation grid")
     if args.readsb and not args.readsb.is_file():
         parser.error("--readsb must point to the readsb v3.16.21 executable")
     if args.matlab and (not args.matlab.is_file() or not os.access(args.matlab, os.X_OK)):
@@ -508,7 +530,8 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     app = App(args.build.resolve(), output, args.readsb.resolve() if args.readsb else None,
               args.matlab.resolve() if args.matlab else None,
-              args.capture_profile.resolve() if args.capture_profile else None)
+              args.capture_profile.resolve() if args.capture_profile else None,
+              args.terrain.resolve() if args.terrain else None, args.dashboard_origin)
     with ThreadingHTTPServer(("127.0.0.1", args.port), partial(Handler, app=app)) as server:
         print(f"Open http://127.0.0.1:{server.server_port}", flush=True)
         try:

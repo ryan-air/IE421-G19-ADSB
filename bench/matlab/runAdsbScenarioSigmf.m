@@ -1,13 +1,28 @@
-function stats = runAdsbScenarioSigmf(settingsPath, output, profilePath)
+function stats = runAdsbScenarioSigmf(settingsPath, output, profilePath, terrainPath)
 %RUNADSBSCENARIOSIGMF Render the normalized workbench JSON into one SigMF pair.
 arguments
     settingsPath (1,1) string
     output (1,1) string
     profilePath (1,1) string = ""
+    terrainPath (1,1) string = ""
 end
 s = jsondecode(fileread(settingsPath));
-assert(s.version==1, 'adsb:Scenario','Unsupported scenario JSON version.');
+assert(ismember(s.version,[1 2]), 'adsb:Scenario','Unsupported scenario JSON version.');
 origin = [s.latitude s.longitude s.receiver_altitude];
+channel = {};
+if s.version==2
+    grid = struct([]);
+    if s.terrain
+        assert(isfile(terrainPath),'adsb:Terrain','Specify the local terrain grid for this scenario.');
+        grid = readAdsbTerrain(terrainPath);
+        elevation = adsbTerrainHeight(grid,s.latitude,s.longitude);
+        assert(isfinite(elevation),'adsb:Terrain','Terrain does not cover the receiver.');
+        origin(3) = round(elevation);
+    end
+    channel = {'Propagation',"earth",'KFactor',s.k_factor,'DiffractionDbPerKm',s.diffraction, ...
+        'Terrain',grid,'TxAntenna',s.antenna,'TxShadowDb',s.tx_shadow, ...
+        'ClockPpm',s.ppm,'RxLOHz',1090*s.ppm};
+end
 if strcmp(s.mode,'seeded')
     aircraft = seededAircraft(s);
     schedule = [];
@@ -37,11 +52,17 @@ if s.noise
         noise = NaN;
     end
 end
-stats = generateAdsbFleetSigmf(output, Aircraft=aircraft, Schedule=schedule, ...
+reflection = s.ground_reflection;
+if s.version==2
+    % The workbench accepts a magnitude. A specular reflection reverses phase.
+    reflection = -reflection;
+    reflectors(:,5) = 180;
+end
+stats = generateAdsbFleetSigmf(output, channel{:}, Aircraft=aircraft, Schedule=schedule, ...
     ScheduledPayloads=payloads, TrajectoryFcn=trajectory, Origin=origin, ...
     Duration=s.duration, Seed=s.seed, Tail=s.tail, SampleRate=s.rate, ...
     Format=formats.(s.format), ReceiverHeightM=s.antenna_height, ...
-    FullScaleDbm=s.full_scale, NoisePowerDbm=noise, GroundReflection=s.ground_reflection, ...
+    FullScaleDbm=s.full_scale, NoisePowerDbm=noise, GroundReflection=reflection, ...
     CaptureProfile=profile, CaptureReceiver=receiver, ApplyProfileToAircraft=strcmp(s.mode,'seeded'), ...
     GroundDoppler=s.ground_doppler, Doppler=s.doppler, Reflectors=reflectors, ...
     TxJitterSdHz=s.tx_jitter_sd, RxLODriftHzPerSec=s.lo_drift*1090, ...

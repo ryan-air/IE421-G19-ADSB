@@ -28,8 +28,7 @@ python3 bench/iq-gui/server.py --matlab /path/to/MATLAB/bin/matlab
 ## Set up and compare a run
 
 1. Select **C++** or **MATLAB** under **IQ generator**, then choose a preset.
-   **Radio horizon** and **Carrier stability** select C++ for their specific
-   refraction and ADC clock settings.
+   **Radio horizon** and **Carrier stability** keep the selected generator.
 2. Edit the values in **Traffic**, **Channel**, **Transponder**, and
    **Receiver**. For a scheduled run, edit the reply rows or add an aircraft
    with an automatically generated DF17 identification frame. Changing a
@@ -62,17 +61,26 @@ settings, and exact payload bytes. Use the scheduled mode to compare the
 same emissions across generators. Seeded mode is reproducible within each
 generator and each uses its own traffic model.
 
-The MATLAB controls include aircraft count, receiver position, noise,
-ground and fixed reflections, Doppler, carrier offset and drift,
-receiver LO drift, DC offset and I/Q imbalance. C++ also exposes its
-ground-traffic, Mode A/C and antenna models, effective Earth
-factor, horizon loss, and ADC clock settings. The workbench shows the
-controls available for the selected generator. The C++ CLI also supports
-`--terrain` and `--sample-clock-drift`. Start it with
-`--capture-profile /path/to/local-profile.json` alongside `--matlab` to
-select a local RX1 or RX2 profile at 2.4 MS/s. A profile supplies receiver
-noise in both modes and the initial signal levels and carrier behavior
-in seeded mode.
+Both generators model geometry-dependent Doppler, Earth curvature, refraction,
+horizon loss, ground and fixed reflections, antenna mounting and shadow,
+receiver clock error, oscillator drift, noise and I/Q imbalance. C++ also
+offers ground traffic and Mode A/C in the UI and sample clock drift on the CLI.
+The built-in decoder scores against sample zero so a late echo cannot move
+the time reference for the rest of a recording.
+
+To model local terrain, start the server with `--terrain /path/to/region.asc`
+and select **Use local terrain elevations** in **Channel**. Supply a geographic
+Esri ASCII grid covering the receiver and flight region, with elevations in
+metres above sea level. The grid supplies the receiver ground elevation.
+**Antenna height** is relative to that ground. Results report how many direct
+paths have coverage and how many incurred additional loss. Paths without
+coverage use smooth Earth propagation. Keep the grid with your experiment
+to reproduce it. Saved settings record the selection and omit the local path.
+
+To use a local RX1 or RX2 profile at 2.4 MS/s, start the server with
+`--capture-profile /path/to/local-profile.json` alongside `--matlab`.
+A profile supplies receiver noise in both modes and the initial signal levels
+and carrier behavior in seeded mode.
 
 Each adapter writes a single-channel `scenario.sigmf-data` and
 `scenario.sigmf-meta` recording. C++ decoding, readsb when configured,
@@ -81,6 +89,33 @@ contract. The downloadable `matlab-scenario.json` also runs independently
 through `runAdsbScenarioSigmf` in base MATLAB. For observed-track RX1/RX2
 recordings, use the standalone paired MATLAB API and score the two SigMF
 recordings with the corridor scorer. [MATLAB generation](../matlab/WAVEFORM_GENERATOR.md)
+
+## Optional Group 05 dashboard panel
+
+The dashboard runs independently by default. To embed the workbench,
+start the workbench with the exact local origin of the dashboard. Include
+`--matlab` for MATLAB support and `--terrain` if a local grid is available.
+
+```bash
+python3 bench/iq-gui/server.py --dashboard-origin http://127.0.0.1:8001 --matlab /path/to/MATLAB/bin/matlab
+```
+
+In a separate shell, follow the [Group 05 launch guide](../group05/README.md#launch).
+Use this command for its staging step with a fresh destination directory.
+
+```bash
+GROUP05_IQ_WORKBENCH=http://127.0.0.1:8765 node bench/group05/prepare.mjs "$run/group05" "$run/staged"
+```
+
+Open the dashboard at http://127.0.0.1:8001 and select **IQ Workbench**.
+The panel loads on first use and retains the experiment when closed. The
+workbench API remains same-origin. Only the configured local dashboard can
+frame it. To remove the button, stage again without `GROUP05_IQ_WORKBENCH`.
+
+The panel neither reads nor publishes live tracks. The dashboard can keep
+its gateway feed or switch to a database-backed track source independently.
+The experiment stays local until you explicitly replay decoded frames. Use
+a separate test gateway for synthetic playback to keep live observations clean.
 
 ## Replay in the Group 05 viewer
 

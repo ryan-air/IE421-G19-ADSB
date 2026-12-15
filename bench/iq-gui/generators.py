@@ -6,12 +6,12 @@ import math
 
 FORMATS = {"cu8": "cu8", "cs8": "ci8", "cs16": "ci16_le", "cf32": "cf32_le"}
 SAMPLE_BYTES = {"cu8": 2, "ci8": 2, "ci16_le": 4, "cf32_le": 8}
-CPP_ONLY = frozenset({"ground", "modeac_rate", "k_factor", "diffraction", "tx_shadow", "ppm", "antenna"})
+CPP_ONLY = frozenset({"ground", "modeac_rate"})
 CPP_VIRTUAL = {"latitude", "longitude", "tx_min_power", "tx_max_power", "dc_i", "dc_q", "iq_gain", "iq_phase"}
 SEEDED_FIELDS = {"aircraft", "max_range", "ground", "tx_offset_sd", "tx_drift_sd", "tx_min_power", "tx_max_power"}
 
 
-def cpp_args(settings, fields):
+def cpp_args(settings, fields, terrain=None):
     mode = settings["mode"]
     args = ["--format",settings["format"],"--tx-antenna",settings["antenna"]]
     for key in fields:
@@ -20,6 +20,10 @@ def cpp_args(settings, fields):
     args.extend(["--receiver",f'{settings["latitude"]},{settings["longitude"]}',
                  "--dc",f'{settings["dc_i"]},{settings["dc_q"]}',
                  "--iq-imbalance",f'{settings["iq_gain"]},{settings["iq_phase"]}'])
+    if settings.get("terrain"):
+        if not terrain:
+            raise ValueError("Specify a local elevation grid with --terrain PATH.")
+        args.extend(["--terrain", str(terrain)])
     if not settings["noise"]:
         args.append("--no-noise")
     if mode == "seeded":
@@ -45,7 +49,8 @@ def write_schedule(directory, schedule, names):
 def matlab_command(executable, directory):
     return [str(executable), "-sd", str(directory), "-batch",
             "addpath(getenv('ADSB_WORKBENCH_MATLAB')); "
-            "runAdsbScenarioSigmf('matlab-scenario.json','scenario',getenv('ADSB_WORKBENCH_CAPTURE_PROFILE'));"]
+            "runAdsbScenarioSigmf('matlab-scenario.json','scenario',"
+            "getenv('ADSB_WORKBENCH_CAPTURE_PROFILE'),getenv('ADSB_WORKBENCH_TERRAIN'));"]
 
 
 def read_recording(directory, settings, max_bytes):

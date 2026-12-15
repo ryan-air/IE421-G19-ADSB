@@ -1,0 +1,34 @@
+// Optional experiment panel. The dashboard owns the map and its track source.
+export function workbenchPanel(origin) {
+  if (!origin) return '';
+  const match = /^http:\/\/(127\.0\.0\.1|localhost):([1-9][0-9]{0,4})$/.exec(origin);
+  if (!match || Number(match[2]) > 65535) {
+    throw new Error('GROUP05_IQ_WORKBENCH must be a local origin such as http://127.0.0.1:8765');
+  }
+  return `
+    <button type="button" id="group05-iq-open" aria-haspopup="dialog"
+      style="position:absolute;left:10px;bottom:108px;z-index:2;color:white;background:#151515;border:1px solid #aaa;padding:7px 12px;cursor:pointer">
+      IQ Workbench
+    </button>
+    <dialog id="group05-iq-panel" aria-labelledby="group05-iq-title"
+      style="padding:0;width:min(1320px,94vw);height:90vh;border:none;border-radius:10px">
+      <div style="display:flex;align-items:center;gap:16px;padding:0 16px;height:48px;color:white;background:#211b36">
+        <strong id="group05-iq-title" style="margin-right:auto">Synthetic IQ experiment</strong>
+        <a href="${origin}/" target="_blank" rel="noopener noreferrer" style="color:white">Open separately</a>
+        <button type="button" id="group05-iq-close">Close</button>
+      </div>
+      <iframe title="ADS-B IQ Workbench" data-src="${origin}/" referrerpolicy="no-referrer"
+        style="display:block;border:0;width:100%;height:calc(100% - 48px)"></iframe>
+    </dialog>
+    <script>
+      (() => {
+        const panel = document.getElementById('group05-iq-panel');
+        const frame = panel.querySelector('iframe');
+        document.getElementById('group05-iq-open').addEventListener('click', () => {
+          if (!frame.hasAttribute('src')) frame.src = frame.dataset.src;
+          panel.showModal();
+        });
+        document.getElementById('group05-iq-close').addEventListener('click', () => panel.close());
+      })();
+    </script>`;
+}

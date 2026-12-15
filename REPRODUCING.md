@@ -403,6 +403,120 @@ The committed `report.md` predates the change that counts readsb's surface posit
 
 ---
 
+## Replay and IQ into Group 24 PostgreSQL
+
+Group 24's converter accepts our offline demodulator's Beast output directly.
+For an existing `.adsbrec`, export one receiver line first. This passes decoded
+message bytes, 12 MHz radio ticks and the signal byte in recording order. Use
+separate conversions for independent receiver clocks. TrackUpdate multicast
+and WebSocket messages carry track state and are a different interface.
+
+From this repository's root, with Python 3, CMake, Ninja and a current C++20
+compiler available:
+
+```bash
+run=$(mktemp -d /tmp/adsb-group24.XXXXXX)
+python3 -m venv "$run/venv"
+source "$run/venv/bin/activate"
+python -m pip install pyarrow==22.0.0 psycopg2-binary
+git clone https://github.com/AadyanthRao/IE421_ADSB_DB.git "$run/group24"
+git -C "$run/group24" checkout 5d6e62636cffc9cdd92f693c209b1a7f7e6702db
+cmake -G Ninja -S core -B "$run/core" -DADSB_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build "$run/core" --target adsb-synth adsb-iqsynth adsb-demod
+cmake -G Ninja -S "$run/group24/converter" -B "$run/group24/build" -DG19_CORE="$PWD/core"
+cmake --build "$run/group24/build" --target beast2parquet
+tools="$run/core/tools"
+converter="$run/group24/build/beast2parquet"
+start=2026-12-15T18:00:00.123456789Z
+
+"$tools/adsb-synth" -o "$run/demo.adsbrec" --beast "$run/reference.beast" \
+  --aircraft 20 --duration 10 --seed 3 --receiver 41.878,-87.647
+python core/scripts/adsbrec-to-beast.py "$run/demo.adsbrec" "$run/replay.beast"
+cmp "$run/reference.beast" "$run/replay.beast"
+"$converter" "$run/replay.beast" -o "$run/replay-pq" --start "$start" \
+  --receiver 41.878,-87.647 --raw --ticks
+python core/scripts/check-group24.py "$run/replay.beast" "$run/replay-pq" \
+  --start "$start" --expected-drops 10
+
+"$tools/adsb-iqsynth" -o "$run/weak" --aircraft 150 --duration 10 --tail 1 \
+  --seed 21 --noise-figure 22
+"$tools/adsb-demod" "$run/weak.sigmf-meta" --weak-bits 0 --beast "$run/weak-base.beast"
+"$tools/adsb-demod" "$run/weak.sigmf-meta" --beast "$run/weak.beast"
+python core/scripts/iq-score.py "$run/weak.sigmf-meta" "$run/weak-base.beast"
+python core/scripts/iq-score.py "$run/weak.sigmf-meta" "$run/weak.beast"
+"$converter" "$run/weak.beast" -o "$run/weak-pq" --start "$start" --raw --ticks
+python core/scripts/check-group24.py "$run/weak.beast" "$run/weak-pq" --start "$start"
+ADSB_BUILD="$run/core" python -m unittest discover -s core/scripts -p test_adsbrec.py
+```
+
+Replay produced 772 wire frames and 762 Parquet messages. Group 24 rejected
+five bad CRCs and five unconfirmed Address/Parity frames. The weak IQ fixture
+produced 1,234 messages with weak-bit recovery enabled, all of which converted.
+Against SigMF truth, matches increased from 1,136 to 1,223, while the 11
+unmatched DF11 outputs remained. The verifier checks ordered retained
+payloads, ticks, signal bytes, event times and DF17 ICAO identity.
+The same 762 replay and 1,234 weak-IQ rows were verified after loading into
+disposable PostgreSQL 17 databases, including the expected microsecond timestamps.
+
+For a disposable database, run the following in the same shell with
+PostgreSQL server and client binaries on PATH:
+
+```bash
+mkdir "$run/socket"
+initdb -D "$run/pgdata" -A trust --no-locale
+pg_ctl -D "$run/pgdata" -o "-h '' -k $run/socket" -l "$run/postgres.log" -w start
+trap 'pg_ctl -D "$run/pgdata" -w stop' EXIT
+for name in replay weak; do
+  createdb -h "$run/socket" "$name"
+  dsn="dbname=$name host=$run/socket"
+  python "$run/group24/db/load_parquet.py" "$run/$name-pq" --init --dsn "$dsn"
+  drops=0
+  if [ "$name" = replay ]; then drops=10; fi
+  python core/scripts/check-group24.py "$run/$name.beast" "$run/$name-pq" \
+    --start "$start" --expected-drops "$drops" --dsn "$dsn"
+done
+```
+
+**Time and provenance.** The demo uses a synthetic first-frame time. For real
+captures set `--start` to the first exported frame's verified UTC time. If an
+IQ recording provides sample-zero UTC and a continuous calibrated clock, use
+the first Beast frame's sample-relative tick offset to derive that anchor.
+Group 24 calculates relative event time from the Beast radio clock, clamps
+small backwards steps to the latest event time and applies its own wrap/reset
+policy. A recording's host receive clock and upstream repair flags remain in
+`.adsbrec`. Beast cannot represent them, and Group 24's `corrected` column only
+records corrections made by that converter. Keep the original input and
+capture metadata. Parquet stores nanoseconds and PostgreSQL stores
+microseconds. Use `ORDER BY msg_id` for ingestion order. For a live smoke
+test, Group 24's `live/pi_ingest.py` can connect to `adsb-beast-serve`, but its
+rotation uses wall-clock receipt time. Use the offline path for historical
+event times. When appending to an existing test database, Group 24's
+`--id-offset` avoids reusing message IDs.
+
+**Existing work reused.** Aadyanth Rao and Aryan Patel's
+[Group 24 repository](https://github.com/AadyanthRao/IE421_ADSB_DB/tree/5d6e62636cffc9cdd92f693c209b1a7f7e6702db)
+supplies `converter/src/beast2parquet.cpp`, `db/schema.sql`,
+`db/load_parquet.py`, and `db/post_load.sql`; `live/pi_ingest.py` and
+`tests/test_pipeline.py` were consulted. The inspected revision has no
+top-level license grant. This integration invokes their separate checkout
+and does not copy its implementation. Their decoder gitlink pins this
+repository at `af48290cf0db3b73d3a6ef1d30379ea75f6ca983`; their FlightAware
+`dump1090-fa` reference pins `465e06330372ab0586a6a5063c66b60a8750f2b6`
+and is not built or used here. The commands select our current decoder with
+`G19_CORE`, validated against baseline `f5f5e77`. Ryan Santosh's recording,
+Beast and decoder paths, and the team's RF improvements, supply the wire data.
+The wire and file contracts were checked against `core/include/adsb/ingest/beast.hpp`,
+`beast_import.hpp`, and `core/include/adsb/record/recording.hpp`. See
+[`NOTICE`](NOTICE) and [Apache-2.0](LICENSE) for this checkout.
+
+**New contribution.** Aniket Shandilya's integration adds the offline
+recording export, conversion checks and demonstration with AI-assisted
+development. The Spring 2025 Group 05 GUI source, revision, reuse terms,
+and frontend query/API contract remain to be supplied or verified. No Group
+05 code or substitute GUI is included.
+
+---
+
 ## Live ingest against readsb
 
 ```bash

@@ -16,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import adsbrec  # noqa: E402
+from beast_frames import beast_frames  # noqa: E402
 
 LONG = bytes.fromhex("8D4840D6202CC371C32CE0576098")   # DF17 identification
 SHORT = bytes.fromhex("5D4840D6E1F3A4")                  # DF11
@@ -155,6 +156,44 @@ class CommandLineTest(unittest.TestCase):
             with self.assertRaises(SystemExit) as e:
                 self.run_main(str(p))
             self.assertIn("missing footer", str(e.exception.code))
+
+
+class BeastExportTest(unittest.TestCase):
+    def run_export(self, source, dest, *args):
+        script = Path(__file__).with_name("adsbrec-to-beast.py")
+        return subprocess.run([sys.executable, str(script), str(source), str(dest), *args],
+                              capture_output=True, text=True)
+
+    def test_preserves_wire_fields_order_and_selected_line(self):
+        data = recording(2, [
+            record(2, 100, LONG, flags=1, signal=0x1A, radio_ts=0x1A1234),
+            record(2, 100, SHORT, line=1),
+            record(2, 250, b"\x1aQ", radio_ts=0x1A1235),
+        ])
+        with tempfile.TemporaryDirectory() as d:
+            source, dest = Path(d) / "in.adsbrec", Path(d) / "out.beast"
+            source.write_bytes(data)
+            result = self.run_export(source, dest)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("1 carried upstream repair flags", result.stderr)
+            self.assertEqual(beast_frames(dest.read_bytes()),
+                             [(0x1A1234, LONG.hex().upper(), 26), (0x1A1235, "1A51", 200)])
+            before = dest.read_bytes()
+            self.assertNotEqual(self.run_export(source, dest, "--line", "1").returncode, 0)
+            self.assertEqual(dest.read_bytes(), before)
+            other = Path(d) / "other.beast"
+            self.assertEqual(self.run_export(source, other, "--line", "1").returncode, 0)
+            self.assertEqual(beast_frames(other.read_bytes()), [(12345, SHORT.hex().upper(), 200)])
+
+    def test_rejects_missing_line_and_bad_record_without_partial_output(self):
+        with tempfile.TemporaryDirectory() as d:
+            source, dest = Path(d) / "in.adsbrec", Path(d) / "out.beast"
+            source.write_bytes(sample(2))
+            self.assertNotEqual(self.run_export(source, dest, "--line", "2").returncode, 0)
+            self.assertFalse(dest.exists())
+            source.write_bytes(recording(2, [record(2, 1, LONG), record(2, 2, SHORT, flags=4)]))
+            self.assertIn("corrupt record", self.run_export(source, dest).stderr)
+            self.assertFalse(dest.exists())
 
 
 @unittest.skipUnless(os.environ.get("ADSB_BUILD"), "set ADSB_BUILD to a core build directory")

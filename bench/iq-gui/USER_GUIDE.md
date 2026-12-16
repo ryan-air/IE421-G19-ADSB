@@ -7,7 +7,7 @@ sent. The decoder gets the samples. The scorer checks its answers against
 that list, called *truth*. Everything in the first exercise runs locally.
 
 [Build and launch](#build-and-launch) · [First experiment](#first-experiment) ·
-[MATLAB](#enable-matlab) · [Fleet and channel](#design-a-scenario) ·
+[Import IQ](#import-a-recording) · [MATLAB](#enable-matlab) · [Fleet and channel](#design-a-scenario) ·
 [Results](#read-and-save-results) · [Dashboard](#open-the-workbench-in-group-05) ·
 [Troubleshooting](#troubleshooting)
 
@@ -45,7 +45,7 @@ substitute `core/build/release/tools` for `core/build/workbench/tools`.
 
 ## First experiment
 
-1. In **Traffic**, leave **IQ generator** set to **C++**. Set **Scenario preset**
+1. Leave **IQ source** set to **C++ generator**. Set **Scenario preset**
    to **Scheduled collisions**. The [schedule](../iq-scenarios/collision-and-horizon.csv)
    includes isolated messages and replies that arrive close together.
 2. Click **Run scenario**. Wait for **C++ generator · Complete**. Save
@@ -68,6 +68,37 @@ The second setting reduced its loss enough to recover one more reply.
 The exercise tests a model assumption. It does not establish a local weather
 condition or predict the reception rate of an actual installation.
 
+## Import a recording
+
+**You can analyze MATLAB-generated IQ without installing MATLAB.** Ask the
+person who generated the waveform for both SigMF files from the same run.
+
+1. Under **IQ source**, choose **Import IQ recording**.
+2. Drop both files together or select them in the file picker. The base names
+   must match, for example `flight.sigmf-meta` and `flight.sigmf-data`. Check
+   the sample format, rate, duration and truth indicator before continuing.
+3. Select any receiver comparisons and click **Analyze recording**. The server
+   saves a local copy and runs the C++ decoder on the original samples.
+4. With the project's transmission annotations, compare matched and unmatched
+   DF17 frames. Without truth, the page shows decoded counts only. The map
+   needs receiver and aircraft coordinates. Replay needs decoded frames and
+   `adsb-beast-import`. To compare a teammate's MATLAB receiver results,
+   select their timestamped `.beast` output for the same annotated recording
+   under **Score a MATLAB Beast file**.
+
+Import one continuous channel starting at sample zero, with no headers or
+trailers. Supported SigMF types are `cu8`, `ci8`, `ci16_le` and `cf32_le` at
+2–12 MS/s. The limits are 1 GiB of IQ and 32 MiB of metadata. Import each
+receiver separately for individual results. Use the [paired analysis](../../REPRODUCING.md#offline-ab-iq-diversity)
+for combined RX1/RX2 recovery.
+
+**If you only have settings**, use **Open saved settings** with `settings.json`
+or `matlab-scenario.json`. When MATLAB is unavailable, **Use C++ settings**
+lets you generate new samples from compatible settings. Scheduled scenarios
+keep the specified replies. Seeded traffic and the resulting
+waveforms can differ. For exact comparisons, MATLAB capture profiles or
+missing terrain grids, choose **Import original IQ** and supply the pair.
+
 ## Enable MATLAB
 
 Stop the server and restart it with the path to a licensed MATLAB executable.
@@ -80,7 +111,7 @@ python3 bench/iq-gui/server.py --build core/build/workbench \
 
 If MATLAB is on your shell path, use `--matlab "$(command -v matlab)"`.
 Reload the page. Open the first run's `settings.json` with **Open saved settings**,
-then change **IQ generator** to **MATLAB** and run again. Loading settings
+then change **IQ source** to **MATLAB generator** and run again. Loading settings
 also restores the saved generator, so make the switch last.
 
 **MATLAB generator · Complete** confirms that MATLAB produced the IQ. The
@@ -101,7 +132,8 @@ readsb, launch with `--readsb /path/to/readsb` (v3.16.21), choose `cu8` or
 **Duration (s)** to 10 and **Seed** to 421. Run once, then change just the
 aircraft count. For a repeatable comparison within a generator keep the
 seed fixed. For a comparison between generators use scheduled replies.
-Each generator has its own seeded fleet model.
+Each generator has its own seeded fleet model. The [generator comparison](GENERATOR_COMPARISON.md)
+shows how the traffic mix and weak-signal cutoff affect the scores.
 
 | Tab | What to try |
 | --- | --- |
@@ -154,7 +186,7 @@ The page shows the current run and the folders stay on disk after shutdown.
 | --- | --- |
 | `settings.json`, plus `schedule.csv` for a scheduled run | Reopen the JSON to restore the controls. Keep the same local grid or profile files for repeatability. |
 | `scenario.sigmf-data` and `scenario.sigmf-meta` | Analyze IQ with its timing, sample format and transmission truth. Keep the pair together with matching base names. |
-| `cpp.beast` and `cpp.json` | Inspect the baseline decoder's timestamped frames and DF17 score for either generator. |
+| `cpp.beast` and `cpp.json` | Inspect the baseline decoder's timestamped frames. The JSON score needs transmission truth. |
 | `matlab-scenario.json` | Repeat a MATLAB generation run with [runAdsbScenarioSigmf](../matlab/WAVEFORM_GENERATOR.md#workbench-scenario). |
 | `scenario.adsbrec` | Replay the decoded frames through the gateway. This file appears when the importer is built and the decoder produced frames. |
 | `carriers.csv`, `aircraft.csv`, `carrier.json` | Inspect message and aircraft frequency estimates after carrier analysis. |
@@ -202,7 +234,7 @@ PORT=8001 node "$run/staged/server.js"
 
 1. Open [the Group 05 viewer](http://127.0.0.1:8001/) and select **IQ Workbench**.
    The panel loads on the first click. Closing and reopening it keeps the run.
-2. For a fleet near the initial Chicago map view, choose **C++** and **Busy airspace**.
+2. For a fleet near the initial Chicago map view, choose **C++ generator** and **Busy airspace**.
    Under **Traffic**, set 12 aircraft, 10 seconds, 9 NM spawn radius and
    ground aircraft fraction 0. Under **Channel**, remove the fixed reflector.
 3. In **Receiver**, set latitude to 41.88, longitude to −87.63, ADC full scale

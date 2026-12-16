@@ -7,6 +7,153 @@ const numberFormat = new Intl.NumberFormat();
 let schema;
 let runId;
 let editors = {};
+const source = get("source");
+let pair;
+let pendingSettings;
+let busy = false;
+let selectionId = 0;
+
+function updateRun() {
+  get("settings-file").disabled = get("preset").disabled = busy;
+  get("matlab-file").disabled = busy;
+  source.disabled = !schema || busy;
+  get("import-panel").inert = busy;
+  runButton.disabled = !schema || busy || !!pendingSettings || (source.value === "import" && !pair);
+}
+
+function applySource() {
+  const importing = source.value === "import";
+  get("generation").hidden = get("generation").disabled = importing;
+  get("preset-control").hidden = importing;
+  get("import-panel").hidden = !importing;
+  get("run-label").textContent = importing ? "Analyze recording" : "Run scenario";
+  get("source-help").textContent = importing
+    ? "Analyze original C++ or MATLAB samples locally. No MATLAB installation needed."
+    : source.value === "matlab" ? "Generate IQ with local MATLAB and decode with C++."
+    : schema.matlab ? "Generate and decode IQ locally with C++."
+    : "MATLAB is optional. Use Import IQ recording for existing MATLAB waveforms.";
+  if (!busy) get("form-status").textContent = importing
+    ? "The files stay on this computer." : "Change one setting at a time for a paired comparison.";
+  applyMode();
+  updateRun();
+}
+
+function closeFallback() {
+  pendingSettings = null;
+  get("fallback").hidden = true;
+  updateRun();
+}
+
+function openSettings(data) {
+  closeFallback();
+  if (data.generator === "matlab" && !schema.matlab) {
+    pendingSettings = data;
+    const profile = data.capture_profile && data.capture_profile !== "none";
+    const terrain = data.terrain && !schema.terrain;
+    get("use-cpp").hidden = !!(profile || terrain);
+    get("fallback-note").textContent = profile || terrain
+      ? "This MATLAB setup requires " + (profile ? "a MATLAB capture profile" : "a missing terrain grid") +
+        ". Import the original SigMF pair to preserve those conditions."
+      : "MATLAB is unavailable. C++ can reuse the scenario settings, but the waveform and seeded traffic may differ. Import the original IQ to compare the exact same samples.";
+    get("fallback").hidden = false;
+    get("form-status").textContent = "Choose how to open the MATLAB setup.";
+    updateRun();
+    return;
+  }
+  applySettings(data);
+  get("preset").selectedIndex = -1;
+  get("form-status").textContent = data.readsb && !schema.readsb
+    ? "Settings loaded. The readsb comparison is unavailable." : "Saved settings loaded.";
+}
+
+get("use-cpp").addEventListener("click", () => {
+  // MATLAB seeded traffic is airborne. Avoid adding the C++ ground traffic default.
+  openSettings({...pendingSettings, generator: "cpp", ground: 0, modeac_rate: 0});
+  get("form-status").textContent = "C++ settings loaded. Generated samples may differ from MATLAB.";
+});
+get("use-pair").addEventListener("click", () => {
+  closeFallback();
+  source.value = "import";
+  applySource();
+  get("drop-zone").focus();
+});
+get("cancel-load").addEventListener("click", () => { closeFallback(); applySource(); });
+
+function readsbAvailability(info) {
+  const compatible = info && info["core:sample_rate"] === 2400000 &&
+    ["cu8", "ci16_le"].includes(info["core:datatype"]);
+  const control = get("import-readsb");
+  control.disabled = !schema.readsb || !compatible;
+  if (control.disabled) control.checked = false;
+  get("import-options").textContent = !schema.readsb ? "Start with --readsb PATH to enable that comparison."
+    : compatible ? "" : "readsb needs cu8 or cs16 at 2.4 MS/s.";
+}
+
+async function choosePair(files) {
+  const id = ++selectionId;
+  const summary = get("file-summary");
+  pair = null;
+  updateRun();
+  readsbAvailability();
+  summary.classList.remove("invalid");
+  summary.textContent = "Checking recording…";
+  try {
+    const meta = files.find(f => f.name.endsWith(".sigmf-meta"));
+    const data = files.find(f => f.name.endsWith(".sigmf-data"));
+    if (files.length !== 2 || !meta || !data || meta.name.slice(0, -5) !== data.name.slice(0, -5)) {
+      throw new Error("Choose two files with the same base name, such as flight.sigmf-meta and flight.sigmf-data.");
+    }
+    if (!meta.size || !data.size || meta.size > schema.maxMeta || data.size > schema.maxIQ) {
+      throw new Error("Choose a nonempty pair with at most 32 MiB of metadata and 1 GiB of IQ.");
+    }
+    const metadata = JSON.parse(await meta.text());
+    if (id !== selectionId) return;
+    const info = metadata?.global;
+    const width = new Map([["cu8", 2], ["ci8", 2], ["ci16_le", 4], ["cf32_le", 8]]).get(info?.["core:datatype"]);
+    const rate = info?.["core:sample_rate"];
+    if (!width || !Number.isFinite(rate) || rate < 2e6 || rate > 12e6 || (info["core:num_channels"] ?? 1) !== 1) {
+      throw new Error("Use single-channel cu8, ci8, ci16_le or cf32_le at 2–12 MS/s.");
+    }
+    const samples = data.size / width;
+    const stats = info["adsb:stats"];
+    if (!Number.isInteger(samples) || (stats?.samples !== undefined && stats.samples !== samples)) {
+      throw new Error("IQ size does not match the metadata. Check that the files belong together.");
+    }
+    const annotated = metadata.annotations?.some(row => row?.["adsb:hex"]);
+    summary.textContent = [data.name, info["core:datatype"], numberFormat.format(rate / 1e6) + " MS/s",
+      numberFormat.format(samples / rate) + " s", annotated ? "ADS-B truth included" : "Decode only · no truth"].join(" · ");
+    pair = {meta, data};
+    readsbAvailability(info);
+  } catch (error) {
+    if (id !== selectionId) return;
+    summary.textContent = error instanceof SyntaxError ? "Choose a valid SigMF JSON metadata file." : error.message;
+    summary.classList.add("invalid");
+  }
+  updateRun();
+}
+
+const zone = get("drop-zone");
+zone.addEventListener("click", () => get("iq-files").click());
+get("iq-files").addEventListener("change", event => {
+  if (event.target.files.length) choosePair(Array.from(event.target.files));
+  event.target.value = "";
+});
+zone.addEventListener("dragover", event => { event.preventDefault(); zone.classList.add("dragging"); });
+zone.addEventListener("dragleave", () => zone.classList.remove("dragging"));
+zone.addEventListener("drop", event => {
+  event.preventDefault();
+  zone.classList.remove("dragging");
+  if (!busy) choosePair(Array.from(event.dataTransfer.files));
+});
+
+function uploadPair() {
+  const options = Object.fromEntries(["retry", "readsb", "carrier"].map(k => [k, get("import-" + k).checked]));
+  get("form-status").textContent = "Reading files locally…";
+  return api("/api/import", {method: "POST", headers: {
+    "Content-Type": "application/octet-stream", "X-IQ-Workbench": "1",
+    "X-SigMF-Meta-Bytes": String(pair.meta.size), "X-IQ-Options": JSON.stringify(options),
+  }, body: new Blob([pair.meta, pair.data])});
+}
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -150,10 +297,6 @@ function buildPanels() {
     panel.dataset.panel = name;
     const fields = element("div", undefined, "fields");
     if (name === "Traffic") {
-      const generator = selection("generator", [["cpp", "C++"], ["matlab", "MATLAB"]]);
-      generator.options[1].disabled = !schema.matlab;
-      generator.addEventListener("change", applyMode);
-      fields.append(field("IQ generator", generator));
       const mode = selection("mode", [["seeded", "Seeded air traffic"], ["schedule", "Scheduled DF17 replies"]]);
       mode.addEventListener("change", applyMode);
       fields.append(field("Traffic source", mode));
@@ -162,7 +305,6 @@ function buildPanels() {
     panel.append(fields);
     const choices = element("div", undefined, "choices");
     if (name === "Traffic") {
-      if (!schema.matlab) panel.append(element("p", "Start the workbench with --matlab PATH to enable MATLAB generation.", "caption"));
       editors.schedule = tableEditor("Reply schedule", schema.schedule, "schedule", 1000);
       panel.append(editors.schedule.root);
     }
@@ -239,14 +381,15 @@ function applySettings(preset) {
     form.elements[name].value = preset[name] ?? value;
   }
   for (const [name, value] of Object.entries({terrain: false, doppler: true, ground_doppler: true, noise: true, carrier: false, retry: false, readsb: false})) {
-    form.elements[name].checked = preset[name] ?? value;
+    form.elements[name].checked = name === "readsb" && !schema.readsb ? false : preset[name] ?? value;
   }
   editors.schedule.set(preset.schedule?.length ? preset.schedule : schema.fixture);
   editors.reflectors.set(preset.reflectors ?? [{lat: 40.06, lon: -88.25, alt: 250, loss: 15}]);
-  applyMode();
+  applySource();
 }
 
 function applyPreset() {
+  closeFallback();
   const preset = schema.presets[get("preset").value];
   if (preset) applySettings({generator: form.elements.generator.value || "cpp", ...preset});
 }
@@ -373,16 +516,20 @@ function signalBreakdown(result) {
 }
 
 function showRun(state) {
-  const generator = state.generator === "matlab" ? "MATLAB" : "C++";
-  get("state-label").textContent = generator + " generator · " + {ready: "Complete", running: "Running", error: "Failed"}[state.status];
+  const origin = {cpp: "C++ generator", matlab: "MATLAB generator", import: "Imported IQ"}[state.generator];
+  get("state-label").textContent = origin + " · " + {ready: "Complete", running: "Running", error: "Failed"}[state.status];
   get("form-status").textContent = state.stage;
   get("empty").hidden = state.status !== "running";
   get("empty").textContent = state.status === "running" ? state.stage + "…" : "";
   get("outcomes").replaceChildren();
   if (state.stats) {
     const row = element("div", undefined, "metrics");
-    row.append(metric(state.stats.rendered, "Rendered messages"), metric(state.stats.collided, "Collided messages"),
-      metric(Math.round(state.bytes / 1048576), "IQ size (MiB)"));
+    if (state.truth) {
+      row.append(metric(state.stats.rendered, "Rendered messages"), metric(state.stats.collided, "Collided messages"));
+    } else {
+      row.append(metric(state.rate / 1e6, "Sample rate (MS/s)"));
+    }
+    row.append(metric(state.bytes / 1048576, "IQ size (MiB)"));
     get("outcomes").append(row);
     if (state.terrain) {
       const {direct_covered: covered, direct_attenuated: attenuated} = state.terrain;
@@ -391,8 +538,13 @@ function showRun(state) {
     }
     geometry(state.positions, state.receiver);
   }
-  if (Object.keys(state.scores).length) get("outcomes").append(resultTable(state.scores));
-  if (state.scores["C++"]) get("outcomes").append(signalBreakdown(state.scores["C++"]));
+  if (!state.truth) {
+    get("outcomes").append(element("p", "No transmission truth supplied. Showing decoded counts only.", "caption"));
+    for (const [name, result] of Object.entries(state.scores)) {
+      get("outcomes").append(element("p", name + " · " + numberFormat.format(result.decoded) + " DF17 decoded"));
+    }
+  } else if (Object.keys(state.scores).length) get("outcomes").append(resultTable(state.scores));
+  if (state.scores["C++"]?.bands) get("outcomes").append(signalBreakdown(state.scores["C++"]));
   if (state.carrier) {
     const metrics = Object.entries(state.carrier).filter(([name]) => /(^n_|p50|ppm)/.test(name)).slice(0, 6);
     if (metrics.length) {
@@ -417,27 +569,37 @@ function showRun(state) {
     get("files").append(link);
   }
   get("notes").textContent = state.notes.join("\n");
-  get("matlab").hidden = state.status !== "ready";
+  get("matlab").hidden = state.status !== "ready" || !state.truth;
 }
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const bad = form.querySelector(":invalid:not(form)");
+  if (runButton.disabled) return;
+  const bad = form.querySelector("input:invalid, select:invalid");
   if (bad) {
     const panel = bad.closest(".panel");
     if (panel) toggleTab(panel.dataset.panel);
     bad.reportValidity();
     return;
   }
-  runButton.disabled = true;
+  const settings = source.value === "import" ? null : config();
+  busy = true;
+  updateRun();
   get("matlab").hidden = true;
+  get("state-label").textContent = "Starting run";
+  get("outcomes").replaceChildren();
+  get("files").replaceChildren();
+  get("notes").textContent = "";
+  get("empty").hidden = true;
   get("plot-title").textContent = "Mode S waveform";
   get("plot-badge").textContent = "Pulse timing";
   get("plot-detail").textContent = "Four preamble pulses mark the start of every Mode S reply.";
   waveform();
   try {
-    const run = await api("/api/runs", {method: "POST", headers: {"Content-Type": "application/json", "X-IQ-Workbench": "1"},
-      body: JSON.stringify(config())});
+    const run = settings ? await api("/api/runs", {
+      method: "POST", headers: {"Content-Type": "application/json", "X-IQ-Workbench": "1"},
+      body: JSON.stringify(settings),
+    }) : await uploadPair();
     runId = run.id;
     while (true) {
       const state = await api("/api/runs/" + runId);
@@ -446,16 +608,19 @@ form.addEventListener("submit", async (event) => {
       await new Promise((resolve) => setTimeout(resolve, 450));
     }
   } catch (error) {
+    get("state-label").textContent = "Run failed";
     get("form-status").textContent = error.message;
   } finally {
-    runButton.disabled = false;
+    busy = false;
+    updateRun();
   }
 });
 
 get("matlab-file").addEventListener("change", async (event) => {
   const file = event.target.files[0];
   if (!file) return;
-  runButton.disabled = true;
+  busy = true;
+  updateRun();
   try {
     await api("/api/runs/" + runId + "/matlab", {method: "POST",
       headers: {"Content-Type": "application/octet-stream", "X-IQ-Workbench": "1"}, body: file});
@@ -464,7 +629,8 @@ get("matlab-file").addEventListener("change", async (event) => {
     get("notes").textContent = error.message;
   } finally {
     event.target.value = "";
-    runButton.disabled = false;
+    busy = false;
+    updateRun();
   }
 });
 
@@ -474,14 +640,12 @@ get("settings-file").addEventListener("change", async (event) => {
   try {
     if (!schema || file.size > 1_000_000) throw new Error("Choose a saved settings file under 1 MB.");
     const data = JSON.parse(await file.text());
-    if (!data || typeof data !== "object" || Array.isArray(data) ||
+    if (!data || typeof data !== "object" || Array.isArray(data) || "global" in data ||
         ["schedule", "reflectors"].some((name) => data[name] !== undefined &&
           (!Array.isArray(data[name]) || data[name].some((row) => !row || typeof row !== "object" || Array.isArray(row))))) {
       throw new Error("Choose a settings.json file saved by the workbench.");
     }
-    applySettings(data);
-    get("preset").selectedIndex = -1;
-    get("form-status").textContent = "Saved settings loaded.";
+    openSettings(data);
   } catch (error) {
     get("form-status").textContent = error.message;
   } finally {
@@ -496,10 +660,13 @@ try {
   schema = await api("/api/schema");
   for (const name of Object.keys(schema.presets)) get("preset").append(element("option", name));
   get("preset").addEventListener("change", applyPreset);
+  const matlabOption = source.querySelector('[value="matlab"]');
+  matlabOption.disabled = !schema.matlab;
+  if (!schema.matlab) matlabOption.textContent = "MATLAB · unavailable";
+  source.addEventListener("change", () => { closeFallback(); applySource(); });
+  readsbAvailability();
   buildPanels();
   applyPreset();
-  get("form-status").textContent = "Change one setting at a time for a paired comparison.";
-  runButton.disabled = false;
 } catch (error) {
   get("form-status").textContent = error.message;
 }

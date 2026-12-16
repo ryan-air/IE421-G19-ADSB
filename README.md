@@ -4,7 +4,7 @@ IE 421, University of Illinois Urbana-Champaign, **Group 09**. Advised by Prof. 
 
 We use recorded 1090 MHz radio samples to find aircraft messages buried in noise, interference, and overlapping replies. Our main measure is how many **valid transmissions and distinct aircraft** we can recover, with false or unresolved results reported alongside the gains. Sample timestamps support matching, Doppler analysis, receiver alignment, and video correlation. The feed and its latency benchmarks remain available as engineering baselines.
 
-**[Launch the IQ Workbench](bench/iq-gui/USER_GUIDE.md)** to try a nine-message collision experiment in your browser. Choose C++ or MATLAB, vary the radio conditions, and see which transmissions the decoder recovered. The first run needs no radio hardware, recorded data, or database.
+**[Launch the IQ Workbench](bench/iq-gui/USER_GUIDE.md)** to try a nine-message collision experiment in your browser. Generate IQ with C++ or [import a MATLAB recording](bench/iq-gui/USER_GUIDE.md#import-a-recording) and see which transmissions the decoder recovered. Both paths work without a MATLAB installation. The first run needs no radio hardware, recorded data, or database.
 
 ## How it fits together
 
@@ -64,6 +64,7 @@ For recorded IQ, follow the [readsb comparison](REPRODUCING.md#real-iq-demodulat
 | Document | What it covers |
 |---|---|
 | [IQ Workbench user guide](bench/iq-gui/USER_GUIDE.md) | Build, launch, compare generators, interpret results and replay decoded aircraft in Group 05 |
+| [C++ and MATLAB IQ generators](bench/iq-gui/GENERATOR_COMPARISON.md) | Choose a generator, reproduce the fixed schedules and understand why identical seeds yield different traffic and recovery rates |
 | [Analytics checks](SETUP.md#analytics-checks) | Reproduce the automated Workbench, Group 05, coherent IQ, forecast and MATLAB checks |
 | [Offline forecast studies](core/bench/KALMAN_ROUND2.md), [preamble study](core/bench/PREAMBLE_BIT_CONFIDENCE.md), [collision recovery](bench/matlab/README.md#optional-rf-experiments) | Experimental results, controls and reproduction steps |
 | [Current project plan](README_UPDATES.md) | Analytics priorities, deliverables, and the earlier pipeline design |

@@ -558,6 +558,8 @@ scripts/check-carrier.sh build/release                     # transponder frequen
 
 ### Synthetic IQ generator
 
+For the [Workbench comparison of C++ and MATLAB](bench/iq-gui/GENERATOR_COMPARISON.md), use a fixed schedule across generators. When comparing receivers, give each one the same SigMF pair. Record the C++ `--min-snr` cutoff because it changes which messages enter the recording and the score.
+
 ```bash
 ./build/release/tools/adsb-iqsynth -o /tmp/scene --aircraft 150 --duration 30          # /tmp/scene.sigmf-data + .sigmf-meta
 ./build/release/tools/adsb-iqsynth -o /tmp/scene12 --rate 12e6 --format cf32 --ppm 1.5 --reflector 40.06,-88.25,250,6

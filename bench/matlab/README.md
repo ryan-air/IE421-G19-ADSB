@@ -5,6 +5,8 @@ The two steps can run independently. Choose the path that matches your experimen
 
 | Goal | Start here | Requirements |
 | --- | --- | --- |
+| [Analyze a shared MATLAB waveform](../iq-gui/USER_GUIDE.md#import-a-recording) | Import both SigMF files in the Workbench | Python and the C++ tools |
+| Compare C++ and MATLAB generators | [Fixed schedules, seeded traffic and recovery](../iq-gui/GENERATOR_COMPARISON.md) | C++ tools and either saved MATLAB recordings or base MATLAB for fresh generation |
 | Generate IQ in the browser | [IQ Workbench user guide](../iq-gui/USER_GUIDE.md#enable-matlab) | Base MATLAB, Python and the C++ tools for decoding |
 | Generate IQ from MATLAB code | [Waveform generator](WAVEFORM_GENERATOR.md) | Base MATLAB for standalone generation |
 | Decode the same recording with two receivers | [First comparison](#first-comparison) | C++ tools, MATLAB, Communications Toolbox and the MathWorks example helpers for the stock receiver |
@@ -48,6 +50,25 @@ runner. The first six checks exercise IQ generation and reception. The
 collision test also needs Optimization Toolbox and DSP System Toolbox.
 The [GitHub workflow](../../.github/workflows/analytics.yml) installs these
 on its MATLAB runner. The C++ and browser workflows work without MATLAB.
+
+### Check MATLAB waveforms with C++
+
+The same job renders two nine-message schedules in MATLAB and feeds both
+recordings through the Workbench importer with MATLAB disabled. It requires
+at least six matches for **Scheduled collisions**, seven for **Radio horizon**
+and zero unmatched outputs in each. These are regression checks for the
+fixed schedules. To repeat them with a release build and MATLAB on your path,
+run these commands from the repository root.
+
+```bash
+iq=$(mktemp -d)
+python3 bench/iq-gui/check_matlab.py "$iq"
+matlab -batch "addpath('bench/matlab'); runAdsbScenarioSigmf('$iq/collisions.json','$iq/collisions'); runAdsbScenarioSigmf('$iq/horizon.json','$iq/horizon')"
+python3 bench/iq-gui/check_matlab.py "$iq" --verify core/build/release
+```
+
+The last command works independently with the two generated pairs. It needs
+`adsb-demod` for decoding and uses `adsb-beast-import` for replay export.
 
 ## First comparison
 

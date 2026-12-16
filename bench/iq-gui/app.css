@@ -36,6 +36,18 @@ h3 { font-size: .93rem; margin: 0 0 12px; }
 .open-settings input { font-size: .76rem; padding: 4px; min-height: 0; }
 .layout { display: grid; grid-template-columns: minmax(0, 1.36fr) minmax(0, 1fr); gap: 24px; align-items: start; }
 .card { border: 1px solid var(--line); border-radius: 15px; background: var(--surface); box-shadow: 0 2px 5px #2b19520a; min-width: 0; }
+#generation { padding: 0; border: 0; margin: 0; min-width: 0; }
+.source-row { display: grid; grid-template-columns: minmax(200px,1fr) 1.15fr; gap: 18px; align-items: center; padding: 18px 24px; border-bottom: 1px solid var(--line); }
+.source-row .caption, #import-panel .caption { font-size: .81rem; overflow-wrap: anywhere; }
+#import-panel { padding: 24px; }
+#drop-zone { display: grid; place-items: center; gap: 9px; width: 100%; padding: 32px 16px; border: 2px dashed #c3b7e9; border-radius: 12px; background: #faf8ff; color: var(--accent); }
+#drop-zone:hover, #drop-zone.dragging { border-color: var(--accent); background: var(--light-accent); }
+#drop-zone span { font-size: .84rem; color: var(--muted); }
+#import-panel .caption { margin-top: 10px; }
+#file-summary.invalid { color: #982a37; }
+#fallback { padding: 15px 24px; background: #fff7df; color: #63451d; font-size: .87rem; line-height: 1.5; }
+#fallback p { margin: 0 0 6px; }
+#fallback button { margin: 4px 5px 0 0; }
 .tabs { display: flex; gap: 22px; flex-wrap: wrap; padding: 0 24px; border-bottom: 1px solid var(--line); }
 .tab { background: transparent; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; padding: 17px 0 14px; color: var(--muted); font-size: .9rem; font-weight: 660; }
 .tab.selected { border-color: var(--accent); color: var(--accent); }
@@ -85,5 +97,8 @@ canvas { background: #f7f4ff; border: 1px solid #e9e0fb; border-radius: 10px; wi
   .tabs { gap: 14px; padding: 0 14px; }
   .tab { font-size: .8rem; }
   .panel, .plot, .report, .run-footer { padding: 15px; }
-  .fields { grid-template-columns: 1fr; }
+  .fields, .source-row { grid-template-columns: 1fr; }
+  .source-row { padding: 15px; gap: 8px; }
+  #import-panel { padding: 15px; }
+  .run-footer { flex-wrap: wrap; }
 }

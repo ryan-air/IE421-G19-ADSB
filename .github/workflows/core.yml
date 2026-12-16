@@ -12,6 +12,7 @@ on:
       - "spec/**"
       - "bench/**"
       - ".github/workflows/core.yml"
+      - ".github/scripts/install-ubuntu-packages.sh"
   pull_request:
     paths:
       - "core/**"
@@ -23,6 +24,7 @@ on:
       - "spec/**"
       - "bench/**"
       - ".github/workflows/core.yml"
+      - ".github/scripts/install-ubuntu-packages.sh"
   workflow_dispatch:
 
 concurrency:
@@ -55,10 +57,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install toolchain
+      - name: Check runner toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++-14 clang-18
+          "$CXX" --version
+          ninja --version
 
       # Kernels >= 6.5 use 32 bits of mmap ASLR entropy, which older
       # sanitizer runtimes cannot handle ("unexpected memory mapping").
@@ -81,10 +83,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install toolchain
+      - name: Install Clang 18 sanitizer runtime
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build clang-18 libclang-rt-18-dev
+          bash ../.github/scripts/install-ubuntu-packages.sh libclang-rt-18-dev
           sudo sysctl -w vm.mmap_rnd_bits=28
 
       - name: Build fuzzers
@@ -113,10 +114,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchain
+      - name: Check runner toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++-14
+          g++-14 --version
+          ninja --version
       - name: Build
         env:
           CXX: g++-14
@@ -159,10 +160,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchain
+      - name: Check runner toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++-14 clang-18
+          g++-14 --version
+          clang++-18 --version
+          ninja --version
       - name: Build GCC optimized, GCC naive, Clang optimized
         run: |
           CXX=g++-14 cmake --preset release -G Ninja -DADSB_WERROR=ON -DADSB_BUILD_TESTS=OFF
@@ -256,10 +258,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchain
+      - name: Check runner toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++-14
+          g++-14 --version
+          ninja --version
       - name: Build
         run: |
           CXX=g++-14 cmake -S . -B build/feed -G Ninja -DCMAKE_BUILD_TYPE=Release -DADSB_WERROR=ON -DADSB_BUILD_TESTS=OFF
@@ -279,10 +281,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install toolchain
+      - name: Check runner toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++-14
+          g++-14 --version
+          ninja --version
       - name: Unit tests (subscriber port, simulation, WebSocket, fan-out, flow control)
         working-directory: gateway
         run: node --test --test-timeout 60000 test/*.test.mjs
@@ -302,10 +304,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchain
+      - name: Check runner toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++-14
+          g++-14 --version
+          ninja --version
       - name: Build
         run: |
           CXX=g++-14 cmake -S . -B build/ovl -G Ninja -DCMAKE_BUILD_TYPE=Release -DADSB_WERROR=ON -DADSB_BUILD_TESTS=OFF
@@ -322,10 +324,10 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchain
+      - name: Check runner toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++-14
+          g++-14 --version
+          ninja --version
       - name: Build
         run: |
           CXX=g++-14 cmake -S . -B build/ab -G Ninja -DCMAKE_BUILD_TYPE=Release -DADSB_WERROR=ON -DADSB_BUILD_TESTS=OFF
@@ -362,10 +364,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchain
+      - name: Check runner toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++-14
+          g++-14 --version
+          ninja --version
       - name: Build
         run: |
           CXX=g++-14 cmake -S . -B build/conf -G Ninja -DCMAKE_BUILD_TYPE=Release -DADSB_WERROR=ON -DADSB_BUILD_TESTS=OFF
@@ -381,10 +383,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchain
+      - name: Check runner toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++-14
+          g++-14 --version
+          ninja --version
       - name: Build
         run: |
           CXX=g++-14 cmake -S . -B build/shm -G Ninja -DCMAKE_BUILD_TYPE=Release -DADSB_WERROR=ON -DADSB_BUILD_TESTS=OFF
@@ -412,9 +414,7 @@ jobs:
       # The cached build still needs LLVM 19's runtime (GenMC compiles the
       # models with clang-19 at run time).
       - name: Install LLVM 19
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang-19 llvm-19 llvm-19-dev libffi-dev
+        run: bash .github/scripts/install-ubuntu-packages.sh clang-19 llvm-19 llvm-19-dev libffi-dev
       - name: Build GenMC
         run: echo "GENMC=$(bash spec/memory-model/build-genmc.sh)" >> "$GITHUB_ENV"
       # Every correct model verifies; every mutant (an ordering weakened, a
@@ -431,10 +431,10 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchain
+      - name: Check runner toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++-14
+          g++-14 --version
+          ninja --version
       - name: Build
         run: |
           CXX=g++-14 cmake -S . -B build/stress -G Ninja -DCMAKE_BUILD_TYPE=Release -DADSB_WERROR=ON -DADSB_BUILD_TESTS=OFF
@@ -450,10 +450,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchain
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++-14 liburing-dev pkg-config
+      - name: Install io_uring dependencies
+        run: bash ../.github/scripts/install-ubuntu-packages.sh liburing-dev pkg-config
       # ADSB_IO_URING=ON: a missing liburing fails the build instead of
       # silently compiling the stub (and skipping every io_uring test).
       - name: Build
@@ -480,10 +478,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchain
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++-14 iproute2 libcap2-bin
+      - name: Install AF_XDP dependencies
+        run: bash ../.github/scripts/install-ubuntu-packages.sh iproute2 libcap2-bin
       # ADSB_AF_XDP=ON: missing kernel headers fail the build instead of
       # silently compiling the stub (and skipping every AF_XDP test).
       - name: Build
@@ -541,10 +537,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchain
+      - name: Check runner toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++-14 clang-18
+          g++-14 --version
+          clang++-18 --version
+          ninja --version
       - name: Build (GCC and Clang)
         run: |
           CXX=g++-14 cmake -S . -B build/dst-gcc -G Ninja -DCMAKE_BUILD_TYPE=Release -DADSB_WERROR=ON -DADSB_BUILD_TESTS=OFF
@@ -568,10 +565,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchain
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++-14 libncurses-dev zlib1g-dev libzstd-dev librtlsdr-dev pkg-config
+      - name: Install readsb and RTL-SDR dependencies
+        run: bash ../.github/scripts/install-ubuntu-packages.sh libncurses-dev zlib1g-dev libzstd-dev librtlsdr-dev pkg-config
       # The same pinned readsb as the bench image (bench/legacy/Dockerfile),
       # without SDR libraries: it only reads IQ files.
       - name: Build readsb

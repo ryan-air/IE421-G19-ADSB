@@ -95,6 +95,9 @@ fits from `carrier-study.py --aircraft-out` to
 
 ## Paired receivers and observed tracks
 
+The [corridor study](CORRIDOR_PAIR_DESIGN.md) documents track selection,
+receiver geometry and the weak-only control for the December 9 pilot.
+
 `generateAdsbPairSigmf` evaluates the transmissions once, then applies
 receiver-specific positions, gain, phase, group delay, oscillator and
 noise settings. Both recordings carry a common event ID for each

@@ -1,0 +1,11 @@
+# quality=74408 prior_geometry=63255 aircraft_scored=117
+subset,forecasts,mean_raw_p95_hz,mean_doppler_p95_hz,kf_raw_p95_hz,kf_doppler_p95_hz
+all,58787,389.87,338.73,296.73,296.71
+snr_at_least_20,25588,421.42,349.88,287.46,287.76
+gap_below_0.5s,47140,397.66,340.82,294.27,294.36
+snr_below_20,33199,359.43,327.66,302.25,302.26
+gap_at_least_0.5s,11647,357.96,325.84,304.74,305.38
+# median within-aircraft p95 (Hz): 296.53,280.85,273.54,275.34
+# mean corrected minus raw within-aircraft p95: median=-2.27 Hz, improved=78/117
+# KF corrected minus raw within-aircraft p95: median=-0.06 Hz, improved=60/117
+# KF raw,corrected measurement interval coverage: 0.9984,0.9985

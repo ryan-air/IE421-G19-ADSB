@@ -5,6 +5,7 @@
 #include <cstring>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <random>
 #include <string_view>
@@ -113,7 +114,7 @@ struct Impairment {
   double added_noise_sigma;
 };
 
-void run(std::uint64_t seed, bool print_candidates, bool degrade) {
+void run(std::uint64_t seed, bool print_candidates, bool degrade, bool compare_cutoff) {
   adsb::sim::SynthConfig traffic;
   traffic.seed = seed;
   traffic.duration_s = 12.0;
@@ -174,6 +175,13 @@ void run(std::uint64_t seed, bool print_candidates, bool degrade) {
   cfg.kalman_repair_rank = false;
   cfg.kalman_repair_fallback = true;
   Replay fallback(cfg);
+  std::optional<Replay> open_fallback;
+  std::vector<Replay*> receivers{&ordinary, &legacy, &strict, &medium, &loose, &rank, &wide, &fallback};
+  if (compare_cutoff) {
+    cfg.kalman_repair_nis_max = std::numeric_limits<double>::max();
+    open_fallback.emplace(cfg);
+    receivers = {&ordinary, &legacy, &fallback, &*open_fallback};
+  }
 
   std::vector<float> samples(2 * adsb::sim::kIqChunkSamples);
   std::vector<std::uint8_t> quantized(samples.size());
@@ -195,11 +203,11 @@ void run(std::uint64_t seed, bool print_candidates, bool degrade) {
       if (impairment.end > end) break;
     }
     adsb::sim::quantize_iq(samples.data(), size, iq.format, quantized.data());
-    for (auto* replay : {&ordinary, &legacy, &strict, &medium, &loose, &rank, &wide, &fallback}) {
+    for (auto* replay : receivers) {
       replay->append(replay->demod.feed(quantized.data(), size, adsb::demod::SampleFormat::kCu8));
     }
   }
-  for (auto* replay : {&ordinary, &legacy, &strict, &medium, &loose, &rank, &wide, &fallback}) {
+  for (auto* replay : receivers) {
     replay->append(replay->demod.flush());
   }
 
@@ -223,6 +231,36 @@ void run(std::uint64_t seed, bool print_candidates, bool degrade) {
 
   const auto base = evaluate(truth, ordinary);
   const auto legacy_result = evaluate(truth, legacy);
+  if (compare_cutoff) {
+    const auto finite = evaluate(truth, fallback);
+    const auto open = evaluate(truth, *open_fallback);
+    std::size_t misses = 0, legacy_gains = 0, open_gains = 0, finite_gains = 0;
+    std::size_t open_only = 0, finite_only = 0, legacy_lost = 0;
+    for (std::size_t i = 0; i < truth.size(); ++i) {
+      if (!base.delivered[i] && airborne_position(truth[i].bytes, truth[i].len)) {
+        ++misses;
+        legacy_gains += legacy_result.delivered[i];
+        open_gains += open.delivered[i];
+        finite_gains += finite.delivered[i];
+      }
+      open_only += open.delivered[i] && !finite.delivered[i];
+      finite_only += finite.delivered[i] && !open.delivered[i];
+      legacy_lost += legacy_result.delivered[i] && !finite.delivered[i];
+    }
+    const auto same_frame = [](const DemodFrame& a, const DemodFrame& b) {
+      return a.sample_pos == b.sample_pos && a.len == b.len && std::memcmp(a.bytes, b.bytes, a.len) == 0;
+    };
+    const bool identical = std::equal(fallback.frames.begin(), fallback.frames.end(),
+                                      open_fallback->frames.begin(), open_fallback->frames.end(), same_frame);
+    std::cout << "seed,misses,legacy_gains,open_gains,finite_gains,open_only_exact,finite_only_exact,"
+                 "finite_lost_legacy,open_extended_unmatched,finite_extended_unmatched,open_all_unmatched,"
+                 "finite_all_unmatched,identical_outputs\n"
+              << seed << ',' << misses << ',' << legacy_gains << ',' << open_gains << ',' << finite_gains << ','
+              << open_only << ',' << finite_only << ',' << legacy_lost << ',' << open.extended_unmatched << ','
+              << finite.extended_unmatched << ',' << open.unmatched << ',' << finite.unmatched << ',' << identical << '\n';
+    return;
+  }
+
   std::cout << "seed,method,nis_limit,position_misses_in_ordinary,exact_candidates_observed,position_misses_recovered,"
                "ordinary_exact_lost,legacy_exact_lost,extended_exact,extended_unmatched,all_unmatched,zero_unmatched_iid_upper95,"
                "degraded_targets,degraded_delivered,degraded_gained\n";
@@ -242,22 +280,24 @@ int main(int argc, char** argv) {
   std::uint64_t seed = 911;
   bool candidates = false;
   bool degrade = false;
+  bool compare_cutoff = false;
   if (argc >= 2) {
     const std::string_view value(argv[1]);
     const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), seed);
     if (error != std::errc{} || end != value.data() + value.size()) {
-      std::cerr << "Usage: adsb-kalman-repair-study [SEED [--candidates] [--degrade]]\n";
+      std::cerr << "Usage: adsb-kalman-repair-study [SEED [--candidates | --compare-cutoff] [--degrade]]\n";
       return 2;
     }
   }
   for (int i = 2; i < argc; ++i) {
     const std::string_view option(argv[i]);
-    if (option == "--candidates" && !candidates) candidates = true;
+    if (option == "--candidates" && !candidates && !compare_cutoff) candidates = true;
+    else if (option == "--compare-cutoff" && !compare_cutoff && !candidates) compare_cutoff = true;
     else if (option == "--degrade" && !degrade) degrade = true;
     else {
-      std::cerr << "Usage: adsb-kalman-repair-study [SEED [--candidates] [--degrade]]\n";
+      std::cerr << "Usage: adsb-kalman-repair-study [SEED [--candidates | --compare-cutoff] [--degrade]]\n";
       return 2;
     }
   }
-  run(seed, candidates, degrade);
+  run(seed, candidates, degrade, compare_cutoff);
 }

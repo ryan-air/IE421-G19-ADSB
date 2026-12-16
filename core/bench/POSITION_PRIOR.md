@@ -1,5 +1,10 @@
 # Kalman filter and experimental airborne DF17 repair gate
 
+The [forecast study](KALMAN_NEXT_EXPERIMENTS.md), [first pilot](KALMAN_PILOT_RESULTS.md)
+and [second pilot](KALMAN_ROUND2.md) compare motion and carrier forecasts offline.
+The [preamble and bit-confidence study](PREAMBLE_BIT_CONFIDENCE.md) examines
+where valid packets drop out before repair.
+
 PR #55 uses RF bit likelihoods, a callsign prior, and a separate position
 prior for expanded DF17 repair. Its position prior anchors on clean even/odd
 CPR and estimates velocity from successive fixes. The outage study compares

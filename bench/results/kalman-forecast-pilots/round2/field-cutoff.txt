@@ -1,0 +1,4 @@
+cutoff=10 bytes=1436660 sha256=cabbdb115c6aa244c0b7464180bc82dd633cd7feb84f4c91686a0cd87ba4825b
+adsb-demod: 250000000 samples (104.17 s at 2.400 MS/s, sc16q11), 79530 frames, 5086 of them by the sequence detector (2781 by weak-bit flips)
+cutoff=1e300 bytes=1436660 sha256=cabbdb115c6aa244c0b7464180bc82dd633cd7feb84f4c91686a0cd87ba4825b
+adsb-demod: 250000000 samples (104.17 s at 2.400 MS/s, sc16q11), 79530 frames, 5086 of them by the sequence detector (2781 by weak-bit flips)

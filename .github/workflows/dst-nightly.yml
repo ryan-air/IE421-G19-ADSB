@@ -24,10 +24,10 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchain
+      - name: Check runner toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++-14
+          g++-14 --version
+          ninja --version
       - name: Build
         run: |
           CXX=g++-14 cmake -S . -B build/dst -G Ninja -DCMAKE_BUILD_TYPE=Release -DADSB_WERROR=ON -DADSB_BUILD_TESTS=OFF

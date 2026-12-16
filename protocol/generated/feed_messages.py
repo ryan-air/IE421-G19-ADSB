@@ -26,6 +26,7 @@ class UpdateMask:
     kHeading = 512  # heading_cdeg or flags.kHeadingTrue
     kAirspeed = 1024  # airspeed_kt or flags.kAirspeedTrue
     kIntegrity = 2048  # nic, adsb_version, nac_p, sil or nuc_p
+    kPositionRefresh = 4096  # accepted position fix at unchanged coordinates
     kNewTrack = 32768  # first update for this ICAO address in this session
 
 class TrackFlags:

@@ -222,7 +222,7 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
       await dispose(previous);
       active.closed.then(() => rm(dir, {recursive: true, force: true})).catch(console.error);
       res.status(201).json({
-        websocketUrl: 'ws://127.0.0.1:' + active.gateway.address().port + '/gateway/ws',
+        websocketUrl: 'ws://127.0.0.1:' + active.gateway.address().port + '/gateway/map/ws',
         startedAtMs: active.startedAtMs, durationMs: active.durationMs
       });
     } catch (error) {
@@ -306,7 +306,10 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
-    if (active) active.gateway.onUpgrade(req, socket, head);
+    if (active) {
+      req.url = '/gateway/map/ws';
+      active.gateway.onUpgrade(req, socket, head);
+    }
     else connectUsualGateway(usualGateway, req, socket, head);
   };
 }

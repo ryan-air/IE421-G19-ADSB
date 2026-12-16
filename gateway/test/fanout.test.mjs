@@ -128,3 +128,42 @@ test('a late replay connection warms only from recent same-session books before 
   g.clients.clear();
   clearTimeout(g.retryTimer);
 });
+
+test('map expires at >15 s of event time, holds through other reports and restores on a fix', () => {
+  const g = gateway({replayHistory: true});
+  const map = stubClient({mapView: true}), raw = stubClient();
+  g.clients.add(map.c);
+  g.clients.add(raw.c);
+  const send = (icao, eventTs, mask, flags = 0) => {
+    const u = trackUpdate({icao, eventTs, mask, flags, lat: 42, lon: -88});
+    const seq = g.core.expected++;
+    g.onFeedMessage(seq, u, g.book.apply(u));
+    g.flush();
+  };
+  send(1, 0n, 1);
+  send(2, 0n, 1, 2);
+  send(1, 14_000_000_000n, 4);
+  send(3, 15_000_000_000n, 2);
+  assert.ok(g.mapTracks.has(1), 'exactly 15 s is still eligible');
+  send(3, 15_000_000_001n, 2);
+  const expired = map.frames.at(-1).messages;
+  assert.equal(expired.length, 1);
+  assert.equal(expired[0][0], 0x44);
+  assert.equal(Buffer.from(expired[0]).readUInt32LE(4), 1);
+  assert.ok(g.book.tracks.has(1));
+  assert.ok(g.mapTracks.has(2), 'ground exemption');
+  assert.equal(raw.frames.at(-1).messages[0][0], 0x55);
+  send(1, 16_000_000_000n, 2);
+  assert.equal(map.frames.at(-1).messages.length, 0);
+  assert.ok(!g.checkpoints.at(-1).mapTracks.some(u => u.readUInt32LE(4) === 1));
+  send(1, 17_000_000_000n, 4096); // accepted repeated position at identical coordinates
+  assert.equal(map.frames.at(-1).messages[0][0], 0x55);
+  send(2, 18_000_000_000n, 256); // takeoff with old coordinates
+  assert.ok(!g.mapTracks.has(2));
+  g.onBookReplaced(false, 33_000_000_000n);
+  assert.equal(g.mapTracks.size, 0, 'snapshot delivery does not refresh coordinates');
+  g.onBookReplaced(true);
+  assert.equal(g.mapTime, 0n);
+  send(1, 1n, 1);
+  assert.ok(g.mapTracks.has(1), 'new session may start at a lower timestamp');
+});

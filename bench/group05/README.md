@@ -71,6 +71,12 @@ once per event-time second from the preceding 20 seconds, then sends the current
 aircraft table. Allow about three seconds for catch-up. Tracks with too few
 recent reports can still show only the constant-velocity forecast.
 
+The dashboard gateway removes an airborne marker and its forecast selection once
+its last accepted position is more than 15 seconds old in feed event time. The
+next accepted position restores it, including a repeated fix at the same coordinates
+with an updated publisher. Ground tracks are exempt. The raw track book continues
+to follow the publisher during these gaps.
+
 For a standalone recording publisher, start the receiving gateway with
 `--replay-history` before playback. Workbench enables this automatically.
 

@@ -33,6 +33,7 @@ if (bundled) {
   }
 }
 const url = new URL(socket);
+if (url.pathname === '/gateway/ws') url.pathname = '/gateway/map/ws';
 if (!['ws:', 'wss:'].includes(url.protocol)) throw new Error('expected a WebSocket URL');
 const typeFile = process.env.GROUP05_TYPE_LOOKUP;
 const rawTypes = typeFile ? JSON.parse(await readFile(typeFile, 'utf8')) : {};

@@ -1057,6 +1057,18 @@ modes::Frame position(double lat, double lon, bool odd, unsigned tc, bool nic_b 
   return modes::encode_airborne_position(kIcao, 35000, modes::cpr_encode(lat, lon, odd, false), tc, 5, nic_b);
 }
 
+TEST(TrackEngine, AcceptedRepeatedFixHasItsOwnRefreshBit) {
+  auto e = std::make_unique<TrackEngine>();
+  CollectSink sink;
+  feed(*e, position(41.9, -87.9, false, 11), kSec, sink);
+  const auto odd = position(41.9, -87.9, true, 11);
+  feed(*e, odd, 2 * kSec, sink);
+  ASSERT_TRUE(sink.updates.back().update_mask & protocol::update_mask::kPosition);
+  feed(*e, odd, 3 * kSec, sink);
+  EXPECT_EQ(sink.updates.back().event_ts_ns, 3 * kSec);
+  EXPECT_EQ(sink.updates.back().update_mask, protocol::update_mask::kPositionRefresh);
+}
+
 modes::Frame opstatus(unsigned version, bool nic_a, bool true_north = false, bool surface = false,
                       bool nic_c = false) {
   modes::OperationalStatus os;

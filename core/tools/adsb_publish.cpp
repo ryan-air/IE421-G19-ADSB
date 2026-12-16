@@ -266,6 +266,7 @@ int main(int argc, char** argv) {
   }
 
   std::printf("transport   %s\n", transport_name(transport));
+  std::printf("recording duration_ns %llu\n", static_cast<unsigned long long>(rd.duration_ns()));
   std::printf("session     %s  feed %s  retransmit %s:%u  snapshot %s:%u\n", session_id.c_str(),
               to_string(feed).c_str(), rcfg.bind_host.c_str(), recovery.retransmit_port(),
               rcfg.bind_host.c_str(), recovery.snapshot_port());

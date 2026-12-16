@@ -67,6 +67,20 @@
         <div class="run-footer"><span id="form-status" role="status">Loading scenario controls…</span><button class="primary" id="run" disabled><span aria-hidden="true">▶</span> <b id="run-label">Run scenario</b></button></div>
       </form>
       <aside class="results" aria-label="Scenario results">
+        <section class="card report" id="feed-replay" hidden>
+          <div class="section-title"><h2>Dashboard replay</h2></div>
+          <label class="import">Open a map capture<input type="file" id="replay-file" multiple></label>
+          <p class="caption">Choose an ADSBREC, Beast or raw IQ file, a matching SigMF pair, or a ZIP or tar archive.</p>
+          <label id="replay-member-field" hidden>Recording in archive<select id="replay-member"></select></label>
+          <label id="replay-format-field" hidden>Raw IQ sample format<select id="replay-format">
+            <option value="">Choose format</option><option>cu8</option><option>cs8</option>
+            <option>cs16</option><option>sc16q11</option><option>cf32</option>
+          </select></label>
+          <label id="replay-rate-field" hidden>Sample rate (Hz)<input type="number" id="replay-rate" min="2000000" max="12000000" placeholder="e.g. 2400000"></label>
+          <p class="caption" id="replay-status" role="status">Choose a file to identify its format.</p>
+          <button type="button" class="primary" id="replay-save" disabled>Replay file on map</button>
+          <button type="button" class="secondary" id="replay-run" disabled>Replay this run</button>
+        </section>
         <section class="card plot">
           <div class="section-title"><h2 id="plot-title">Mode S waveform</h2><span id="plot-badge">Pulse timing</span></div>
           <canvas id="plot" width="660" height="300" aria-label="Illustrated Mode S preamble and payload"></canvas>

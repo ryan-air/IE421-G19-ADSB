@@ -143,7 +143,7 @@ bool RecordingWriter::close() {
 RecordingReader::RecordingReader(RecordingReader&& o) noexcept
     : data_(std::exchange(o.data_, nullptr)), size_(std::exchange(o.size_, 0)),
       records_end_(o.records_end_), pos_(o.pos_), read_(o.read_), count_(o.count_),
-      truncated_(o.truncated_), version_(o.version_), fixed_(o.fixed_), info_(std::move(o.info_)) {}
+      duration_ns_(o.duration_ns_), truncated_(o.truncated_), version_(o.version_), fixed_(o.fixed_), info_(std::move(o.info_)) {}
 
 RecordingReader& RecordingReader::operator=(RecordingReader&& o) noexcept {
   if (this != &o) {
@@ -154,6 +154,7 @@ RecordingReader& RecordingReader::operator=(RecordingReader&& o) noexcept {
     pos_ = o.pos_;
     read_ = o.read_;
     count_ = o.count_;
+    duration_ns_ = o.duration_ns_;
     truncated_ = o.truncated_;
     version_ = o.version_;
     fixed_ = o.fixed_;
@@ -176,6 +177,7 @@ void RecordingReader::unmap() noexcept {
   pos_ = kHeaderSize;
   read_ = 0;
   count_ = 0;
+  duration_ns_ = 0;
   truncated_ = false;
 }
 
@@ -271,6 +273,7 @@ bool RecordingReader::open(const std::string& path, std::string* error, bool all
   }
   records_end_ = pos;
   count_ = n;
+  duration_ns_ = n ? last_rx - get<std::uint64_t>(data_, kHeaderSize) : 0;
   rewind();
   return true;
 }

@@ -1,12 +1,37 @@
 // Stage the adapter against the Spring 2025 Group 05 Box revision.
 // Group 05's source, models, Cesium setup and renderer remain external.
-import {cp, mkdir, readFile, realpath, symlink, writeFile} from 'node:fs/promises';
+import {constants} from 'node:fs';
+import {access, cp, mkdir, readFile, realpath, symlink, writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {join, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {parseArgs} from 'node:util';
 import {workbenchPanel} from './workbench-panel.mjs';
 
-const [source, destination, socket = 'ws://127.0.0.1:8080/gateway/ws'] = process.argv.slice(2);
-if (!source || !destination) throw new Error('usage: prepare.mjs GROUP05_SOURCE NEW_STAGE [GATEWAY_WS_URL]');
+const {values, positionals: [source, destination, socket = 'ws://127.0.0.1:8080/gateway/ws', extra]} = parseArgs({
+  options: {'with-workbench': {type: 'boolean'}, 'without-workbench': {type: 'boolean'}, 'iq-build': {type: 'string'}},
+  allowPositionals: true
+});
+if (!source || !destination || extra) {
+  throw new Error('usage: prepare.mjs GROUP05_SOURCE NEW_STAGE [GATEWAY_WS_URL] [--iq-build BUILD_DIR] [--with-workbench | --without-workbench]');
+}
+const bundled = values['with-workbench'];
+const managed = !values['without-workbench'];
+if (bundled && !managed) throw new Error('Choose either --with-workbench or --without-workbench.');
+const workbenchOrigin = process.env.GROUP05_IQ_WORKBENCH || (managed ? 'http://127.0.0.1:8765' : undefined);
+const panel = workbenchPanel(workbenchOrigin, managed);
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const build = resolve(values['iq-build'] || join(root, 'core/build/release'));
+const tools = join(build, 'tools');
+const binaries = ['adsb-iqsynth', 'adsb-demod', 'adsb-carrier', 'adsb-beast-import', 'adsb-publish'];
+if (bundled) {
+  for (const binary of binaries) {
+    const executable = join(tools, binary);
+    await access(executable, constants.X_OK).catch(() => {
+      throw new Error('Build the Workbench tools first. Executable missing: ' + executable);
+    });
+  }
+}
 const url = new URL(socket);
 if (!['ws:', 'wss:'].includes(url.protocol)) throw new Error('expected a WebSocket URL');
 const typeFile = process.env.GROUP05_TYPE_LOOKUP;
@@ -36,6 +61,8 @@ renderer = replaceOnce(renderer, 'baseLayerPicker: false',
   geocoder: Boolean(window.CESIUM_ION_TOKEN),
   navigationInstructionsInitiallyVisible: false,
   baseLayerPicker: false`);
+renderer = replaceOnce(renderer, '\nviewer.camera.flyTo({',
+  '\nbindGroup05TouchControls(viewer);\n\nviewer.camera.flyTo({');
 renderer = replaceOnce(renderer, 'duration: 2', 'duration: 0');
 renderer = replaceOnce(renderer, 'fromDegrees(-87.6298, 41.8781, 15000)',
   'fromDegrees(-87.6298, 41.8781, 45000)');
@@ -50,9 +77,26 @@ const classOf = a => {
 const control = document.getElementById('group05-controlled-conflict');
 control.checked = new URLSearchParams(location.search).get('conflict') === '1';
 let receivedTracks = [];
+let kalman;
+import('./kalman-panel.mjs').then(({ setupGroup05Kalman }) => {
+  kalman = setupGroup05Kalman(viewer);
+  updateKalmanTracks();
+}).catch(error => console.error('Could not initialize Kalman forecasts', error));
+typeFilterSelect.addEventListener('change', updateKalmanTracks);
+function updateKalmanTracks() {
+  kalman?.update(receivedTracks.filter(a => selectedTypes.has('Show All') || selectedTypes.has(classOf(a))));
+}
 window.group05Tracks.connect(tracks => {
   receivedTracks = tracks;
+  updateKalmanTracks();
   renderTracks();
+}, tracks => {
+  const positions = tracks.map(a => Cesium.Cartesian3.fromDegrees(a.lon, a.lat, a.alt_baro * 0.3048));
+  const area = Cesium.BoundingSphere.fromPoints(positions);
+  viewer.camera.flyToBoundingSphere(area, {
+    offset: new Cesium.HeadingPitchRange(0, -Math.PI / 2, Math.max(60000, area.radius * 3)),
+    duration: 0
+  });
 });
 control.addEventListener('change', renderTracks);
 function renderTracks() {
@@ -124,41 +168,139 @@ renderer = replaceOnce(renderer, 'const { t, d, diverging } = cpa(A, B);\n    if
     const closest = cpa(A, B);
     if (!closest || closest.d > params.maxHorizSepNM * 1852) continue;
     const {t, d} = closest;`);
-renderer = replaceOnce(renderer, 'const distanceAtCPA = d.toFixed(1);', 'const distanceAtCPA = (d / 1852).toFixed(2);');
-renderer = replaceOnce(renderer, 'Risk: ${riskPercent}%', 'Score: ${riskPercent}%');
 renderer = replaceOnce(renderer, '${(score * 100).toFixed(1)}% risk', '${(score * 100).toFixed(1)}% score');
 renderer = replaceOnce(renderer, 'if (!selectedTypes.has(typeA) || !selectedTypes.has(typeB)) continue;',
   'if (!selectedTypes.has("Show All") && (!selectedTypes.has(typeA) || !selectedTypes.has(typeB))) continue;');
-renderer = replaceOnce(renderer, '\u0024{A.flight}', '\u0024{A.label}');
-renderer = replaceOnce(renderer, '\u0024{B.flight}', '\u0024{B.label}');
+const oldCamera = renderer.indexOf('// Function to track camera to a specific aircraft');
+const mainLogic = renderer.indexOf('// ============ Main Logic', oldCamera);
+if (oldCamera < 0 || mainLogic < 0) throw new Error('unsupported Group 05 conflict panel');
+renderer = renderer.slice(0, oldCamera) + `const updateCollisionBox = bindConflictNotices(
+  collisionBox, (a, b) => {
+    const positions = [a, b].map(ac => Cesium.Cartesian3.fromDegrees(ac.lon, ac.lat, ac.alt_baro * 0.3048));
+    const area = Cesium.BoundingSphere.fromPoints(positions);
+    area.radius = Math.max(1000, area.radius) * 1.6;
+    viewer.camera.flyToBoundingSphere(area, {
+      offset: new Cesium.HeadingPitchRange(0, -Math.PI / 2, 0),
+      duration: 0.8
+    });
+  }, ac => classOf(ac)
+);
+
+` + renderer.slice(mainLogic);
 const loop = renderer.indexOf('setInterval(() => {', renderer.indexOf('// ============ Main Loop ============'));
 const loopEnd = renderer.indexOf('}, 2000);', loop);
 if (loop < 0 || loopEnd < 0) throw new Error('unsupported Group 05 simulation loop');
 renderer = renderer.slice(0, loop) + renderer.slice(loopEnd + '}, 2000);'.length);
 
 let index = await load('public/index.html');
+index = replaceOnce(index, '<meta charset="UTF-8">',
+  '<meta charset="UTF-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1">');
+index = replaceOnce(index, '</style>', '</style>\n  <link rel="stylesheet" href="touch-controls.css?v=3">');
+index = replaceOnce(index, '    <div id="controlPanel">',
+  `    <div id="group05-map-dock">
+    <div id="controlPanel" hidden>`);
+index = replaceOnce(index, '        </select>\n    </div>',
+  `        </select>
+    </div>
+    <div id="group05-touch-controls" role="group" aria-label="Map controls">
+      <button type="button" data-camera="zoomIn" aria-label="Zoom in">+</button>
+      <button type="button" data-camera="zoomOut" aria-label="Zoom out">−</button>
+      <button type="button" data-camera="tiltUp" aria-label="Tilt up">↑</button>
+      <button type="button" data-camera="tiltDown" aria-label="Tilt down">↓</button>
+      <button type="button" data-camera="rotateLeft" aria-label="Rotate left">⟲</button>
+      <button type="button" data-camera="rotateRight" aria-label="Rotate right">⟳</button>
+      <button type="button" aria-controls="controlPanel" aria-expanded="false">Settings</button>
+    </div>
+    </div>`);
 index = replaceOnce(index, '<option value="Military">Military</option>',
   '<option value="Military">Military</option>\n            <option>Unknown</option>');
 index = replaceOnce(index, '<script src="config-fetch.js"></script>',
-  `<label style="position:absolute;bottom:65px;left:10px;background:#151515;color:white;padding:6px;z-index:2">
+  `<label class="group05-conflict-toggle" style="position:absolute;bottom:65px;left:10px;background:#151515;color:white;padding:6px;z-index:2">
       <input id="group05-controlled-conflict" type="checkbox"> Show controlled conflict (synthetic aircraft)
     </label>
-    ${workbenchPanel(process.env.GROUP05_IQ_WORKBENCH)}
+    ${panel}
+    <script src="touch-controls.js?v=2"></script>
     <script src="live-feed.js"></script>
     <script src="gateway-address.js"></script>
+    <script src="conflict-notices.js"></script>
     <script src="track-adapter.js"></script>
     <script src="config-fetch.js"></script>`);
-const server = replaceOnce(await load('server.js'), 'app.listen(PORT, () => {', "app.listen(PORT, '127.0.0.1', () => {");
+let server = await load('server.js');
+if (managed) {
+  const originalListen = 'app.listen(PORT, () => {\n  console.log(`Server running at http://localhost:${PORT}`);\n});';
+  const workbenchPort = Number(new URL(workbenchOrigin).port || 80);
+  const runtime = bundled ? "path.join(__dirname, 'workbench')" : JSON.stringify(root);
+  const runtimeBuild = bundled ? "path.join(runtime, 'core/build/release')" : JSON.stringify(build);
+  server = replaceOnce(server, originalListen, `const {startWorkbench} = require('./workbench-launch.cjs');
+const {registerReplay} = require('./dashboard-replay.cjs');
+const runtime = ${runtime};
+const build = ${runtimeBuild};
+const dashboardPort = Number(PORT);
+registerReplay(app, {
+  dashboardPort,
+  workbenchOrigin: 'http://127.0.0.1:${workbenchPort}',
+  gatewayModule: path.join(runtime, 'gateway/src/gateway.mjs'),
+  captureScript: path.join(runtime, 'bench/iq-gui/map_capture.py'),
+  publisher: path.join(build, 'tools/adsb-publish')
+});
+startWorkbench(dashboardPort, ${workbenchPort}, {
+  script: path.join(runtime, 'bench/iq-gui/server.py'), build
+}).then(() => {
+  const server = app.listen(Number(PORT), '127.0.0.1', (error) => {
+    if (error) throw error;
+    console.log('Spring dashboard: http://127.0.0.1:' + PORT);
+  });
+  server.requestTimeout = 60 * 60_000; // Large local capture uploads.
+}).catch((error) => {
+  console.error('Could not start the Spring dashboard bundle:', error.message);
+  process.exit(1);
+});`);
+} else {
+  server = replaceOnce(server, 'app.listen(PORT, () => {', "app.listen(PORT, '127.0.0.1', () => {");
+}
 const modelDir = await realpath(join(source, 'public/models'));
 const dependencies = await realpath(join(source, 'node_modules'));
 const stage = resolve(destination);
 await mkdir(stage);
 await mkdir(join(stage, 'public', 'gateway'), {recursive: true});
-await symlink(dependencies, join(stage, 'node_modules'), 'dir');
-await symlink(modelDir, join(stage, 'public/models'), 'dir');
+if (bundled) {
+  await cp(dependencies, join(stage, 'node_modules'), {recursive: true, dereference: true});
+  await cp(modelDir, join(stage, 'public/models'), {recursive: true, dereference: true});
+  const workbench = join(stage, 'workbench');
+  const files = [
+    ...['server.py', 'generators.py', 'recordings.py', 'map_capture.py', 'index.html', 'app.css', 'app.js']
+      .map(file => 'bench/iq-gui/' + file),
+    ...['beast_frames.py', 'iq-score.py', 'compare-iq.py', 'carrier-study.py']
+      .map(file => 'core/scripts/' + file),
+    ...['clock', 'feed', 'feed_client', 'gateway', 'prediction', 'websocket']
+      .map(file => 'gateway/src/' + file + '.mjs'),
+    'gateway/public/gateway_protocol.mjs',
+    'protocol/generated/feed_messages.mjs',
+    'bench/iq-scenarios/collision-and-horizon.csv'
+  ];
+  for (const file of files) await cp(join(root, file), join(workbench, file));
+  await cp(join(root, 'bench/matlab'), join(workbench, 'bench/matlab'), {recursive: true});
+  for (const binary of binaries) await cp(join(tools, binary), join(workbench, 'core/build/release/tools', binary));
+} else {
+  await symlink(dependencies, join(stage, 'node_modules'), 'dir');
+  await symlink(modelDir, join(stage, 'public/models'), 'dir');
+}
+if (managed) {
+  for (const file of ['workbench-launch.cjs', 'dashboard-replay.cjs']) {
+    await cp(new URL('./' + file, import.meta.url), join(stage, file));
+  }
+  await cp(new URL('./replay-controls.js', import.meta.url), join(stage, 'public/replay-controls.js'));
+}
 await cp(join(source, 'package.json'), join(stage, 'package.json'));
 await cp(join(source, 'public/config-fetch.js'), join(stage, 'public/config-fetch.js'));
 await cp(new URL('./track-adapter.js', import.meta.url), join(stage, 'public/track-adapter.js'));
+for (const asset of ['touch-controls.css', 'touch-controls.js', 'conflict-notices.js']) {
+  await cp(new URL('./' + asset, import.meta.url), join(stage, 'public', asset));
+}
+await cp(new URL('./kalman-panel.mjs', import.meta.url), join(stage, 'public/kalman-panel.mjs'));
+for (const model of ['prediction.mjs', 'turn_forecast.mjs']) {
+  await cp(new URL('../../gateway/src/' + model, import.meta.url), join(stage, 'public/gateway', model));
+}
 await cp(new URL('../../gateway/public/gateway_protocol.mjs', import.meta.url),
   join(stage, 'public/gateway/gateway_protocol.mjs'));
 await writeFile(join(stage, 'server.js'), server);

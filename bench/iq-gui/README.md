@@ -106,54 +106,22 @@ paths. The planned skyline demo calls for a site-specific RF ray trace and an
 overlay with receiver and channel counts, frequency and frequency spread.
 [Demo measurements](../../REPRODUCING.md#rf-evidence-for-the-skyline-demo)
 
-## Optional Group 05 dashboard panel
+## Replay in the Spring dashboard
 
-For a complete sequence with a test gateway and a fleet over Chicago, see
-[Open the workbench in Group 05](USER_GUIDE.md#open-the-workbench-in-group-05).
+The [normal dashboard launch](../group05/README.md#launch) starts the
+Workbench server. Open **IQ Workbench** from the dashboard and use
+**Dashboard replay** to play a completed run or open a saved recording, Beast capture, raw receiver IQ, SigMF pair, or capture archive.
+The separate replay feed takes over the map until you select **Return to
+usual feed**. [Chicago walkthrough](USER_GUIDE.md#open-the-workbench-in-group-05)
 
-The dashboard runs independently by default. To embed the workbench,
-start the workbench with the exact local origin of the dashboard. Include
-`--matlab` for MATLAB support and `--terrain` if a local grid is available.
+Choose **Busy airspace** for a fleet that broadcasts positions.
+The Workbench exports the baseline decoded Beast frames as
+`scenario.adsbrec`, including receiver coordinates. For map replay, the capture picker handles decoding and conversion automatically.
 
-```bash
-python3 bench/iq-gui/server.py --dashboard-origin http://127.0.0.1:8001
-```
-
-In a separate shell, follow the [Group 05 launch guide](../group05/README.md#launch).
-Use this command for its staging step with a fresh destination directory.
-
-```bash
-GROUP05_IQ_WORKBENCH=http://127.0.0.1:8765 node bench/group05/prepare.mjs "$run/group05" "$run/staged"
-```
-
-Open the dashboard at http://127.0.0.1:8001 and select **IQ Workbench**.
-The panel loads on first use and retains the experiment when closed. The
-workbench API remains same-origin. Only the configured local dashboard can
-frame it. To remove the button, stage again without `GROUP05_IQ_WORKBENCH`.
-
-The panel neither reads nor publishes live tracks. The dashboard can keep
-its gateway feed or switch to a database-backed track source independently.
-The experiment stays local until you explicitly replay decoded frames. Use
-a separate test gateway for synthetic playback to keep live observations clean.
-
-## Replay in the Group 05 viewer
-
-Choose **Busy airspace** for a fleet that broadcasts positions. Both IQ
-generators feed the baseline C++ decoder. When the build includes
-`adsb-beast-import` and the decoder produces frames, the workbench also
-offers **Group 05 replay · scenario.adsbrec**. This recording contains the
-decoded `cpp.beast` frames with the receiver coordinates and a
-`synthetic-iq` source label. Keep the SigMF pair for signal analysis.
-
-Follow the [Group 05 launch guide](../group05/README.md#launch) to stage
-the Spring 2025 viewer and start the gateway and viewer. Open the viewer,
-then publish the downloaded file from the repository root in place of the
-guide's Chicago recording.
-
-```bash
-core/build/release/tools/adsb-publish ~/Downloads/scenario.adsbrec \
-  --feed 127.0.0.1:41900 --bind 127.0.0.1 --speed 0.7
-```
+For a manually managed Workbench without replay controls, stage the
+dashboard with `--without-workbench` and set `GROUP05_IQ_WORKBENCH` to
+the standalone server's local origin. Start the Python server with the
+dashboard's exact `--dashboard-origin` so it can embed the window.
 
 The workbench plot uses simulated aircraft coordinates. The viewer can
 only plot aircraft whose decoded messages provide a usable position and

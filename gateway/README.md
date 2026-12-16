@@ -134,3 +134,9 @@ An independent review found two flow-control bugs, both fixed with regression te
 - an ack did not re-send a pending change of flags only, such as ENDED.
 
 Mutation testing planted 31 bugs across the subscriber, fan-out, flow control, WebSocket framing and static serving. The tests catch 30. The survivor removes the directory-containment check, which is a second layer: any escape needs a `..` segment, and the dotfile rule already refuses those.
+
+### Short-horizon turn-aware forecasts
+
+The gateway can evaluate a three-mode horizontal tracker with `--map-forecast shadow`. It computes a six-second forecast alongside the current predictor. `/gateway/stats` exposes the eligible and invalid counts, timings and largest endpoint difference from the last enriched request. A dashboard or test driver must call `/api/aircraft/enriched` to trigger a comparison.
+
+For an isolated display test, start with `--map-forecast turn-aware` and request `/api/aircraft/enriched?prediction_time=6`. The turn-aware model uses recent position and actual speed/track change events. Sparse or stale observations use the existing forecast. Horizontal uncertainty determines the candidate radius, and the gateway supplies the baseline altitude. The experimental model applies to explicit requests from one to six seconds. The enriched endpoint defaults to 300-second forecasts. Use `--map-forecast constant-velocity` to select the standard mode. [Validation results](../bench/results/kalman-forecast-pilots/turn-default/README.md)

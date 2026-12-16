@@ -5,7 +5,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { Gateway, repoRoot } from '../src/gateway.mjs';
+import { Gateway, mapForecastModes, repoRoot } from '../src/gateway.mjs';
 import { parseEndpoint } from '../src/feed_client.mjs';
 
 const usage = `usage: adsb-gateway [options]
@@ -21,6 +21,7 @@ const usage = `usage: adsb-gateway [options]
   --stuck-ms N            disconnect a client stuck over the high-water mark this long (default 10000)
   --max-clients N         (default 256)
   --trail-points N        positions kept per aircraft for /api/aircraft/:hex/trail (default 200)
+  --map-forecast MODE    constant-velocity (default), shadow, or turn-aware (up to 6 s)
   --clock-helper PATH     adsb-clock binary, to calibrate latency against the publisher's clock
                           (default: core/build/{release,debug}/tools/adsb-clock if built; "none" to skip)
   --window N              subscriber buffer, messages (default 16384)
@@ -57,6 +58,7 @@ for (let i = 0; i < args.length; i++) {
     case '--stuck-ms': opt.stuckMs = Number(val()); break;
     case '--max-clients': opt.maxClients = Number(val()); break;
     case '--trail-points': opt.trailPoints = Number(val()); break;
+    case '--map-forecast': opt.mapForecast = val(); break;
     case '--clock-helper': opt.clockHelper = val(); break;
     case '--window': opt.window = Number(val()); break;
     case '--max-request': opt.maxRequest = Number(val()); break;
@@ -84,6 +86,10 @@ positive('--flush-ms', opt.flushMs, 10_000);
 positive('--window', opt.window, 1 << 20);
 positive('--max-request', opt.maxRequest, 65535);
 positive('--drop-rate', opt.dropRate, 1);
+if (opt.mapForecast !== undefined && !mapForecastModes.includes(opt.mapForecast)) {
+  console.error('--map-forecast: expected constant-velocity, shadow, or turn-aware');
+  process.exit(2);
+}
 
 let clockHelper = opt.clockHelper;
 if (clockHelper === undefined) {
@@ -109,6 +115,7 @@ const gw = new Gateway({
   ...(opt.stuckMs !== undefined && { stuckMs: opt.stuckMs }),
   ...(opt.maxClients !== undefined && { maxClients: opt.maxClients }),
   ...(opt.trailPoints !== undefined && { trailPoints: opt.trailPoints }),
+  ...(opt.mapForecast && { mapForecast: opt.mapForecast }),
   clockHelper,
   feedOptions,
 });

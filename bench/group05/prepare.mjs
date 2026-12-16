@@ -77,8 +77,18 @@ const classOf = a => {
 const control = document.getElementById('group05-controlled-conflict');
 control.checked = new URLSearchParams(location.search).get('conflict') === '1';
 let receivedTracks = [];
+let kalman;
+import('./kalman-panel.mjs').then(({ setupGroup05Kalman }) => {
+  kalman = setupGroup05Kalman(viewer);
+  updateKalmanTracks();
+}).catch(error => console.error('Could not initialize Kalman forecasts', error));
+typeFilterSelect.addEventListener('change', updateKalmanTracks);
+function updateKalmanTracks() {
+  kalman?.update(receivedTracks.filter(a => selectedTypes.has('Show All') || selectedTypes.has(classOf(a))));
+}
 window.group05Tracks.connect(tracks => {
   receivedTracks = tracks;
+  updateKalmanTracks();
   renderTracks();
 }, tracks => {
   const positions = tracks.map(a => Cesium.Cartesian3.fromDegrees(a.lon, a.lat, a.alt_baro * 0.3048));
@@ -286,6 +296,10 @@ await cp(join(source, 'public/config-fetch.js'), join(stage, 'public/config-fetc
 await cp(new URL('./track-adapter.js', import.meta.url), join(stage, 'public/track-adapter.js'));
 for (const asset of ['touch-controls.css', 'touch-controls.js', 'conflict-notices.js']) {
   await cp(new URL('./' + asset, import.meta.url), join(stage, 'public', asset));
+}
+await cp(new URL('./kalman-panel.mjs', import.meta.url), join(stage, 'public/kalman-panel.mjs'));
+for (const model of ['prediction.mjs', 'turn_forecast.mjs']) {
+  await cp(new URL('../../gateway/src/' + model, import.meta.url), join(stage, 'public/gateway', model));
 }
 await cp(new URL('../../gateway/public/gateway_protocol.mjs', import.meta.url),
   join(stage, 'public/gateway/gateway_protocol.mjs'));

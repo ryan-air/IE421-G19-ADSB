@@ -59,6 +59,18 @@ Use `--with-workbench` only when making a portable copy of the dashboard and
 its built tools for the same OS and CPU. Use `--without-workbench` for a
 dashboard-only stage.
 
+## Kalman forecast comparison
+
+Open **Kalman forecasts** in the collision settings panel. Select an airborne
+track or **Sample turn (simulated)**, then click **Zoom to forecast**. The panel
+compares six-second constant-velocity and turn-aware Kalman forecasts and
+shows their nominal 95% endpoint radii. The turn-aware filter uses recent
+position and velocity reports seen by the browser. A fresh page may have only
+the constant-velocity forecast until more reports arrive.
+
+The sample and comparison overlays are drawn locally in Cesium. They do not
+produce feed traffic or contribute to the Group 05 collision score.
+
 ## Launch
 
 Requires Node 22+, Python 3, curl, CMake and a C++20 compiler. Run from the

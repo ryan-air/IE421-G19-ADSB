@@ -199,68 +199,36 @@ underlying IQ analysis for a stated interval.
 
 ## Open the workbench in Group 05
 
-The Spring 2025 viewer can embed the workbench on demand. The panel runs
-independently of the dashboard's track source. Opening it and running an
-experiment leave the feed untouched. No database configuration is required.
+The [normal Spring dashboard launch](../group05/README.md#launch) starts
+the Workbench in the background. Open the dashboard and choose **IQ
+Workbench**. The window loads on the first click and retains the run when
+you close it.
 
-This optional walkthrough needs Node 22+, npm, curl and network access for
-the pinned [Group 05 viewer](../group05/README.md#launch) and its dependencies.
-It uses a dedicated local test gateway on port 8180 with feed and recovery
-ports 42900–42902. Use separate terminals at the repository root.
+To replay traffic near the initial Chicago map view:
 
-**Terminal 1 — Workbench.** Stop any earlier workbench on port 8765.
-Restart with the dashboard's exact origin. Add the same `--matlab` or
-`--terrain` flags if desired.
+1. Choose **C++ generator** and **Busy airspace**. In **Traffic**, set
+   12 aircraft, 10 seconds, a 9 NM spawn radius, and ground fraction 0.
+   In **Channel**, remove the fixed reflector.
+2. In **Receiver**, set latitude to 41.88, longitude to −87.63, ADC full
+   scale to −40 dBm, and IQ format to `cs16`. Click **Run scenario**.
+3. Under **Dashboard replay**, click **Replay this run**. For a saved
+   capture, use **Open a map capture**. Choose one file or select both
+   SigMF files together. For archives containing several receivers or clips,
+   pick the recording you want, then click **Replay file on map**.
+4. Watch the dashboard play the recording in real time. It holds the last
+   frame when playback ends. Click **Return to usual feed** to restore
+   the dashboard’s configured gateway.
 
-```bash
-python3 bench/iq-gui/server.py --build core/build/workbench \
-  --dashboard-origin http://127.0.0.1:8001
-```
+The picker accepts up to 32 GiB per upload. It recognizes ADSBREC recordings,
+Beast frames, timestamped Box RX1/RX2 captures (SC16Q11 at 2.4 MS/s), and
+single-channel SigMF pairs. ZIP and tar archives can contain any of these.
+Gzip and bzip2 tar compression are detected from the file contents. For
+other headerless IQ, supply the sample rate and any missing sample format.
+Large compressed tar files can take several minutes to inspect and decode.
+The map centers on the first decoded positions.
 
-**Terminal 2 — Test gateway.** Leave this process running.
-
-```bash
-node gateway/bin/adsb-gateway.mjs --listen 127.0.0.1:8180 \
-  --feed 127.0.0.1:42900 --retransmit 127.0.0.1:42901 --snapshot 127.0.0.1:42902
-```
-
-**Terminal 3 — Viewer.** Run this block in one shell. The first two steps
-create a temporary workspace and fetch the pinned viewer source. If you
-already have the prepared source with dependencies, reuse its path in place
-of `"$run/group05"` and stage into a fresh destination.
-
-```bash
-run=$(mktemp -d /tmp/adsb-workbench.XXXXXX)
-python3 bench/group05/fetch-source.py "$run/group05"
-npm --prefix "$run/group05" ci --no-audit --no-fund
-GROUP05_IQ_WORKBENCH=http://127.0.0.1:8765 GROUP05_OFFLINE_IMAGERY=1 \
-  node bench/group05/prepare.mjs "$run/group05" "$run/staged" ws://127.0.0.1:8180/gateway/ws
-PORT=8001 node "$run/staged/server.js"
-```
-
-1. Open [the Group 05 viewer](http://127.0.0.1:8001/) and select **IQ Workbench**.
-   The panel loads on the first click. Closing and reopening it keeps the run.
-2. For a fleet near the initial Chicago map view, choose **C++ generator** and **Busy airspace**.
-   Under **Traffic**, set 12 aircraft, 10 seconds, 9 NM spawn radius and
-   ground aircraft fraction 0. Under **Channel**, remove the fixed reflector.
-3. In **Receiver**, set latitude to 41.88, longitude to −87.63, ADC full scale
-   to −40 dBm and IQ format to `cs16`. Click **Run scenario**.
-4. Download **Group 05 replay · scenario.adsbrec**. Close the panel and leave
-   the viewer open. Use the actual downloaded filename in the next command.
-
-**Terminal 4 — Replay.** This explicit step sends the synthetic frames to
-the test gateway. Use the same test ports as Terminal 2.
-
-```bash
-core/build/workbench/tools/adsb-publish "$HOME/Downloads/scenario.adsbrec" \
-  --feed 127.0.0.1:42900 --bind 127.0.0.1 --retransmit-port 42901 \
-  --snapshot-port 42902 --speed 0.7
-```
-
-Watch for moving aircraft. By default the publisher clears tracks at the
-end. Repeat the command to replay, or add `--no-flush` to retain the final
-scene. Stop the remaining processes with **Ctrl+C** in each terminal.
-To restore the default viewer, stage it again without `GROUP05_IQ_WORKBENCH`.
+The replay uses its own local track feed. The Workbench also offers the
+recording as a download. **Ctrl+C** stops the dashboard and Workbench.
 
 ## Troubleshooting
 
@@ -270,7 +238,7 @@ To restore the default viewer, stage it again without `GROUP05_IQ_WORKBENCH`.
 | Missing tool | Check `core/build/workbench/tools/`. Repeat the build command and point `--build` at its parent directory. |
 | MATLAB or terrain is unavailable | Pass the executable or grid at server start, then reload. Check `generator.log` for MATLAB license, batch startup or grid coverage errors. |
 | Run too large or timed out | Shorten the duration or lower the rate. The IQ limit is 1 GiB and each external tool has a 180-second timeout. Use one run at a time. |
-| No workbench button or a blank panel | Stage with the environment variable and restart the viewer. Check the dashboard origin exactly, including hostname and port. Open the workbench directly to test it separately. |
+| No workbench button or a blank panel | Start the normal staged dashboard and look for the Workbench address in the same terminal. If the port is busy, set a different local GROUP05_IQ_WORKBENCH origin when staging. |
 | Replay shows no aircraft | Open the map before publishing. Check the feed ports, receiver location and replay filename. A schedule containing only identification messages cannot supply map positions. |
 
 For the full option list run `python3 bench/iq-gui/server.py --help`.

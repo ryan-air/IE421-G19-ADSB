@@ -601,7 +601,8 @@ def main():
     parser.add_argument("--matlab", type=Path, help="MATLAB executable for the optional MATLAB generator")
     parser.add_argument("--capture-profile", type=Path, help="Local RF profile JSON for MATLAB generation")
     parser.add_argument("--terrain", type=Path, help="Local Esri ASCII elevation grid for either generator")
-    parser.add_argument("--dashboard-origin", type=dashboard_origin, help="Allow this local dashboard to embed the UI")
+    parser.add_argument("--dashboard-origin", type=dashboard_origin, action="append",
+                        help="Allow this local dashboard to embed the UI (repeatable)")
     args = parser.parse_args()
     if args.terrain and not args.terrain.is_file():
         parser.error("--terrain must point to a local Esri ASCII elevation grid")
@@ -616,7 +617,7 @@ def main():
     app = App(args.build.resolve(), output, args.readsb.resolve() if args.readsb else None,
               args.matlab.resolve() if args.matlab else None,
               args.capture_profile.resolve() if args.capture_profile else None,
-              args.terrain.resolve() if args.terrain else None, args.dashboard_origin)
+              args.terrain.resolve() if args.terrain else None, " ".join(args.dashboard_origin or ()) or None)
     with ThreadingHTTPServer(("127.0.0.1", args.port), partial(Handler, app=app)) as server:
         print(f"Open http://127.0.0.1:{server.server_port}", flush=True)
         try:

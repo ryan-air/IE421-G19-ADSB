@@ -1,0 +1,125 @@
+#cesiumContainer canvas {
+  touch-action: none;
+}
+
+#group05-map-dock {
+  position: absolute;
+  right: 10px;
+  bottom: 36px;
+  z-index: 101;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-height: calc(100dvh - 46px);
+  pointer-events: none;
+}
+
+#group05-map-dock > * {
+  pointer-events: auto;
+}
+
+/* Keep the help toggle reachable when Settings extends up to the toolbar. */
+#cesiumContainer .cesium-navigation-help-button {
+  position: relative;
+  z-index: 102;
+}
+
+#group05-map-dock #controlPanel {
+  position: static;
+  box-sizing: border-box;
+  width: min(280px, calc(100vw - 20px));
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+#group05-touch-controls {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(4, 44px);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.8);
+}
+
+#group05-touch-controls button {
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid #777;
+  border-radius: 4px;
+  background: #252525;
+  color: white;
+  font-size: 20px;
+  touch-action: manipulation;
+}
+
+#group05-touch-controls button[aria-controls] {
+  grid-column: span 2;
+  font-size: 13px;
+}
+
+#group05-touch-controls button:active,
+#group05-touch-controls button[aria-expanded="true"] {
+  color: #ffcc00;
+  background: #383838;
+}
+
+@media (max-width: 768px), (any-pointer: coarse) {
+  #collisionBox {
+    box-sizing: border-box;
+    width: min(250px, calc(100% - 64px));
+    max-height: 24dvh;
+    overscroll-behavior: contain;
+  }
+
+  #group05-iq-open,
+  .group05-conflict-toggle {
+    transform: translateY(-82px);
+  }
+
+  .group05-conflict-toggle {
+    max-width: calc(100% - 32px);
+  }
+}
+
+#group05-playback {
+  position: absolute;
+  left: 10px;
+  bottom: 148px;
+  z-index: 2;
+  width: min(210px, calc(100vw - 20px));
+  box-sizing: border-box;
+  padding: 9px 10px;
+  background: rgba(18, 18, 18, .93);
+  color: white;
+  border-radius: 6px;
+  font: 13px sans-serif;
+}
+#group05-playback .playback-time { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+#group05-replay-progress { display: block; width: 100%; height: 8px; margin: 6px 0; accent-color: #ffcc00; }
+#group05-stop-replay { width: 100%; padding: 6px; background: #252525; color: white; border: 1px solid #777; border-radius: 4px; cursor: pointer; }
+@media (max-width: 768px), (any-pointer: coarse) {
+  #group05-playback { bottom: 230px; }
+  #group05-stop-replay { min-height: 44px; }
+}
+
+#collisionBox li { padding: 0; }
+#collisionBox button {
+  width: 100%;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#collisionBox li button { display: block; padding: 8px; min-height: 44px; }
+#collisionBox span { display: block; }
+#collisionBox h3 button { padding: 0; }
+#collisionBox button:focus-visible { outline: 2px solid #ffcc00; outline-offset: -2px; }
+#collisionBox button:hover { background: rgba(255, 255, 255, .09); }
+#collisionBox .risk-info { white-space: pre-line; }

@@ -89,8 +89,15 @@ canvas { background: #f7f4ff; border: 1px solid #e9e0fb; border-radius: 10px; wi
 .downloads a { font-size: .79rem; color: #5334b5; }
 .import { margin-top: 17px; }
 .import input { margin-bottom: 6px; }
+#replay-status { margin: 8px 0 12px; overflow-wrap: anywhere; }
+#feed-replay label { margin-top: 10px; }
+#feed-replay button { margin-bottom: 4px; }
 #notes { color: #8a2b2c; font-size: .84rem; overflow-wrap: anywhere; white-space: pre-wrap; }
-@media (max-width: 880px) { .layout { grid-template-columns: 1fr; } }
+@media (max-width: 880px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .results { display: contents; }
+  #feed-replay { grid-row: 1; }
+}
 @media (max-width: 540px) {
   main, .top-inner { padding-left: 15px; padding-right: 15px; }
   .heading { display: grid; gap: 14px; }

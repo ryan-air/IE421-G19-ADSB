@@ -36,14 +36,28 @@ but carries no per-frame Beast signal byte or upstream RF method flag.
 Retain a coherent report and its source Beast alongside the archive for
 candidate provenance.
 
-## Optional IQ Workbench
+## IQ Workbench and feed replay
 
-To run synthetic experiments inside the viewer, follow the
-[dashboard walkthrough](../iq-gui/USER_GUIDE.md#open-the-workbench-in-group-05).
-It starts a local workbench, stages the **IQ Workbench** button and walks
-through a separate replay. The default launch below omits the panel.
-Opening the panel leaves the track source unchanged. Only an explicit
-replay sends decoded aircraft to a gateway.
+The normal launch below starts the dashboard and the local IQ Workbench
+server together. The dashboard loads the Workbench window on the first click
+of **IQ Workbench**. Closing the window keeps the current experiment open in
+the background. Stop both servers with **Ctrl+C** in the launch terminal.
+
+Run `npm --prefix "$run/staged" start` or `node "$run/staged/server.js"`.
+Optional Workbench arguments such as `--matlab PATH` can follow `server.js`.
+Runs are saved in `workbench-runs/` inside the staged dashboard by default.
+The Workbench uses port 8765. To use a different local port, set
+`GROUP05_IQ_WORKBENCH` to that origin when preparing the dashboard.
+
+In the Workbench, use **Replay this run** after a completed experiment or
+choose **Open a map capture** under **Dashboard replay**. Select a recording,
+Beast capture, receiver IQ, SigMF pair, or ZIP/tar archive and click **Replay file on map**. The dashboard plays the recording in real time on a separate local
+feed and holds the last frame. Click **Return to usual feed** to restore the
+dashboard’s configured gateway. [Experiment walkthrough](../iq-gui/USER_GUIDE.md#open-the-workbench-in-group-05)
+
+Use `--with-workbench` only when making a portable copy of the dashboard and
+its built tools for the same OS and CPU. Use `--without-workbench` for a
+dashboard-only stage.
 
 ## Launch
 
@@ -55,11 +69,11 @@ Clang when configuring CMake.
 run=$(mktemp -d /tmp/adsb-group05.XXXXXX)
 python3 bench/group05/fetch-source.py "$run/group05"
 npm --prefix "$run/group05" ci --no-audit --no-fund
-node bench/group05/prepare.mjs "$run/group05" "$run/staged"
 node --test bench/group05/*.test.mjs
 
 cmake -S core -B "$run/core" -DADSB_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release
-cmake --build "$run/core" --target adsb-iqsynth adsb-demod adsb-beast-import adsb-publish adsb-live -j 4
+cmake --build "$run/core" --target adsb-iqsynth adsb-demod adsb-carrier adsb-beast-import adsb-publish adsb-live -j 4
+node bench/group05/prepare.mjs "$run/group05" "$run/staged" --iq-build "$run/core"
 tools="$run/core/tools"
 "$tools/adsb-iqsynth" -o "$run/chicago" --receiver 41.88,-87.63 \
   --aircraft 12 --duration 12 --seed 421 --max-range 9 --ground 0 \

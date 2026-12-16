@@ -91,6 +91,7 @@ TEST(Recording, RoundTrip) {
   ASSERT_TRUE(rd.open(tf.path(), &err)) << err;
   EXPECT_FALSE(rd.truncated());
   EXPECT_EQ(rd.count(), recs.size());
+  EXPECT_EQ(rd.duration_ns(), recs.back().rx_ns - recs.front().rx_ns);
   EXPECT_EQ(rd.info().source, "unit-test");
   EXPECT_EQ(rd.info().receiver_id, 7u);
   EXPECT_NEAR(rd.info().receiver_lat, 40.0392, 1e-7);
@@ -157,6 +158,7 @@ TEST(Recording, ReadsVersionOneFiles) {
   rd = std::move(moved);
   EXPECT_EQ(rd.format_version(), 1u);
   EXPECT_EQ(rd.count(), recs.size());
+  EXPECT_EQ(rd.duration_ns(), recs.back().rx_ns - recs.front().rx_ns);
   Record r;
   std::size_t i = 0;
   while (rd.next(r)) {

@@ -35,6 +35,7 @@
       heading: heading >= 36000 ? null : heading / 100,
       baro_rate: number(a.vertical_rate, -32767, 32767),
       eventNs: v.getBigUint64(8, true).toString(),
+      eventMask: v.getUint16(2, true),
     };
   }
 
@@ -57,29 +58,67 @@
     ];
   }
 
-  function connect(renderer) {
-    const replay = new URLSearchParams(location.search).get('replay') === '1';
+  let replayUrl;
+  let switchFeed;
+  let onReplayEnd;
+
+  function useReplay(url, onEnd) {
+    replayUrl = url;
+    onReplayEnd = onEnd;
+    switchFeed?.();
+  }
+
+  function connect(renderer, focusReplay) {
+    const recorded = new URLSearchParams(location.search).get('replay') === '1';
     const status = document.createElement('output');
     status.setAttribute('aria-live', 'polite');
     status.style.cssText = 'position:absolute;left:10px;bottom:32px;background:#151515;color:white;padding:6px;z-index:2';
     document.body.append(status);
-    const link = window.startLiveFeed({
-      websocketUrl: window.group05Gateway,
-      onRender(aircraft, feed) {
-        renderer(aircraft.map(a => toGroup05(a, feed.table.tracks.get(Number.parseInt(a.hex, 16))))
-          .filter(Boolean));
-      },
-      onStatus(ok, message) {
-        status.textContent = replay && ok ? 'Recorded ADS-B replay' : message;
-        if (!ok && (message === 'Gateway disconnected' || message === 'Recovering feed...')) renderer([]);
-      },
-      onUnavailable() {
-        status.textContent = 'Track protocol unavailable';
-        renderer([]);
-      },
-    });
+    let link;
+    let generation = 0;
+    switchFeed = () => {
+      const current = ++generation;
+      link?.stop();
+      renderer([]);
+      const replay = Boolean(replayUrl);
+      let sawPosition = false;
+      let ended = false;
+      status.textContent = replay ? 'Connecting to replay…' : 'Connecting to track feed…';
+      link = window.startLiveFeed({
+        websocketUrl: replayUrl || window.group05Gateway,
+        onRender(aircraft, feed) {
+          if (current !== generation) return;
+          const tracks = aircraft.map(a => toGroup05(a, feed.table.tracks.get(Number.parseInt(a.hex, 16))))
+            .filter(Boolean);
+          renderer(tracks);
+          if (replay && !sawPosition && tracks.length) {
+            sawPosition = true;
+            focusReplay?.(tracks);
+            if (ended) status.textContent = 'Replay complete';
+          }
+        },
+        onStatus(ok, message) {
+          if (current !== generation) return;
+          ended = message === 'Feed ended';
+          if (replay && ended && onReplayEnd) {
+            onReplayEnd();
+            onReplayEnd = undefined;
+          }
+          if (replay) status.textContent = ended ? (sawPosition ? 'Replay complete' : 'Replay complete · no decoded aircraft positions') :
+            ok ? 'Recorded ADS-B replay' : 'Replay · ' + message;
+          else status.textContent = recorded && ok ? 'Recorded ADS-B replay' : message;
+          if (!ok && (message === 'Gateway disconnected' || message === 'Recovering feed...')) renderer([]);
+        },
+        onUnavailable() {
+          if (current !== generation) return;
+          status.textContent = 'Track protocol unavailable';
+          renderer([]);
+        },
+      });
+    };
+    switchFeed();
     return link;
   }
 
-    window.group05Tracks = {connect, toGroup05, closestApproach, demoTraffic};
+  window.group05Tracks = {connect, useReplay, toGroup05, closestApproach, demoTraffic};
 })();

@@ -515,7 +515,126 @@ function signalBreakdown(result) {
   return details;
 }
 
+let dashboardOrigin;
+let replayRun;
+let startingReplay = false;
+
+let capture;
+const captureFile = get("replay-file");
+const captureMember = get("replay-member");
+const captureFormat = get("replay-format");
+const captureRate = get("replay-rate");
+const replayStatus = get("replay-status");
+
+function selectedCapture() {
+  return capture?.choices[Number(captureMember.value)];
+}
+
+function updateReplayControls() {
+  const choice = selectedCapture();
+  const rawReady = choice?.kind !== "iq" || ((choice.format || captureFormat.value) &&
+    (choice.rate || (captureRate.value && captureRate.validity.valid)));
+  get("replay-run").disabled = startingReplay || !replayRun;
+  get("replay-save").disabled = startingReplay || !choice || !rawReady;
+  for (const input of [captureFile, captureMember, captureFormat, captureRate]) input.disabled = startingReplay;
+}
+
+function showCapture() {
+  const choice = selectedCapture();
+  const raw = choice?.kind === "iq";
+  get("replay-member-field").hidden = !(capture?.choices.length > 1);
+  get("replay-format-field").hidden = !raw || Boolean(choice.format);
+  get("replay-rate-field").hidden = !raw || Boolean(choice.rate);
+  captureFormat.value = "";
+  captureRate.value = "";
+  if (choice) {
+    const path = {recording: "Ready for map replay.", beast: "Beast frames will be converted for replay.",
+      sigmf: "IQ will be decoded using its SigMF metadata.",
+      iq: raw && choice.rate ? choice.format + " IQ at " + choice.rate.toLocaleString() + " Hz will be decoded."
+        : "Confirm the missing IQ settings from the receiver before replay."};
+    replayStatus.textContent = choice.name + " · " + path[choice.kind];
+  }
+  updateReplayControls();
+}
+
+function sendReplayMessage(type, data, status) {
+  if (!dashboardOrigin || startingReplay) return;
+  startingReplay = true;
+  updateReplayControls();
+  replayStatus.textContent = status;
+  window.parent.postMessage({type, ...data}, dashboardOrigin);
+}
+
+function inspectCapture() {
+  const files = Array.from(captureFile.files);
+  capture = undefined;
+  captureMember.replaceChildren();
+  showCapture();
+  if (!files.length) return;
+  const metadata = files.find(file => file.name.toLowerCase().endsWith(".sigmf-meta"));
+  const data = files.find(file => file.name.toLowerCase().endsWith(".sigmf-data"));
+  let file = files[0];
+  if (metadata || data) {
+    if (files.length !== 2 || !data || !metadata || data.name.slice(0, -4) !== metadata.name.slice(0, -4)) {
+      replayStatus.textContent = "Choose the matching .sigmf-meta and .sigmf-data together.";
+      return;
+    }
+    file = new Blob([metadata, data]);
+  } else if (files.length !== 1) {
+    replayStatus.textContent = "Choose one recording or archive at a time.";
+    return;
+  }
+  sendReplayMessage("group05-capture-inspect", {file, name: (data || files[0]).name, offset: metadata?.size},
+    "Reading local capture…");
+}
+
+function captureLabel(choice) {
+  const box = choice.name.match(/(?:^|\/)((?:\d{8}T\d{6}\.\d+_)+)(rx[12])\.dat$/i);
+  if (!box) return choice.name;
+  const times = box[1].split("_").filter(Boolean).slice(-2);
+  const display = times.map(t => t.slice(0, 4) + "-" + t.slice(4, 6) + "-" + t.slice(6, 8) +
+    " " + t.slice(9, 11) + ":" + t.slice(11, 13) + ":" + t.slice(13, 15));
+  return box[2].toUpperCase() + " · " + display.join(" to ");
+}
+
+window.addEventListener("message", (event) => {
+  if (window.parent === window || event.source !== window.parent ||
+      !/^http:\/\/(127\.0\.0\.1|localhost):[1-9][0-9]{0,4}$/.test(event.origin)) return;
+  if (event.data?.type === "group05-replay-ready") {
+    dashboardOrigin = event.origin;
+    get("feed-replay").hidden = false;
+  }
+  if (event.origin !== dashboardOrigin) return;
+  if (event.data?.type === "group05-capture-progress") replayStatus.textContent = event.data.message;
+  if (event.data?.type === "group05-capture-choices") {
+    startingReplay = false;
+    capture = event.data.message;
+    captureMember.replaceChildren(...capture.choices.map((choice, i) => new Option(captureLabel(choice), i)));
+    showCapture();
+  }
+  if (event.data?.type === "group05-replay-result") {
+    startingReplay = false;
+    if (event.data.message) captureFile.value = "";
+    get("replay-status").textContent = event.data.message || "Replay opened on the dashboard.";
+    updateReplayControls();
+  }
+});
+captureFile.addEventListener("change", inspectCapture);
+captureMember.addEventListener("change", showCapture);
+captureFormat.addEventListener("change", updateReplayControls);
+captureRate.addEventListener("input", updateReplayControls);
+get("replay-run").addEventListener("click", () =>
+  sendReplayMessage("group05-replay-start", {run: replayRun}, "Starting dashboard replay…"));
+get("replay-save").addEventListener("click", () => {
+  const choice = selectedCapture();
+  sendReplayMessage("group05-replay-start", {id: capture.id, index: Number(captureMember.value),
+    format: captureFormat.value, rate: captureRate.value},
+    choice.kind === "recording" ? "Starting dashboard replay…" : "Converting " + choice.name + " for the map…");
+});
+
 function showRun(state) {
+  replayRun = state.files.includes("scenario.adsbrec") ? runId : undefined;
+  updateReplayControls();
   const origin = {cpp: "C++ generator", matlab: "MATLAB generator", import: "Imported IQ"}[state.generator];
   get("state-label").textContent = origin + " · " + {ready: "Complete", running: "Running", error: "Failed"}[state.status];
   get("form-status").textContent = state.stage;
@@ -585,6 +704,8 @@ form.addEventListener("submit", async (event) => {
   const settings = source.value === "import" ? null : config();
   busy = true;
   updateRun();
+  replayRun = undefined;
+  updateReplayControls();
   get("matlab").hidden = true;
   get("state-label").textContent = "Starting run";
   get("outcomes").replaceChildren();

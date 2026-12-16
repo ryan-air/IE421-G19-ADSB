@@ -1,5 +1,5 @@
 // Optional experiment panel. The dashboard owns the map and its track source.
-export function workbenchPanel(origin) {
+export function workbenchPanel(origin, replay = false) {
   if (!origin) return '';
   const match = /^http:\/\/(127\.0\.0\.1|localhost):([1-9][0-9]{0,4})$/.exec(origin);
   if (!match || Number(match[2]) > 65535) {
@@ -13,13 +13,18 @@ export function workbenchPanel(origin) {
     <dialog id="group05-iq-panel" aria-labelledby="group05-iq-title"
       style="padding:0;width:min(1320px,94vw);height:90vh;border:none;border-radius:10px">
       <div style="display:flex;align-items:center;gap:16px;padding:0 16px;height:48px;color:white;background:#211b36">
-        <strong id="group05-iq-title" style="margin-right:auto">Synthetic IQ experiment</strong>
+        <strong id="group05-iq-title" style="margin-right:auto">IQ Workbench</strong>
         <a href="${origin}/" target="_blank" rel="noopener noreferrer" style="color:white">Open separately</a>
         <button type="button" id="group05-iq-close">Close</button>
       </div>
       <iframe title="ADS-B IQ Workbench" data-src="${origin}/" referrerpolicy="no-referrer"
         style="display:block;border:0;width:100%;height:calc(100% - 48px)"></iframe>
     </dialog>
+    ${replay ? `<div id="group05-playback" hidden>
+      <div class="playback-time"><span>Replay</span><span id="group05-replay-time"></span></div>
+      <progress id="group05-replay-progress" aria-label="Recording playback"></progress>
+      <button type="button" id="group05-stop-replay" hidden>Return to usual feed</button>
+    </div>` : ''}
     <script>
       (() => {
         const panel = document.getElementById('group05-iq-panel');
@@ -30,5 +35,6 @@ export function workbenchPanel(origin) {
         });
         document.getElementById('group05-iq-close').addEventListener('click', () => panel.close());
       })();
-    </script>`;
+    </script>
+    ${replay ? '<script src="replay-controls.js"></script>' : ''}`;
 }

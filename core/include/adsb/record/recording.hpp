@@ -150,6 +150,7 @@ class RecordingReader {
   [[nodiscard]] const RecordingInfo& info() const noexcept { return info_; }
   [[nodiscard]] std::uint16_t format_version() const noexcept { return version_; }
   [[nodiscard]] std::uint64_t count() const noexcept { return count_; }
+  [[nodiscard]] std::uint64_t duration_ns() const noexcept { return duration_ns_; }
   [[nodiscard]] bool truncated() const noexcept { return truncated_; }
 
   // Sequential iteration. Returns false at the end.
@@ -165,6 +166,7 @@ class RecordingReader {
   std::size_t pos_ = kHeaderSize;
   std::uint64_t read_ = 0;
   std::uint64_t count_ = 0;
+  std::uint64_t duration_ns_ = 0;
   bool truncated_ = false;
   std::uint16_t version_ = kFormatVersion;
   std::size_t fixed_ = kRecordFixedSize;  // record header size of this file's version

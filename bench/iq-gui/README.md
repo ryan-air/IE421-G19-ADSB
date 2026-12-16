@@ -99,6 +99,13 @@ through `runAdsbScenarioSigmf` in base MATLAB. For observed-track RX1/RX2
 recordings, use the standalone paired MATLAB API and score the two SigMF
 recordings with the corridor scorer. [MATLAB generation](../matlab/WAVEFORM_GENERATOR.md)
 
+The Workbench analyzes one recording per run. Use the original complex RX
+pair for the separate beamforming evaluation and keep each channel's SNR and
+carrier estimates with its ID. Terrain and reflector controls supply modeled
+paths. The planned skyline demo calls for a site-specific RF ray trace and an
+overlay with receiver and channel counts, frequency and frequency spread.
+[Demo measurements](../../REPRODUCING.md#rf-evidence-for-the-skyline-demo)
+
 ## Optional Group 05 dashboard panel
 
 For a complete sequence with a test gateway and a fleet over Chicago, see

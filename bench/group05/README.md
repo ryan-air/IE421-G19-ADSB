@@ -178,6 +178,21 @@ optical-ray or RF angular measurement contract. Treat a two-antenna AoA
 projection as a constraint, with reference and uncertainty, before associating
 it with a displayed track.
 
+## Planned RF demo overlay
+
+For an independently identified pass, show the aircraft track alongside the
+calibrated beamforming comparison and site-specific RF ray trace. Label modeled
+direct and reflected paths and show the uncertainty of any measured direction.
+For the selected reply, list the count and IDs of receiver units and channels
+that decoded it, mark combined-only detections, and show SNR and carrier
+frequency estimates. Add the mean frequency, sample standard deviation,
+observation count and interval for the pass. Show missing measurements as
+unavailable.
+
+The viewer already replays decoded tracks. The RF evidence overlay still
+needs per-channel analysis joined by aircraft, payload and aligned event time.
+[Demo measurements](../../REPRODUCING.md#rf-evidence-for-the-skyline-demo)
+
 ## Existing work reused
 
 - **Spring 2025 Group 05**, Jonathan Wang, Maison Wu, Bartu Koksal and Kaan

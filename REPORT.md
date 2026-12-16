@@ -445,8 +445,8 @@ These are the earlier engineering milestones from README_UPDATES.md §19. The [c
 |---|---|---|
 | 1. Generate a controlled scene | Create seeded IQ with multiple aircraft, overlapping replies and Doppler. Show the associated SigMF truth. | [Generator quick start](README.md#get-started) |
 | 2. Recover frames from noisy IQ | Compare a baseline with one isolated improvement. Show matched, missed, unverified and false outputs with the input and reference clearly labeled. | [Single-channel comparison](REPRODUCING.md#real-iq-demodulator-comparison) |
-| 3. Use the two receivers | Show how independent channels hear different frames, then quantify the extra contribution from aligned magnitude diversity. | [Paired capture](REPRODUCING.md#december-8-paired-capture) · [Diversity](REPRODUCING.md#offline-ab-iq-diversity) |
-| 4. Show aircraft in the skyline | Use a verified video interval and the Spring 2025 UI. Associate observed aircraft with tracks and show RF parameters, timing uncertainty and match confidence. | [Skyline pilot](REPRODUCING.md#december-9-skyline-pilot) · [Required UI baseline](bench/group05/README.md#launch) |
+| 3. Show calibrated beamforming | On one recorded pass, compare individual channels, their frame union, magnitude combining and a phase-steered beam. Report SNR and corroborated recoveries. | [Coherent prototype](bench/coherent/README.md) · [Planned measurements](REPRODUCING.md#rf-evidence-for-the-skyline-demo) |
+| 4. Show aircraft in the skyline | Associate a visible aircraft with its track. Show a site-specific RF ray trace and the number and identities of decoding receivers and channels. Include per-channel SNR, estimated carrier frequency, frequency standard deviation, timing uncertainty and match confidence. | [Skyline pilot](REPRODUCING.md#december-9-skyline-pilot) · [Required UI baseline](bench/group05/README.md#launch) |
 
 Use a clear, isolated pass with independent visual confirmation before presenting camera alignment as measured. The RF track replay can be shown while the camera and Spring UI stages are pending.
 

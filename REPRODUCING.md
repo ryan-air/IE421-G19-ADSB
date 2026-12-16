@@ -23,6 +23,7 @@ Paths are relative to the repository root unless a command first changes directo
     - [December 8 paired capture](#december-8-paired-capture)
     - [Offline A/B IQ diversity](#offline-ab-iq-diversity)
     - [December 9 skyline pilot](#december-9-skyline-pilot)
+    - [RF evidence for the skyline demo](#rf-evidence-for-the-skyline-demo)
     - [Experimental Kalman position and repair studies](#experimental-kalman-position-and-repair-studies)
 13. [Microbenchmarks](#microbenchmarks)
 14. [Benchmark-host suite](#benchmark-host-suite)
@@ -916,6 +917,52 @@ The reported skyline session comprises roughly 200 GB of paired IQ in timestampe
 Use the [offline diversity commands](#offline-ab-iq-diversity) with the matched pair and omit `--confirm` to repeat the unconfirmed candidate tally. Convert the supplemented Beast stream to `.adsbrec` with `adsb-beast-import` and use `adsb-decode` to produce per-frame fields for track/CPR processing. Preserve the single-channel baseline when assigning confidence. The pilot did not independently corroborate the added frames.
 
 For video association, verify start times, time scales and the phone capture, presentation and recorder timestamps. Fit camera intrinsics and pose from skyline landmarks with known coordinates. Select a clearly visible, isolated pass with a continuous ADS-B position track and sufficient pixel motion to constrain clock offset. Reserve another pass to test the fit. Report the image-plane residual and timing uncertainty. The pilot has RF alignment, with camera time offset and visual identity still open. [Camera requirements and UI](PROFESSOR_FEEDBACK.md#5-skyline-footage-and-the-spring-2025-ui)
+
+### RF evidence for the skyline demo
+
+Use one time-aligned aircraft pass for the professor's beamforming, RF
+ray-trace and receiver-statistics requests. A continuous track and a clear
+aircraft view make the display easier to verify. Keep an independent pass for
+checking the time, pose and array calibration.
+
+1. **Compare reception on the same IQ interval.** Record the physical
+   receiver IDs, antenna coordinates and baseline orientation, channel labels
+   such as RX1 and RX2, gain settings, sample clocks and frequency reference.
+   Align the original complex streams and calibrate relative delay, phase and
+   gain using a known-bearing pass. On the evaluation interval, compare the
+   individual channels, frame union, magnitude combining and a coherent
+   phase-steered beam. Report SNR and recovery for each path, along with how
+   additional decodes were corroborated.
+2. **Trace RF paths through the site geometry.** Use the track position at
+   the reply time, measured antenna positions and local terrain and
+   building geometry where available. Draw the direct path and supported
+   reflection candidates. Label the geometry source, path lengths, modeled
+   excess delays and propagation assumptions. Where an echo can be resolved,
+   compare measured delay or phase with the model. The existing propagation
+   generators provide simplified direct and reflected paths. The site-specific
+   trace and field comparison are still open. A camera sightline and a
+   two-antenna angle-of-arrival constraint are separate layers.
+3. **Preserve the evidence before deduplication.** Match the event by exact
+   payload and aligned time. Record how many physical receivers supplied IQ
+   and how many independently decoded it, with channel IDs and counts for
+   both. Keep beam and diversity results separate so a combined decode does
+   not imply an individual-channel decode. Two channels on a single Pluto+
+   count as one receiver unit. Report SNR in dB using a stated burst and
+   noise-window method. Keep measured received carrier frequency in Hz
+   separate from Doppler- and receiver-corrected transmitter offset.
+4. **Show frequency spread with its sample size.** For the displayed time
+   window, include the carrier estimate for the selected reply and the mean
+   and sample standard deviation across qualified replies. Include the number
+   of estimates, receiver or channel, calibration reference and uncertainty.
+   A single estimate has no sample standard deviation. Mark unavailable
+   measurements explicitly. The displayed digits should reflect calibration
+   and estimator precision.
+
+The [coherent comparison](bench/coherent/README.md) has tested synthetic
+controls. The [carrier study](#transponder-carrier-frequency-study-method)
+provides frequency estimation methods. Joining their output with the track
+and the validated video pass in the [Spring 2025 viewer](bench/group05/README.md#planned-rf-demo-overlay)
+is a demo deliverable.
 
 ### Offline coherent diversity and angle of arrival
 

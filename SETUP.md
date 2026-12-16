@@ -67,6 +67,12 @@ external receiver service exposes Beast TCP, `adsb-live` accepts its host
 and port with `--host HOST --port PORT`. Direct `librtlsdr` input is a
 separate lab configuration for an RTL-SDR dongle. [Capture provenance](REPRODUCING.md#november-30-real-iq-results)
 
+For the paired demo, keep the original complex IQ from each channel and its
+receiver ID, antenna coordinates and orientation, gain, clock and frequency
+reference. Save channel-specific timestamps and a matching skyline interval.
+These inputs support the beamforming comparison, site ray trace and
+receiver-level RF measurements. [Demo inputs](REPRODUCING.md#rf-evidence-for-the-skyline-demo)
+
 ### macOS
 
 ```bash

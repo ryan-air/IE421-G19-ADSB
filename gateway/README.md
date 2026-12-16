@@ -89,6 +89,12 @@ Messages from the client:
 
 The server accepts client messages up to 64 KiB.
 
+The planned RF demo overlay needs independent receiver and channel evidence,
+SNR, carrier estimates and their spread, and modeled ray geometry. The
+existing track messages carry track updates. Keep these measurements with the
+offline replay and join them to the decoded events for the demo.
+[Overlay plan](../bench/group05/README.md#planned-rf-demo-overlay)
+
 ## Measured (MacBook, laptop numbers)
 
 | Path | Result | Conditions |

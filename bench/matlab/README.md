@@ -23,6 +23,13 @@ The [offline A/B diversity study](../../REPRODUCING.md#offline-ab-iq-diversity)
 uses this receiver to cross-check additional frames found by combining two
 aligned IQ channels before decoding.
 
+For the planned skyline demo, use the MATLAB receiver as a cross-check on
+the same beamformed recording and keep its results by receiver and channel.
+The project has a separate synthetic-validated coherent prototype. The real
+array comparison, site-specific RF ray trace and per-channel SNR and carrier
+frequency summaries are open deliverables.
+[Coherent study](../coherent/README.md) · [Demo measurements](../../REPRODUCING.md#rf-evidence-for-the-skyline-demo)
+
 MathWorks provides a [Communications Toolbox ADS-B receiver example](https://www.mathworks.com/help/comm/ug/airplane-tracking-using-ads-b-signals.html)
 and a [packet-based ADS-B transceiver example](https://www.mathworks.com/help/soc/ug/ADSB.html).
 The receiver example accepts captured complex baseband and provides raw bits,

@@ -191,6 +191,12 @@ The page shows the current run and the folders stay on disk after shutdown.
 | `scenario.adsbrec` | Replay the decoded frames through the gateway. This file appears when the importer is built and the decoder produced frames. |
 | `carriers.csv`, `aircraft.csv`, `carrier.json` | Inspect message and aircraft frequency estimates after carrier analysis. |
 
+The planned skyline display pairs the track with an offline beamforming
+comparison, a site-specific RF ray trace, and receiver and channel evidence.
+SNR and mean carrier frequency with its standard deviation come from the
+underlying IQ analysis for a stated interval.
+[Demo measurements](../../REPRODUCING.md#rf-evidence-for-the-skyline-demo)
+
 ## Open the workbench in Group 05
 
 The Spring 2025 viewer can embed the workbench on demand. The panel runs

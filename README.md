@@ -31,6 +31,14 @@ Synthetic IQ with known truth ──────────────┴─�
 
 The December 9 skyline pilot produced 115 RF tracks with position fixes from one paired IQ window. Video offset and aircraft identification in the imagery are still provisional. The [Spring 2025 Group 05 dashboard](bench/group05/README.md#launch) is the active aircraft tracker.
 
+For the skyline demo, the professor asked to see **calibrated beamforming, a
+geometry-based RF ray trace, and the evidence behind each displayed aircraft**.
+The planned overlay will identify the receiver units and channels that decoded
+each reply and show per-channel SNR, estimated carrier frequency in Hz, and its
+standard deviation over a stated interval. The current viewer shows tracks.
+The real-array comparison, site ray trace and RF overlay are still to be
+completed. [Demo measurements](REPRODUCING.md#rf-evidence-for-the-skyline-demo)
+
 ## Get started
 
 Build and test with CMake ≥ 3.24 and a C++20 compiler. Python 3 runs scoring utilities. Node 22 is used for the browser demo. See [Team setup](SETUP.md) for platform details.

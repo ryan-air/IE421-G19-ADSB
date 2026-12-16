@@ -151,6 +151,17 @@ CRC validity alone does not establish correctness. No short original paired
 capture was available in the workspace or local capture locations inspected.
 The full external archive was not fetched.
 
+## Beamforming for the skyline demo
+
+Use the short real-clip procedure on a known-bearing calibration pass, then
+compare the individual channels, independent frame union, magnitude diversity
+and coherent beams on a separate evaluation pass. Retain receiver and channel
+IDs, per-channel and beam SNR, frequency estimates with their time window and
+spread, and corroboration for added decodes. A two-antenna phase result
+constrains the arriving direction. Use local 3D geometry for the separate RF
+ray trace and label paths as modeled unless the capture corroborates them.
+[Demo measurement plan](../../REPRODUCING.md#rf-evidence-for-the-skyline-demo)
+
 ## Provenance
 
 **Existing work reused.** Ryan Santosh's `core/tools/adsb_iqsynth.cpp` and

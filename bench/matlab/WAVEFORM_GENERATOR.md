@@ -72,6 +72,13 @@ loss from sample energy. It also exercises a synthetic ridge, coverage gaps,
 antenna mounting and a change in radio horizon. Field validation requires
 local elevations and independent measurements.
 
+For the requested site ray trace, use measured antenna locations and the
+aircraft's position with an explicit local terrain and structure model.
+Compare predicted path delays or directions with the calibrated IQ where
+the measurements support it. The generator's path annotations can serve as
+a controlled baseline for that comparison.
+[Demo measurements](../../REPRODUCING.md#rf-evidence-for-the-skyline-demo)
+
 ## Workbench scenario
 
 Start the [IQ workbench](../iq-gui/README.md) with `--matlab PATH` and

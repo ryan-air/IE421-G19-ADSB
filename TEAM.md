@@ -40,6 +40,10 @@ Start with [core RF tools](core/README.md#synthetic-iq-workstream-a-readme_updat
 
 - Verify skyline camera timestamps and geometry, establish independent labels, and score aircraft detection and track association. Philip has contributed to the RF replay pilot.
 - Use the staged **Spring 2025 Group 05 UI** for the demo. The decoded track feed is connected. Validated camera associations and RF overlays remain open. [Launch and provenance](bench/group05/README.md)
+- Coordinate the demo with Role 1. Use its calibrated beamforming comparison
+  and site RF ray trace alongside receiver and channel counts and identities,
+  SNR, carrier frequency estimates and standard deviation for the displayed
+  aircraft. [Demo measurements](REPRODUCING.md#rf-evidence-for-the-skyline-demo)
 - Maintain the [report](REPORT.md) and reproduction notes. Explore U55C vision acceleration once a labeled detector baseline exists.
 
 ### Shared

@@ -30,6 +30,10 @@ const publicDir = resolve(here, '..', 'public');
 
 const kPositionBit = 1; // UpdateMask.kPosition
 const kDeleteEntryBytes = 16;
+const replayWindowMs = 20_000;
+const checkpointIntervalMs = 1_000;
+// The dashboard normally renders its conflated table once per 100 ms.
+const catchupFrameMs = 150;
 
 export const defaultGatewayOptions = Object.freeze({
   listen: { host: '127.0.0.1', port: 8080 },
@@ -40,6 +44,7 @@ export const defaultGatewayOptions = Object.freeze({
   maxClients: 256,
   statusMs: 1000,
   trailPoints: 200,
+  replayHistory: false,
   clockHelper: null,
   coneCacheMs: 2000, // reuse an aircraft's probability cone this long (the Fall 2025 server: 3 s)
   collisionCacheMs: 2000, // reuse the /api/collisions/kalman result this long
@@ -71,6 +76,7 @@ export class Gateway {
   constructor(opts = {}) {
     this.opts = { ...defaultGatewayOptions, ...opts };
     this.clients = new Set();
+    this.checkpoints = [];
     this.seen = new Map(); // icao -> { first, last } wall ms (for the Fall 2025 API)
     this.trails = new Map(); // icao -> [{lat, lon, altitude, speed, track, seen, event_ms}]
     // Probability cones, computed per REST request (never per feed message):
@@ -167,8 +173,18 @@ export class Gateway {
 
   // ---- Feed side ----------------------------------------------------------
 
-  onFeedMessage(_seq, msg, r) {
+  onFeedMessage(seq, msg, r) {
     if (r !== ApplyResult.kUpdate && r !== ApplyResult.kDelete) return;
+    if (this.opts.replayHistory) {
+      const time = Number(msg.readBigUInt64LE(8) / 1_000_000n);
+      // The book replaces each wire buffer on update. These references retain
+      // the exact book at seq, including deletes, without copying stable tracks.
+      while (this.checkpoints.length && this.checkpoints[0].time < time - replayWindowMs) this.checkpoints.shift();
+      const last = this.checkpoints.at(-1);
+      if (!last || time >= last.time + checkpointIntervalMs) {
+        this.checkpoints.push({time, seq, tracks: Array.from(this.book.tracks.values())});
+      }
+    }
     const icao = msg.readUInt32LE(4);
     for (const c of this.clients) {
       if (c.needSnapshot) continue;
@@ -204,6 +220,7 @@ export class Gateway {
 
   // A new session cleared the book, or a snapshot replaced it.
   onBookReplaced(cleared) {
+    this.checkpoints.length = 0;
     const nowMs = Date.now();
     this.coneCache.clear();
     this.collisionCache.clear();
@@ -220,6 +237,9 @@ export class Gateway {
       }
     }
     for (const c of this.clients) {
+      clearTimeout(c.catchupTimer);
+      c.catchupTimer = null;
+      c.catchupEnd = 0;
       c.needSnapshot = true;
       c.dirty.clear();
     }
@@ -256,7 +276,7 @@ export class Gateway {
     const asOf = this.asOfSeq();
     let blocked = false;
     for (const c of this.clients) {
-      if (!c.ws.open) continue;
+      if (!c.ws.open || c.catchupTimer) continue;
       if (!c.needSnapshot && c.dirty.size === 0 && c.sentFlags === flags && c.sentSeq === asOf) continue;
       const overBuffer = c.ws.bufferedBytes > this.opts.highWater;
       const noCredit = c.window > 0 && c.sentFrames - c.ackedFrames >= c.window;
@@ -271,7 +291,20 @@ export class Gateway {
         continue;
       }
       c.stuckSince = 0;
-      this.sendTo(c, flags, asOf);
+      // Keep needSnapshot set during warm-up. Intervening live updates are
+      // captured by the final current snapshot, even if the feed has stopped.
+      const checkpoint = c.catchupEnd && !(flags & FrameFlags.kStale) &&
+        this.checkpoints.find(p => p.seq > c.sentSeq && p.seq <= c.catchupEnd && p.seq < asOf);
+      if (checkpoint) {
+        this.sendTo(c, 0, checkpoint.seq, checkpoint.tracks);
+        c.catchupTimer = setTimeout(() => {
+          c.catchupTimer = null;
+          this.scheduleFlush();
+        }, catchupFrameMs);
+      } else {
+        c.catchupEnd = 0;
+        this.sendTo(c, flags, asOf);
+      }
     }
     // A skipped client is retried when its socket drains, and also on a short
     // timer: 'drain' only fires if a write saw a full buffer, and the kernel
@@ -285,19 +318,19 @@ export class Gateway {
     }
   }
 
-  sendTo(c, flags, asOf) {
+  sendTo(c, flags, asOf, historicalTracks) {
     const parts = [null];
     let count = 0;
     let bytes = 0;
     const tracks = this.book.tracks;
     const snapshot = c.needSnapshot;
     if (snapshot) {
-      for (const u of tracks.values()) {
+      for (const u of historicalTracks ?? tracks.values()) {
         parts.push(kLenUpdate, u);
         count++;
         bytes += 2 + 72; // u16 length + TrackUpdate
       }
-      c.needSnapshot = false;
+      c.needSnapshot = Boolean(historicalTracks);
       c.dirty.clear();
       this.counters.snapshot_frames++;
     } else {
@@ -407,9 +440,13 @@ export class Gateway {
     if (!ws) return;
     // window > 0: flow control negotiated by the client's hello (see onClientMessage).
     const c = { ws, dirty: new Set(), needSnapshot: true, stuckSince: 0, sentFlags: -1, sentSeq: -1, window: 0, sentFrames: 0, ackedFrames: 0 };
+    c.catchupEnd = this.checkpoints.at(-1)?.seq ?? 0;
     this.clients.add(c);
     this.counters.clients_total++;
-    ws.on('close', () => this.clients.delete(c));
+    ws.on('close', () => {
+      clearTimeout(c.catchupTimer);
+      this.clients.delete(c);
+    });
     ws.on('drain', () => this.scheduleFlush());
     ws.on('message', (data, binary) => this.onClientMessage(c, data, binary));
     ws.sendText(JSON.stringify(this.status()));

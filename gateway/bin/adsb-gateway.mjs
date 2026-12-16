@@ -14,6 +14,7 @@ const usage = `usage: adsb-gateway [options]
   --retransmit HOST:PORT  retransmit server (default 127.0.0.1:41901)
   --snapshot HOST:PORT    snapshot server (default 127.0.0.1:41902)
   --listen HOST:PORT      HTTP + WebSocket address (default 127.0.0.1:8080)
+  --replay-history        warm up new connections with the last 20 event-time seconds of a replay
   --aircraft-types FILE   aircraft type lookup (default: data/aircraft-types-by-hex.json)
   --flush-ms N            batch WebSocket frames for N ms (default 0: send as soon as possible)
   --high-water BYTES      skip a client with more than this unsent (default 0: write a frame only
@@ -46,6 +47,7 @@ for (let i = 0; i < args.length; i++) {
     return args[++i];
   };
   switch (a) {
+    case '--replay-history': opt.replayHistory = true; break;
     case '--feed': opt.feed = parseEndpoint(val()); break;
     case '--interface': opt.interfaceHost = val(); break;
     case '--retransmit': opt.retransmit = parseEndpoint(val()); break;
@@ -109,6 +111,7 @@ const gw = new Gateway({
   ...(opt.stuckMs !== undefined && { stuckMs: opt.stuckMs }),
   ...(opt.maxClients !== undefined && { maxClients: opt.maxClients }),
   ...(opt.trailPoints !== undefined && { trailPoints: opt.trailPoints }),
+  replayHistory: opt.replayHistory ?? false,
   clockHelper,
   feedOptions,
 });

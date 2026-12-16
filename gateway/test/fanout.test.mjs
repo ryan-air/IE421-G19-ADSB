@@ -7,6 +7,7 @@ import { test } from 'node:test';
 
 import { FrameFlags, decodeFrame } from '../public/gateway_protocol.mjs';
 import { Gateway } from '../src/gateway.mjs';
+import { trackDelete, trackUpdate } from './helpers.mjs';
 import { sleep, waitFor } from './net_fixture.mjs';
 
 function stubClient(overrides = {}) {
@@ -85,5 +86,45 @@ test('a client out of credit is dropped after stuckMs even on a quiet feed', asy
   assert.equal(frames.length, 1);
   assert.equal(c.ws.open, false, 'terminated as stuck');
   assert.equal(g.counters.clients_dropped_stuck, 1);
+  clearTimeout(g.retryTimer);
+});
+
+test('a late replay connection warms only from recent same-session books before catching up', async () => {
+  const g = gateway({ replayHistory: true });
+  const apply = (seq, msg) => {
+    g.core.expected = seq + 1;
+    g.onFeedMessage(seq, msg, g.book.apply(msg));
+  };
+  for (let seq = 1; seq <= 25; seq++) {
+    apply(seq, trackUpdate({icao: 1, eventTs: seq * 1e9, alt: seq}));
+  }
+  assert.equal(g.checkpoints.length, 21);
+  const {c, frames} = stubClient({catchupEnd: 25, window: 1});
+  g.clients.add(c);
+  g.flush();
+  assert.equal(frames[0].asOfSeq, 5);
+  assert.equal(Buffer.from(frames[0].messages[0]).readInt32LE(32), 5);
+  apply(26, trackDelete(1, 50e9));
+  g.flush();
+  assert.equal(frames.length, 1, 'new input cannot bypass pacing');
+  await waitFor(() => !c.catchupTimer, 2000, 'historical frame pacing');
+  g.flush();
+  assert.equal(frames.length, 1, 'no unacknowledged credit');
+  g.onClientMessage(c, ack(1), true);
+  g.flush();
+  assert.equal(frames[1].asOfSeq, 26);
+  assert.deepEqual(frames[1].messages, []);
+  assert.equal(c.needSnapshot, false);
+
+  apply(27, trackUpdate({icao: 2, eventTs: 51e9}));
+  const late = stubClient({catchupEnd: 27});
+  g.clients.add(late.c);
+  g.flush();
+  assert.ok(late.c.catchupTimer);
+  g.onBookReplaced(true);
+  assert.equal(late.c.catchupTimer, null);
+  assert.equal(late.c.catchupEnd, 0);
+  assert.deepEqual(g.checkpoints, []);
+  g.clients.clear();
   clearTimeout(g.retryTimer);
 });

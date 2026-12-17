@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <map>
@@ -162,6 +163,53 @@ TEST(TrackEngine, DuplicatesAreDropped) {
   EXPECT_EQ(e->stats().duplicates, 1u);
   feed(*e, f, 15 * kSec, sink);  // legitimately repeated 5 s later: not a duplicate
   EXPECT_EQ(e->stats().duplicates, 1u);
+}
+
+TEST(TrackEngine, PartialMotionAcceptsOnlyTheFreshComponentOfALateVector) {
+  for (bool speed_first : {false, true}) {
+    auto engine = std::make_unique<TrackEngine>();
+    CollectSink sink;
+    modes::DecodedMsg m{};
+    m.df = 17;
+    m.icao = kIcao;
+    m.fields = speed_first ? modes::kFieldGroundSpeed : modes::kFieldTrack;
+    m.ground_speed_kt = 45;
+    m.track_deg = 350;
+    FrameMeta meta{};
+    meta.rx_ns = 10 * kSec;
+    engine->on_decoded(modes::DecodeStatus::kOk, m, meta, sink);
+    m.fields = modes::kFieldGroundSpeed | modes::kFieldTrack;
+    m.ground_speed_kt = 35;
+    m.track_deg = 12;
+    meta.rx_ns = 9 * kSec;
+    engine->on_decoded(modes::DecodeStatus::kOk, m, meta, sink);
+    ASSERT_FALSE(sink.updates.empty());
+    EXPECT_EQ(sink.updates.back().gs_dkt, speed_first ? 450 : 350);
+    EXPECT_EQ(sink.updates.back().track_cdeg, speed_first ? 1200 : 35000);
+  }
+}
+
+TEST(TrackEngine, PartialMotionOrderDoesNotChangeFinalVector) {
+  std::array<int, 3> order{0, 1, 2};
+  do {
+    auto engine = std::make_unique<TrackEngine>();
+    CollectSink sink;
+    for (int i : order) {
+      modes::DecodedMsg m{};
+      m.df = 17;
+      m.icao = kIcao;
+      m.fields = i == 1 ? modes::kFieldGroundSpeed : i == 2 ? modes::kFieldTrack
+                                                            : modes::kFieldGroundSpeed | modes::kFieldTrack;
+      m.ground_speed_kt = i == 1 ? 0 : 20;
+      m.track_deg = i == 2 ? 359 : 12;
+      FrameMeta meta{};
+      meta.rx_ns = static_cast<unsigned>(i + 1) * kSec;
+      engine->on_decoded(modes::DecodeStatus::kOk, m, meta, sink);
+    }
+    ASSERT_FALSE(sink.updates.empty());
+    EXPECT_EQ(sink.updates.back().gs_dkt, 0);
+    EXPECT_EQ(sink.updates.back().track_cdeg, 35900);
+  } while (std::next_permutation(order.begin(), order.end()));
 }
 
 TEST(TrackEngine, OutOfOrderFieldUpdatesAreIgnored) {

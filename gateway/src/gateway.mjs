@@ -24,6 +24,7 @@ import { ClockSync, LatencyHistogram, hrNs } from './clock.mjs';
 import { ApplyResult, Mode } from './feed.mjs';
 import { FeedClient } from './feed_client.mjs';
 import { ProbabilityCone, detectCollisionsFromCones, formatCollision } from './prediction.mjs';
+import { fitThreeModeTrack, turnPoints } from './turn_forecast.mjs';
 import { acceptUpgrade } from './websocket.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -33,6 +34,8 @@ const publicDir = resolve(here, '..', 'public');
 const kPositionBit = 1; // UpdateMask.kPosition
 const positionTimeoutNs = 15_000_000_000n;
 const fixMask = UpdateMask.kPosition | UpdateMask.kPositionRefresh;
+const kVelocityBits = UpdateMask.kGroundSpeed | UpdateMask.kTrack;
+const kTurnHorizon = 6;
 const kDeleteEntryBytes = 16;
 const replayWindowMs = 20_000;
 const checkpointIntervalMs = 1_000;
@@ -53,7 +56,9 @@ export const defaultGatewayOptions = Object.freeze({
   coneCacheMs: 2000, // reuse an aircraft's probability cone this long (the Fall 2025 server: 3 s)
   collisionCacheMs: 2000, // reuse the /api/collisions/kalman result this long
   predictionSliceMs: 4, // compute cones in slices of about this long, yielding to the feed in between
+  mapForecast: 'constant-velocity',
 });
+export const mapForecastModes = Object.freeze(['constant-velocity', 'shadow', 'turn-aware']);
 
 // The Fall 2025 server's history windows (archive/fall-2025/ads/server.js), in event time.
 const kConeHistoryMs = 120 * 60_000; // enriched: trails of the last 120 minutes
@@ -80,6 +85,7 @@ export class Gateway {
   constructor(opts = {}) {
     this.opts = { ...defaultGatewayOptions, ...opts };
     this.forecastObservations = new ForecastObservations();
+    if (!mapForecastModes.includes(this.opts.mapForecast)) throw new Error('Invalid map forecast mode');
     this.clients = new Set();
     this.checkpoints = [];
     // The map is a projection of the recovered book. Raw subscribers and
@@ -90,6 +96,9 @@ export class Gateway {
     this.nextMapExpiry = null;
     this.seen = new Map(); // icao -> { first, last } wall ms (for the Fall 2025 API)
     this.trails = new Map(); // icao -> [{lat, lon, altitude, speed, track, seen, event_ms}]
+    this.velocityTrails = new Map();
+    this.turnStats = { tested: 0, eligible: 0, invalid: 0, last_turn_ms: 0,
+      last_baseline_ms: 0, last_max_separation_m: 0 };
     // Probability cones, computed per REST request (never per feed message):
     // key -> {at (wall ms), cone}; and the last collision results.
     this.coneCache = new Map();
@@ -209,10 +218,14 @@ export class Gateway {
       const s = this.seen.get(icao);
       if (s) s.last = nowMs;
       else this.seen.set(icao, { first: nowMs, last: nowMs });
-      if (this.opts.trailPoints > 0 && msg.readUInt16LE(2) & kPositionBit) this.addTrailPoint(icao, msg, nowMs);
+      const mask = msg.readUInt16LE(2);
+      if (this.opts.trailPoints > 0 && mask & kPositionBit) this.addTrailPoint(icao, msg, nowMs);
+      if (this.opts.trailPoints > 0 && this.opts.mapForecast !== 'constant-velocity' &&
+          mask & (kVelocityBits | UpdateMask.kAirGround)) this.addVelocityPoint(icao, msg, mask);
     } else {
       this.seen.delete(icao);
       this.trails.delete(icao);
+      this.velocityTrails.delete(icao);
     }
     this.scheduleFlush();
   }
@@ -275,6 +288,21 @@ export class Gateway {
     if (t.length > this.opts.trailPoints) t.splice(0, t.length - this.opts.trailPoints);
   }
 
+  addVelocityPoint(icao, msg, mask) {
+    const speed = msg.readUInt16LE(36);
+    const track = msg.readUInt16LE(38);
+    if (msg[54] & TrackFlags.kOnGround || speed === 0xffff || track === 0xffff) {
+      this.velocityTrails.delete(icao);
+      return;
+    }
+    if (!(mask & kVelocityBits)) return;
+    const timestamp = Number(msg.readBigUInt64LE(8) / 1_000_000n);
+    let trail = this.velocityTrails.get(icao);
+    if (!trail) this.velocityTrails.set(icao, (trail = []));
+    trail.push({ timestamp, speed: speed / 10, track: track / 100 });
+    if (trail.length > this.opts.trailPoints) trail.splice(0, trail.length - this.opts.trailPoints);
+  }
+
   // A new session cleared the book, or a snapshot replaced it.
   onBookReplaced(cleared, snapshotTime = 0n) {
     const previousTracks = this.mapTracks;
@@ -297,6 +325,8 @@ export class Gateway {
     const nowMs = Date.now();
     this.coneCache.clear();
     this.collisionCache.clear();
+    // A snapshot does not preserve timestamps of individual velocity changes.
+    this.velocityTrails.clear();
     if (cleared) {
       this.seen.clear();
       this.trails.clear();
@@ -539,6 +569,7 @@ export class Gateway {
       subscriber: { ...st, expected: this.core.expected, known_next: this.core.knownNext, feed_dropped: this.feed.loss.dropped },
       fanout: { ...this.counters },
       prediction: { ...this.predictionStats, cached_cones: this.coneCache.size },
+      ...(this.opts.mapForecast !== 'constant-velocity' && { turn_forecast: { ...this.turnStats } }),
       latency_us: {
         feed_to_gateway: this.lat.feed_to_gateway.summary(),
         feed_to_ws: this.lat.feed_to_ws.summary(),
@@ -627,11 +658,11 @@ export class Gateway {
   // the event loop in between, so datagrams and WebSocket frames are not held
   // up for the whole computation (1,000 aircraft: about 40 ms).
 
-  async forEachSliced(items, fn) {
+  async forEachSliced(items, fn, checkEvery = 16) {
     let t = performance.now();
     for (let i = 0; i < items.length; i++) {
       fn(items[i]);
-      if ((i & 15) === 15 && performance.now() - t > this.opts.predictionSliceMs) {
+      if ((i + 1) % checkEvery === 0 && performance.now() - t > this.opts.predictionSliceMs) {
         await new Promise((r) => setImmediate(r));
         t = performance.now();
       }
@@ -714,10 +745,36 @@ export class Gateway {
     if (includeCones) {
       this.sweepCaches(Date.now());
       const nowMs = this.eventNowMs();
+      const shadow = this.opts.mapForecast === 'shadow';
+      const showTurn = this.opts.mapForecast === 'turn-aware' && predictionTime > 0 && predictionTime <= kTurnHorizon;
+      let baselineMs = 0;
+      let turnMs = 0;
+      let maxSeparation = 0;
       await this.forEachSliced(aircraft, (a) => {
+        const baselineStarted = shadow || showTurn ? performance.now() : 0;
         const cone = this.coneFor(a, predictionTime, confidenceLevel, nowMs, kConeHistoryMs, false);
         a.probabilityCone = cone ? cone.getPredictionPoints() : null;
-      });
+        if (shadow || showTurn) {
+          const short = shadow && predictionTime !== kTurnHorizon ?
+            this.coneFor(a, kTurnHorizon, confidenceLevel, nowMs, kConeHistoryMs, false) : cone;
+          const baseline = short === cone ? a.probabilityCone : short?.getPredictionPoints();
+          baselineMs += performance.now() - baselineStarted;
+          const turnStarted = performance.now();
+          const candidate = baseline && this.turnForecast(a, baseline, nowMs, confidenceLevel);
+          turnMs += performance.now() - turnStarted;
+          if (candidate) {
+            const { lat, lon } = candidate.at(-1);
+            const other = baseline.at(-1);
+            const longitude = ((lon - other.lon + 540) % 360) - 180;
+            const distance = 111120 * Math.hypot(lat - other.lat, longitude * Math.cos(lat * Math.PI / 180));
+            maxSeparation = Math.max(maxSeparation, distance);
+          }
+          if (candidate && showTurn) a.probabilityCone = candidate;
+        }
+      }, shadow || showTurn ? 1 : 16);
+      this.turnStats.last_baseline_ms = baselineMs;
+      this.turnStats.last_turn_ms = turnMs;
+      this.turnStats.last_max_separation_m = maxSeparation;
       this.predictionStats.last_cones_ms = performance.now() - t0;
     }
     if (includeTrails) for (const a of aircraft) a.trail = this.trails.get(Number.parseInt(a.hex, 16)) ?? [];
@@ -732,6 +789,21 @@ export class Gateway {
         withCones: aircraft.filter((a) => a.probabilityCone).length,
       },
     };
+  }
+
+  turnForecast(aircraft, baseline, nowMs, confidence) {
+    this.turnStats.tested++;
+    if (aircraft.on_ground) return null;
+    const icao = Number.parseInt(aircraft.hex, 16);
+    const fit = fitThreeModeTrack(this.history(icao, nowMs - 20_000), this.velocityTrails.get(icao) ?? [], nowMs);
+    if (!fit) return null;
+    const points = turnPoints(fit, baseline, nowMs, confidence);
+    if (points.some(({ lat, lon, radius }) => ![lat, lon, radius].every(Number.isFinite))) {
+      this.turnStats.invalid++;
+      return null;
+    }
+    this.turnStats.eligible++;
+    return points;
   }
 
   // /api/collisions/kalman?time_horizon=&confidence=: aircraft with a

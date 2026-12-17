@@ -172,6 +172,15 @@ export function canFitTurnTrack(positions, velocities, nowMs) {
 }
 
 export function fitTurnTrack(positions, velocities, nowMs, aircraft = {}) {
+  return fitTrack(positions, velocities, nowMs, aircraft);
+}
+
+// Fixed-noise three-mode model evaluated in the original gateway replay.
+export function fitThreeModeTrack(positions, velocities, nowMs) {
+  return fitTrack(positions, velocities, nowMs, null);
+}
+
+function fitTrack(positions, velocities, nowMs, aircraft) {
   const window = turnTrackWindow(positions, velocities, nowMs);
   if (!window) return null;
   const { origin, fixes, course, eastScale } = window;
@@ -180,15 +189,16 @@ export function fitTurnTrack(positions, velocities, nowMs, aircraft = {}) {
   const relativeNs = (timestamp) => Math.round((timestamp - baseMs) * 1e6);
   const observations = fixes.map(p =>
     [relativeNs(p.timestamp), 0, [(((p.lon - origin.lon + 540) % 360) - 180) * eastScale,
-      (p.lat - origin.lat) * metresPerDegree], observationVariance(p),
-      p.nic > 0 && p.sil > 0 ? 25 : 13.82]);
+      (p.lat - origin.lat) * metresPerDegree], aircraft ? observationVariance(p) : 144,
+      aircraft && (p.nic > 0 && p.sil > 0 ? 25 : 13.82)]);
   for (const v of course) {
     const { timestamp, speed, track } = v;
     const speedMS = speed * (1852 / 3600);
     observations.push([relativeNs(timestamp), 2, [speedMS * Math.sin(track * radians),
-      speedMS * Math.cos(track * radians)], observationVariance(v, true)]);
+      speedMS * Math.cos(track * radians)], aircraft ? observationVariance(v, true) : 2.25]);
   }
   observations.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (!aircraft) return { ...fitTurnFilter(relativeNs(origin.timestamp), observations), origin, eastScale, baseMs };
   const categoryNoise = ({ 0xA1: 12, 0xA5: 6, 0xA6: 25, 0xA7: 20 })[aircraft.emitterCategory];
   const registryNoise = ({ 'Rotary Wing': 20, 'Light Aircraft': 12 })[aircraft.dynamicsClass];
   const processNoise = categoryNoise ?? (aircraft.emitterCategory ? 9 : registryNoise ?? 9);

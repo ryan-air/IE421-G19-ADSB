@@ -285,7 +285,7 @@ if (bundled) {
       .map(file => 'bench/iq-gui/' + file),
     ...['beast_frames.py', 'iq-score.py', 'compare-iq.py', 'carrier-study.py']
       .map(file => 'core/scripts/' + file),
-    ...['clock', 'feed', 'feed_client', 'forecast_observations', 'gateway', 'prediction', 'websocket']
+    ...['clock', 'feed', 'feed_client', 'forecast_observations', 'gateway', 'prediction', 'turn_forecast', 'websocket']
       .map(file => 'gateway/src/' + file + '.mjs'),
     'gateway/public/gateway_protocol.mjs',
     'protocol/generated/feed_messages.mjs',

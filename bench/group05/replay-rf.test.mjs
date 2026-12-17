@@ -78,3 +78,18 @@ test('export direct paths at reply time without an orientation or a reflector', 
   assert.ok(Math.abs(ray.properties.distanceM - 100) < 1e-6);
   assert.ok(Math.abs(ray.properties.travelTimeUs - 100e6/299792458) < 1e-6);
 });
+
+test('recording export covers all aircraft and emits bounded modeled bounces with WGS84 coordinates', () => {
+  const installation = {...site, rx1:[45, 7, 100], calibration:null};
+  delete installation.inputs;
+  const track = {callsign:'X', fixes:[[0,45,7,200/.3048],[1,45,7,200/.3048]],
+    events:[{tick:6e6,payload:'event'}]};
+  const recording = {schema:'adsb-recording-rf-v1',clockHz:12e6,inputs:['x','y'],tracks:{A:track,B:track}};
+  const paths = directPaths(recording, installation, '*', true);
+  assert.deepEqual(paths.features.map(f => f.properties.icao), ['A','A','B','B']);
+  const bounce = paths.features[1];
+  const [lon,lat,height] = bounce.geometry.coordinates[1];
+  assert.ok(Math.abs(height-90)<1e-6 && Math.abs(lon-7)<1e-8 && Math.abs(lat-45)<1e-8);
+  assert.ok(Math.abs(bounce.properties.distanceM-120)<1e-6);
+  assert.throws(() => directPaths(recording, {...installation,inputs:['other']}, '*'), /IQ inputs/);
+});

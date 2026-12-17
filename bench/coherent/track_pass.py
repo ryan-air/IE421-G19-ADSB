@@ -1,5 +1,6 @@
 """Evaluate track-referenced receive phases on a paired 2.4 MS/s sc16q11 capture."""
 import argparse
+from bisect import bisect_left
 from collections import Counter, defaultdict
 import hashlib
 import json
@@ -38,13 +39,17 @@ def frames(path, origin=0):
 
 def near(index, event, tol=20):
     t, p, _ = event
-    return any(abs(t-q) <= tol for q in index.get(p, ()))
+    ticks = index.get(p, ())
+    i = bisect_left(ticks, t-tol)
+    return i < len(ticks) and ticks[i] <= t+tol
 
 
 def indexed(stream):
     result = defaultdict(list)
     for t, p, _ in stream:
         result[p].append(t)
+    for ticks in result.values():
+        ticks.sort()
     return result
 
 
@@ -84,7 +89,7 @@ def pulse_check(signal, relative_tick, payload):
     return False
 
 
-def tracks_from_union(tools, work, ab):
+def tracks_from_union(tools, work, ab, names_before=START):
     path = work / "ab.beast"
     write_beast(path, ab)
     rec, decoded = work / "ab.adsbrec", work / "ab.jsonl"
@@ -98,7 +103,7 @@ def tracks_from_union(tools, work, ab):
         t = row["t"] + zero
         if row.get("st") != "ok":
             continue
-        if row.get("cs") and t < START:
+        if row.get("cs") and t < names_before:
             names[row["icao"]] = row["cs"].strip()
         if row.get("pos") and "alt" in row and not row.get("ground"):
             lat, lon, _ = row["pos"]

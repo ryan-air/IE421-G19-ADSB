@@ -35,18 +35,42 @@ function ecef([latitude, longitude, height]) {
     (n * (1 - e2) + height) * Math.sin(lat)];
 }
 
+function enuAxes(site) {
+  const lat = site.rx1[0] * rad, lon = site.rx1[1] * rad;
+  return [[-Math.sin(lon), Math.cos(lon), 0],
+    [-Math.sin(lat) * Math.cos(lon), -Math.sin(lat) * Math.sin(lon), Math.cos(lat)],
+    [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)]];
+}
+
 function localVector(site, target) {
   const origin = ecef(site.rx1);
   const delta = ecef(target).map((v, i) => v - origin[i]);
-  const lat = site.rx1[0] * rad, lon = site.rx1[1] * rad;
-  return [dot(delta, [-Math.sin(lon), Math.cos(lon), 0]),
-    dot(delta, [-Math.sin(lat) * Math.cos(lon), -Math.sin(lat) * Math.sin(lon), Math.cos(lat)]),
-    dot(delta, [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)])];
+  return enuAxes(site).map(axis => dot(delta, axis));
+}
+
+// Convert the modeled specular point to WGS84 for geographic export.
+export function pointFromEnu(site, enu) {
+  const axes = enuAxes(site);
+  const [x,y,z] = ecef(site.rx1).map((v,i) =>
+    v + axes.reduce((sum, axis, j) => sum + enu[j] * axis[i], 0));
+  const e2 = 6.6943799901413165e-3, rho = Math.hypot(x,y);
+  let lat = Math.atan2(z, rho * (1-e2));
+  for (let i = 0; i < 6; i++) {
+    const n = 6378137 / Math.sqrt(1 - e2 * Math.sin(lat)**2);
+    lat = Math.atan2(z + e2 * n * Math.sin(lat), rho);
+  }
+  const height = rho*Math.cos(lat) + z*Math.sin(lat) - 6378137*Math.sqrt(1-e2*Math.sin(lat)**2);
+  return [lat / rad, Math.atan2(y,x) / rad, height];
 }
 
 export function pathAt(site, fixes, seconds) {
-  const i = fixes.findIndex(f => f[0] >= seconds);
-  if (i < 0) return null;
+  let i = 0, end = fixes.length;
+  while (i < end) {
+    const mid = Math.floor((i + end) / 2);
+    if (fixes[mid][0] < seconds) i = mid + 1;
+    else end = mid;
+  }
+  if (i === fixes.length) return null;
   const right = fixes[i], left = right[0] === seconds ? right : fixes[i - 1];
   if (!left || right[0] - left[0] > 5) return null;
   const f = right === left ? 0 : (seconds - left[0]) / (right[0] - left[0]);

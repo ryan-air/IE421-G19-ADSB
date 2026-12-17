@@ -6,6 +6,13 @@ existing magnitude combiner, and on a bank of complex sums. It retains the
 per-path events and emits a combined DF17 Beast candidate file. It is an
 offline experiment on short, continuous two-channel recordings.
 
+## Analyze a recording
+
+Use the [recording analysis workflow](RECORDINGS.md) for per-aircraft SNR on
+one continuous channel or a synchronized pair, baseline fitting across
+recordings, and modeled site paths. It accepts raw IQ or SigMF and discovers
+aircraft throughout the recording.
+
 ## Reproduce
 
 Requires Python 3, NumPy, and current C++20 tools. Measurements below used
@@ -16,9 +23,9 @@ Run from the root:
 run=$(mktemp -d /tmp/adsb-coherent.XXXXXX)
 python3 -m venv "$run/venv"
 source "$run/venv/bin/activate"
-python -m pip install numpy==2.5.5
+python -m pip install numpy==2.2.4 scipy==1.15.2
 cmake -S core -B "$run/core" -DADSB_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release
-cmake --build "$run/core" --target adsb-iqsynth adsb-demod -j 4
+cmake --build "$run/core" --target adsb-iqsynth adsb-demod adsb-beast-import adsb-decode -j 4
 python -m unittest discover -s bench/coherent -v
 python bench/coherent/run.py "$run/core/tools" "$run/results"
 ```

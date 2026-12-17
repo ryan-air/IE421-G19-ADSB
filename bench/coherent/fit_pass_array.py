@@ -104,16 +104,33 @@ def fit(u, phase, ids, length, flexible):
     return best, alternate, float(np.angle(z.sum()))
 
 
-def study(events, names, site, target, length):
+def study(events, names, site, target, length, validation=None, include_quarter=True):
     counts = Counter(e[0] for e in events)
     eligible = [e for e in events if counts[e[0]] >= 8]
+    if validation is not None:
+        if target is not None:
+            raise ValueError("choose a held-out recording or a named aircraft")
+        test_counts = Counter(e[0] for e in validation)
+        held = [e for e in validation if test_counts[e[0]] >= 8]
+        test_ids = {e[0] for e in held}
+        eligible = [e for e in eligible if e[0] not in test_ids]
+        test = np.arange(len(eligible) + len(held)) >= len(eligible)
+        eligible.extend(held)
+    else:
+        keys = sorted({e[0] for e in eligible})
+        if target:
+            if target not in keys:
+                raise ValueError("requested holdout has fewer than eight usable replies")
+            test_ids = {key for key in keys if key == target or (include_quarter and int(key,16)%4 == 0)}
+        else:
+            # Choose by identity alone. Keep a test aircraft even in small fleets.
+            test_ids = set(keys[::4])
+        test = np.array([e[0] in test_ids for e in eligible], dtype=bool)
     ids = np.array([e[0] for e in eligible])
-    if target not in ids:
-        raise ValueError("demo holdout has fewer than eight usable replies")
+    if not test.any():
+        raise ValueError("need a held-out aircraft with at least eight usable replies")
     u = directions(site["rx1"], np.array([e[1] for e in eligible]), site["baroToEllipsoidOffsetM"])
     phase = np.radians([e[2] for e in eligible])
-    # The named demo and a deterministic 1-in-4 ICAO split never enter the search.
-    test = np.array([key == target or int(key,16)%4 == 0 for key in ids])
     if len(set(ids[~test])) < 2:
         raise ValueError("need multiple training aircraft")
     report = {"trainAircraft":len(set(ids[~test])), "testAircraft":len(set(ids[test])),

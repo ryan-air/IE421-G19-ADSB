@@ -16,16 +16,20 @@ GAP = 19
 GUARD = 320
 
 
-def burst_snr(samples, reference):
+def burst_snr(samples, reference, guard_samples=GUARD, burst_samples=BURST):
     """Return dB above a local complex noise floor, or None for an unreliable guard."""
-    guard = samples[:GUARD]
+    guard = samples[:guard_samples]
     power = np.abs(guard) ** 2
     blocks = np.median(power.reshape(4, -1), axis=1) / np.log(2)
+    if not np.isfinite(reference) or reference <= 0:
+        return None
     if np.any(blocks < reference / 2) or np.any(blocks > 2 * reference):
         return None
     floor = float(np.median(power) / np.log(2))
-    excess = float(np.mean(abs(samples[-BURST:]) ** 2)) / floor - 1
-    return round(10 * math.log10(excess), 2) if excess > 0 else None
+    if not math.isfinite(floor) or floor <= 0:
+        return None
+    excess = float(np.mean(abs(samples[-burst_samples:]) ** 2)) / floor - 1
+    return round(10 * math.log10(excess), 2) if math.isfinite(excess) and excess > 0 else None
 
 
 def measure_event(raw, sample, delay, floors, phase, beam_floor):

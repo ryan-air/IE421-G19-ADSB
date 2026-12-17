@@ -1,0 +1,129 @@
+# Recording-level RF analysis
+
+Start with one continuous complex-IQ stream per receiver channel. The analyzer
+decodes the recording with bit repair disabled and reports the individual-channel
+DF17 union for every aircraft, including arrivals after the beginning of the
+file. Quiet single-channel recordings produce an empty track map. Site data
+is optional for SNR and relative phase.
+
+## Measure individual channels and a steered sum
+
+Build the receiver tools once. Use Python 3 with NumPy. Orientation fitting
+also uses SciPy. The commands below run from the repository root.
+
+```sh
+cmake -S core -B core/build/release -DCMAKE_BUILD_TYPE=Release
+cmake --build core/build/release --target adsb-demod adsb-beast-import adsb-decode
+tools=core/build/release/tools
+python3 bench/coherent/analyze_recording.py A.sigmf-meta --rx2 B.sigmf-meta \
+  --tools "$tools" --output pair.json
+python3 bench/coherent/analyze_recording.py A.sigmf-meta --tools "$tools" --output single.json
+python3 bench/coherent/analyze_recording.py A.dat --rx2 B.dat --format sc16q11 --rate 2400000 \
+  --tools "$tools" --output raw-pair.json
+```
+
+SigMF inputs supply their own datatype and rate. Each input must contain one
+continuous, headerless channel and use its sibling data file. Raw inputs use
+the command's common format and rate. Supported raw formats are cu8, cs8,
+cs16, sc16q11 and cf32. Rates follow the demodulator's 1.9–100 MS/s range.
+The two channels may have different lengths and must share the same sample
+rate. Paired reports score their common time span. IQ is memory-mapped.
+Decoded frames, fixes and the output report occupy memory proportional to
+the traffic in the recording.
+
+The analyzer estimates RX2's integer delay from payloads decoded exactly once
+in each stream. It requires 12 shared anchors and checks timing residuals in
+four successive groups. For known synchronous sample starts, pass
+`--rx2-delay-samples 0`. Positive delay means the signal occurs later in
+RX2. A supplied delay is checked against available unique anchors. Split at
+gaps, clock resets or changing delays. A constant-delay check requires
+representative traffic throughout the interval and cannot establish timing
+during silent gaps. Single-channel analysis is also available for independent
+receivers. Each report records ordered IQ hashes, decoder hash, sample format,
+rate, sample counts, timing source, and the number of timing anchors.
+
+In `tracks[ICAO].events`, `tick` is the aligned 12 MHz radio time and
+`decodedChannels` lists the independent decodes. `channelSnrDb` is in input
+order. Each 120 µs frame is compared with a guard of approximately 133 µs
+ending 8 µs before the frame. The four guard blocks must each agree within a
+factor of two with the preceding noise reference. The reference uses at most
+4,096 samples from up to one previous second and refreshes every 10 ms. A
+positive noise-subtracted frame power gives the SNR estimate. Concurrent
+traffic can contribute energy. Missing reference, truncated buffers or
+unusable guards produce nulls.
+
+A track needs three earlier, shared phase pilots at least 1 ms old within the
+preceding 12 s, with at least 10 dB on both channels. The circular mean must
+have magnitude at least 0.6. The prior phase and noise-scaled channel weights
+are applied to the current event, and the beam noise floor is estimated
+after combining. The report records measured phase, applied RX2 phase and
+beam SNR independently of channel decoding. These measurements score bursts
+already found in the individual-channel union. Use the [beam scan](README.md)
+to test additional decodes on combined IQ.
+
+## Validate orientation on unseen aircraft or another recording
+
+```sh
+python3 bench/coherent/fit_recording.py pair.json installation.json fit.json --spacing-m 2.5
+python3 bench/coherent/fit_recording.py pair.json installation.json transfer.json \
+  --spacing-m 2.5 --validation another-pair.json
+```
+
+Supply the approximate spacing for this installation. The site object contains
+`rx1` as [latitude degrees, longitude degrees, WGS84 ellipsoid height meters],
+`baroToEllipsoidOffsetM` as the correction added to aircraft barometric
+altitude in meters, and `source` describing the geometry and datum. An
+installation profile can be reused across captures of the same site, wiring,
+tuning and phase reference. If the profile includes `inputs`, both raw IQ
+hashes must match the recording in order.
+
+Fits use quality-gated shared bursts with interpolated airborne fixes at most
+five seconds apart and eight eligible replies per aircraft. By default every
+fourth eligible ICAO in sorted order is held out. Specify `--holdout ICAO` to
+reserve one named aircraft. With `--validation`, the second capture supplies
+all scored tracks, and those aircraft are excluded from training. Reuse of
+either raw IQ hash across the split is rejected. Use genuinely disjoint RF
+intervals. The CLI cannot identify common samples inside differently cut
+files. At least two training aircraft and one validation aircraft must qualify.
+
+The level and free-tilt fits each use one frozen hardware offset. Their
+held-out wrapped phase errors can be compared to the training-only
+constant-phase control. A hardware retune or changed cable can invalidate
+transfer. The reported errors are phase errors in degrees. Interpreting
+absolute bearing requires an independent geometry check and resolving spatial
+aliases.
+
+## Export propagation paths
+
+```sh
+node bench/coherent/export_pass_paths.mjs pair.json installation.json '*' paths.geojson
+node bench/coherent/export_pass_paths.mjs pair.json installation.json ICAO paths.geojson --reflections
+```
+
+Use a six-digit aircraft address or quote the wildcard for all tracks. Each
+positioned event produces a direct GeoJSON line with range, travel time and
+site look angles. Events without bracketing fixes increment `missingFixes`.
+For optional single-bounce paths, supply the height and bounds of a documented
+horizontal reflecting surface in the local east/north/up frame as described
+in the [site field reference](TRACK_PASS.md#survey-input-for-bearings-and-paths).
+Only specular points inside its bounds generate reflected features. Exports
+contain precise site and aircraft coordinates. All ray lengths and delays
+are geometric model outputs.
+
+## Checks on recorded IQ
+
+The analyzer covered 1,629 union events from 89 aircraft on a ten-second
+December 8 cf32 SigMF pair, with 398 usable beam SNR estimates. The RX1-only
+run covered 1,267 events from 76 aircraft. On a 104-second December 9
+sc16q11 pair it covered 26,525 union events from 185 aircraft, with 5,438
+usable beam estimates. Of those 26,525 events, 23,016 had bracketed fixes
+for direct-path export.
+
+For a separate-file transfer check within the December 9 installation, the
+104-second pair provided 27 training aircraft. An earlier, disjoint 20-second
+excerpt provided 19 held-out aircraft and 569 scored bursts. With the common
+site point and approximate 3.048 m spacing, median aircraft-level phase
+errors were 38.2° for the level fit, 71.0° for the flexible fit, and 80.6°
+for the constant-phase control. This retrospective result uses one installation
+and session. The [different aircraft split](TRACK_PASS.md#inferring-the-rx1-to-rx2-direction-from-aircraft)
+illustrates how the outcome changes with validation coverage.

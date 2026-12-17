@@ -41,6 +41,10 @@ The supplied site point supports modeled direct paths to all six beam additions.
 The local reflector geometry remains unknown. Carrier statistics for this pass remain open.
 [Beamforming replay](bench/group05/README.md#beamforming-replay) · [Demo measurements](REPRODUCING.md#rf-evidence-for-the-skyline-demo)
 
+For other captures, the [offline RF analysis workflow](bench/coherent/RECORDINGS.md)
+measures every decoded DF17 aircraft from one or two channels. One recording
+report supplies the SNR observations, held-out baseline checks and site paths.
+
 ## Get started
 
 Build and test with CMake ≥ 3.24 and a C++20 compiler. Python 3 runs scoring utilities. Node 22 is used for the browser demo. See [Team setup](SETUP.md) for platform details.

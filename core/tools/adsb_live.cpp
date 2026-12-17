@@ -31,6 +31,7 @@
 // Stop with Ctrl-C (or --duration): queues drain, the recording gets its
 // footer, and final counters are printed.
 
+#include "adsb/feed/forecast_observations.hpp"
 #include <algorithm>
 #include <atomic>
 #include <csignal>
@@ -70,6 +71,7 @@ void on_signal(int) { g_stop.store(true); }
                "  --port PORT           Beast output port (default 30005)\n"
                "  --record FILE         also record every frame to an .adsbrec file\n"
                "  --duration SECONDS    stop after this long (default: run until Ctrl-C)\n"
+               "  --receiver-height-m M receiver height in metres for geometry (default 0)\n"
                "  --receiver LAT,LON    receiver position (surface positions, recording header)\n"
                "  --stats-every SECONDS print counters this often (default 10, 0 = only at the end)\n"
                "  --busy-poll           spin on the socket instead of poll() (lowest latency, uses a core)\n"
@@ -187,6 +189,7 @@ struct CountingSink {
   FeedPublisher* pub = nullptr;            // --publish
   adsb::feed::ConflatedFeed* conf = nullptr;  // --conflate
   std::uint64_t updates = 0, deletes = 0, positions = 0;
+  adsb::feed::ForecastObservations forecast{};
   void on_update(const adsb::protocol::TrackUpdate& u) {
     ++updates;
     if (u.update_mask & adsb::protocol::update_mask::kPosition) ++positions;
@@ -218,6 +221,8 @@ int main(int argc, char** argv) {
   bool iq_rate_given = false, iq_speed_given = false;
   adsb::ingest::FakeRtlOptions fake_opt;
   adsb::state::EngineConfig eng_cfg;
+  int receiver_height_m = 0;
+  bool has_receiver_height = false;
   std::string record_path;
   double duration_s = 0, stats_every_s = 10;
   bool quiet = false;
@@ -338,6 +343,14 @@ int main(int argc, char** argv) {
       if (w < 1 || w > 1'000'000) usage(1);
       arb_cfg.window_ns = static_cast<std::uint64_t>(w) * 1000;
       window_given = true;
+    }
+    else if (a == "--receiver-height-m") {
+      const auto text = val();
+      char* end = nullptr;
+      const long height = std::strtol(text.c_str(), &end, 10);
+      if (text.empty() || *end != '\0' || height < -1000 || height > 10000) usage(1);
+      receiver_height_m = static_cast<int>(height);
+      has_receiver_height = true;
     }
     else if (a == "--receiver") {
       const std::string v = val();
@@ -521,6 +534,7 @@ int main(int argc, char** argv) {
     info.source = iq_mode ? "adsb-demod" : "readsb-beast";
     info.start_wall_ns = adsb::wall_ns();
     info.has_receiver_position = eng_cfg.has_receiver;
+    info.receiver_alt_m = receiver_height_m;
     info.receiver_lat = eng_cfg.receiver_lat;
     info.receiver_lon = eng_cfg.receiver_lon;
     std::string err;
@@ -702,6 +716,7 @@ int main(int argc, char** argv) {
     adsb::set_current_thread_name("adsb-state");
     if (cpu_state >= 0) adsb::pin_current_thread(cpu_state);
     CountingSink sink{&shared, pub.get(), conf};
+    sink.forecast.configure(session_id, eng_cfg.has_receiver && has_receiver_height, eng_cfg.receiver_lat, eng_cfg.receiver_lon, receiver_height_m);
     auto publish = [&](std::uint64_t bad) {
       shared.tracks.store(engine->track_count(), std::memory_order_relaxed);
       shared.updates.store(sink.updates, std::memory_order_relaxed);

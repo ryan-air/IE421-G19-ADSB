@@ -1,63 +1,127 @@
-// Usage: node core/bench/score_endpoint_probability.mjs capture-rx1.jsonl [...]
+// Score fixed event-time cutoffs with future decoded references. Use one RX
+// per capture and run calibration and held-out recordings separately.
 import { createReadStream } from 'node:fs';
 import { basename } from 'node:path';
 import { createInterface } from 'node:readline';
 import { courseCohort, radiusM, sixSecondForecasts } from '../../gateway/src/six_second_forecast.mjs';
+import { airborneOutlook, surfacePath, verticalState } from '../../gateway/src/flight_models.mjs';
+
+function targetState(t, timestamp) {
+  const valid = (t.alt !== undefined ? 1 : 0) | (t.baro !== undefined ? 2 : 0) |
+    (t.hdg !== undefined ? 4 : 0) | (t.ap !== undefined ? 8 : 0);
+  return { timestamp, valid, altFt: t.alt, heading: t.hdg, qnh: t.baro,
+    ap: t.ap, hold: t.hold, vnav: t.vnav, approach: t.app, lnav: t.lnav, fms: t.fms };
+}
 
 async function readTracks(path) {
-  const tracks = new Map();
+  const tracks = new Map(), segments = [];
   for await (const line of createInterface({ input: createReadStream(path), crlfDelay: Infinity })) {
     const r = JSON.parse(line);
-    if (r.df !== 17 || r.st !== 'ok' || r.ground || !r.icao) continue;
-    if (!tracks.has(r.icao)) tracks.set(r.icao, { positions: [], velocities: [] });
-    const { positions, velocities } = tracks.get(r.icao);
+    if (r.df !== 17 || r.st !== 'ok' || !r.icao || r.fixed_bit !== undefined) continue;
     const timestamp = Math.floor(r.t * 1000);
-    if (r.pos?.[2] === 'global' && Number.isFinite(r.alt)) {
-      positions.push({ timestamp, lat: r.pos[0], lon: r.pos[1], altitude: r.alt });
-    } else if (r.tc === 19 && [1, 2].includes(r.sub) && Number.isFinite(r.gs) && Number.isFinite(r.trk)) {
-      velocities.push({ timestamp, speed: Math.round(r.gs * 10) / 10, track: Math.round(r.trk * 100) / 100 });
+    let track = tracks.get(r.icao);
+    if (!track) tracks.set(r.icao, track = {});
+    if (r.op) track.version = r.op.version;
+    if (r.op || r.tgt) Object.assign(track, { nac: (r.op ?? r.tgt).nacp, sil: (r.op ?? r.tgt).sil });
+    if (r.cat) track.category = parseInt(r.cat, 16);
+    let ground = track.segment?.ground ?? false;
+    if (r.ground !== undefined) ground = Boolean(r.ground);
+    if (r.pos) ground = r.tc >= 5 && r.tc <= 8;
+    if (!track.segment || ground !== track.segment.ground) {
+      track.segment = { ground, positions: [], velocities: [], reports: [], intents: [], alerts: [] };
+      segments.push(track.segment);
+    }
+    const s = track.segment;
+    if (r.tgt) s.intents.push(targetState(r.tgt, timestamp));
+    if (r.emerg !== undefined || r.active_ra !== undefined)
+      s.alerts.push({timestamp, emergency: r.emerg, active: r.active_ra});
+    if (r.pos && (ground || (r.pos[2] === 'global' && Number.isFinite(r.alt)))) {
+      s.positions.push({ timestamp, lat: r.pos[0], lon: r.pos[1], altitude: r.alt,
+        altitudeReference: r.gnss ? 'gnss' : 'barometric', emitterCategory: track.category,
+        adsb_version: track.version, nac_p: track.nac, nic: r.nic, sil: track.sil, nuc_p: r.nuc });
+    }
+    if (r.tc === 19 && r.sub >= 1 && r.sub <= 4) {
+      s.reports.push({ timestamp, hasRate: Number.isFinite(r.vr), vr: r.vr, vrGnss: r.vr_gnss,
+        hasDiff: Number.isFinite(r.gnss_diff), diffFt: r.gnss_diff });
+    }
+    if (((r.tc === 19 && [1,2].includes(r.sub)) || (ground && r.tc >= 5 && r.tc <= 8)) &&
+        Number.isFinite(r.gs) && (Number.isFinite(r.trk) || r.gs === 0)) {
+      // Older archived JSONLs retain the original Mode S payload.
+      const nacv = r.velocity_accuracy ?? ((parseInt(r.hex.slice(10,12),16) >> 3) & 7);
+      s.velocities.push({ timestamp, speed: r.gs, track: r.trk ?? 0, nacv, adsb_version: track.version });
     }
   }
-  return tracks;
+  return segments;
 }
 
-function score({ positions, velocities }, totals) {
-  // Take the first reference fix in each 32 s block, at least 26 s into the
-  // clip. The exact target time sets the cutoff; its position is withheld.
-  let previousBlock = -1;
-  for (const target of positions) {
-    const block = Math.floor(target.timestamp / 32_000);
-    if (block === previousBlock || target.timestamp < 26_000) continue;
-    previousBlock = block;
-    const now = target.timestamp - 6000;
-    const inWindow = r => r.timestamp <= now && r.timestamp >= now - 20_000;
-    const fixes = positions.filter(inWindow);
-    const motions = velocities.filter(inWindow);
-    const cohort = courseCohort(fixes, motions, now);
-    if (!cohort) continue;
-    const aircraft = { ...fixes.at(-1), ...motions.at(-1) };
-    const paths = sixSecondForecasts({ aircraft, positions: fixes, velocities: motions }, now);
-    paths.forEach((path, i) => {
-      if (!path) return;
-      const endpoint = path.at(-1);
-      const deltaLon = ((endpoint.lon - target.lon + 540) % 360) - 180;
-      const errorM = 60 * 1852 * Math.hypot(endpoint.lat - target.lat,
-        deltaLon * Math.cos(target.lat * Math.PI / 180));
-      if (!Number.isFinite(errorM)) throw new Error('Nonfinite endpoint');
-      totals[cohort][i][0] += Number(errorM <= radiusM);
-      totals[cohort][i][1]++;
-    });
+function errorM(p, q) {
+  return 60*1852*Math.hypot(p.lat-q.lat, (((p.lon-q.lon+540)%360)-180)*Math.cos(q.lat*Math.PI/180));
+}
+
+function score(segment, totals, samples) {
+  for (const horizon of segment.ground ? [6] : [6, 300]) {
+    let previousBlock = -1;
+    for (const target of segment.positions) {
+      const block = Math.floor(target.timestamp / 32000);
+      const now = target.timestamp - horizon * 1000;
+      if (block === previousBlock || now < 20000) continue;
+      previousBlock = block;
+      const inWindow = r => r.timestamp <= now && r.timestamp >= now - 20000;
+      const positions = segment.positions.filter(inWindow), velocities = segment.velocities.filter(inWindow);
+      const last = positions.at(-1);
+      if (!last || now-last.timestamp > 4000) continue;
+      const verticalReports = segment.reports.filter(inWindow), intents = segment.intents.filter(inWindow);
+      const alerts = segment.alerts.filter(inWindow);
+      const emergency = alerts.findLast(x => x.emergency !== undefined);
+      const advisory = alerts.findLast(x => x.active !== undefined);
+      const aircraft = { ...last, speed: velocities.at(-1)?.speed, gs: velocities.at(-1)?.speed,
+        track: velocities.at(-1)?.track, on_ground: segment.ground, observation: { intent: intents.at(-1),
+          motion: verticalReports.at(-1), emergency: emergency && {...emergency,code:emergency.emergency}, advisory } };
+      const entry = { aircraft, positions, velocities, verticalReports, intents };
+      if (segment.ground) {
+        const path = surfacePath(entry, now);
+        if (path) samples.surface.push(errorM(path.at(-1),target));
+        continue;
+      }
+      const cohort = courseCohort(positions, velocities, now);
+      if (!cohort) continue;
+      const vertical = verticalState(entry, now);
+      const paths = sixSecondForecasts(entry, now, vertical);
+      if (horizon === 6) {
+        paths.forEach((path,i) => {
+          if (!path) return;
+          const error = errorM(path.at(-1),target);
+          totals[cohort][i][0] += Number(error <= radiusM);
+          totals[cohort][i][1]++;
+        });
+      } else {
+        const p = airborneOutlook(entry,now,vertical,paths);
+        samples.long.push(errorM(p,target));
+        if (p.altitudeReference === target.altitudeReference) {
+          samples.height.push(Math.abs(p.altitude-target.altitude));
+          samples.linear.push(Math.abs(vertical.altitude+300*vertical.rateFps-target.altitude));
+          if (p.capture) samples.captures++;
+        }
+      }
+    }
   }
 }
 
-const empty = () => ({ lower: [[0, 0], [0, 0]], higher: [[0, 0], [0, 0]] });
+const empty = () => ({ lower: [[0,0],[0,0]], higher: [[0,0],[0,0]] });
+const samples = { surface: [], long: [], height: [], linear: [], captures: 0 };
 const pooled = empty();
 for (const path of process.argv.slice(2)) {
   const totals = empty();
-  for (const track of (await readTracks(path)).values()) score(track, totals);
+  for (const track of await readTracks(path)) score(track,totals,samples);
   console.log(basename(path), JSON.stringify(totals));
   for (const cohort of Object.keys(totals)) {
-    totals[cohort].forEach((counts, model) => counts.forEach((n, i) => pooled[cohort][model][i] += n));
+    totals[cohort].forEach((counts,model) => counts.forEach((n,i) => pooled[cohort][model][i] += n));
   }
 }
 console.log('pooled', JSON.stringify(pooled));
+for (const [name, values] of Object.entries(samples)) {
+  if (!Array.isArray(values)) { console.log(name, values); continue; }
+  values.sort((a,b) => a-b);
+  console.log(name, JSON.stringify({n: values.length, median: values[Math.floor(values.length*.5)],
+    p95: values[Math.ceil(values.length*.95)-1]}));
+}

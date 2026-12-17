@@ -200,6 +200,8 @@ struct DecodedMsg {
   bool airspeed_true = false;     // true: TAS; false: IAS
   float heading_deg = 0.0f;       // magnetic heading, [0, 360)
   std::int32_t vertical_rate_fpm = 0;
+  std::uint8_t velocity_accuracy = 0;  // TC 19 ME 11-13, version-dependent
+  bool active_ra = false;              // TC 28/2 active and not terminated
   bool vertical_rate_gnss = false;
   std::int32_t gnss_baro_diff_ft = 0;
 

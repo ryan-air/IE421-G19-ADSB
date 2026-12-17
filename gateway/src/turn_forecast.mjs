@@ -1,9 +1,25 @@
-// Horizontal three-mode interacting multiple-model filter used in the six-second
-// research replay. State in each mode is [east, north, east velocity, north velocity].
+// Horizontal interacting multiple-model filter. Each mode tracks east and north
+// position and velocity. The original three-mode replay remains reproducible.
 const metresPerDegree = 60 * 1852;
 const radians = Math.PI / 180;
-const rates = [0, -2 * radians, 2 * radians];
-const transition = [[.998, .001, .001], [.035, .965, 0], [.035, 0, .965]];
+const rates = [0, -2 * radians, 2 * radians, 0];
+const transition = [[.996, .001, .001, .002], [.035, .964, 0, .001],
+  [.035, 0, .964, .001], [.06, .001, .001, .938]];
+const legacyTransition = [[.998,.001,.001],[.035,.965,0],[.035,0,.965]];
+const position95 = [0, 18520, 7408, 3704, 1852, 926, 555.6, 185.2, 92.6, 30, 10, 3];
+const legacy95 = [0, 18520, 9260, 1852, 926, 463, 185.2, 92.6, 10, 3];
+const velocity95 = [0, 10, 3, 1, 0.3];
+
+export function observationVariance(sample, velocity = false) {
+  if (velocity && sample.windDerived) return 25;
+  const version = sample.adsb_version;
+  const modern = version === 1 || version === 2;
+  let bound;
+  if (velocity && (modern || version === 0)) bound = velocity95[sample.nacv];
+  if (!velocity && modern) bound = position95[sample.nac_p];
+  if (!velocity && version === 0) bound = legacy95[sample.nuc_p];
+  return bound ? Math.max(velocity ? .25 : 9, (bound / 2.44775) ** 2) : velocity ? 2.25 : 144;
+}
 const dimensions = [0, 1, 2, 3];
 const halfSecondNs = 500_000_000;
 
@@ -18,18 +34,20 @@ function dotColumn(row, right, j) {
 
 function mix(modes) {
   return modes.map((_, to) => {
-    const incoming = modes.map(({ weight }, from) => weight * transition[from][to]);
+    if (modes.length === 1) return modes[0];
+    const probabilities = modes.length === 3 ? legacyTransition : transition;
+    const incoming = modes.map(({ weight }, from) => weight * probabilities[from][to]);
     const weight = incoming.reduce((sum, value) => sum + value, 0);
     const shares = incoming.map((value) => value / weight);
     const state = dimensions.map((i) => dot(shares, modes.map((mode) => mode.state[i])));
     const cov = matrix((i, j) => modes.reduce((sum, mode, from) =>
       sum + shares[from] * (mode.cov[i][j] +
         (mode.state[i] - state[i]) * (mode.state[j] - state[j])), 0));
-    return { state, cov, weight };
+    return { ...modes[to], state, cov, weight };
   });
 }
 
-function propagate(mode, rate, dt) {
+function propagate(mode, rate, dt, accelerating) {
   const angle = rate * dt;
   const c = Math.cos(angle);
   const s = Math.sin(angle);
@@ -38,10 +56,16 @@ function propagate(mode, rate, dt) {
   const motion = [[1, 0, along, -across], [0, 1, across, along], [0, 0, c, -s], [0, 0, s, c]];
   const moved = matrix((i, j) => dotColumn(motion[i], mode.cov, j));
   const noise = [[dt ** 3 / 3, dt ** 2 / 2], [dt ** 2 / 2, dt]];
+  const state = motion.map((row) => dot(row, mode.state));
+  if (accelerating) {
+    for (let i = 0; i < 2; i++) {
+      state[i] += mode.acceleration[i] * dt * dt / 2;
+      state[i + 2] += mode.acceleration[i] * dt;
+    }
+  }
   return {
-    ...mode,
-    state: motion.map((row) => dot(row, mode.state)),
-    cov: matrix((i, j) => dot(moved[i], motion[j]) + (i % 2 === j % 2 ? 9 * noise[i >> 1][j >> 1] : 0)),
+    ...mode, state,
+    cov: matrix((i, j) => dot(moved[i], motion[j]) + (i % 2 === j % 2 ? mode.processNoise * noise[i >> 1][j >> 1] : 0)),
   };
 }
 
@@ -49,15 +73,15 @@ function advance(modes, start, end) {
   while (start < end) {
     const boundary = Math.min(end, (Math.floor(start / halfSecondNs) + 1) * halfSecondNs);
     if (start % halfSecondNs === 0) modes = mix(modes);
-    modes = modes.map((mode, i) => propagate(mode, rates[i], (boundary - start) / 1e9));
+    modes = modes.map((mode, i) => propagate(mode, rates[i], (boundary - start) / 1e9, i === 3));
     start = boundary;
   }
   return modes;
 }
 
-function observe(modes, offset, value) {
-  const noise = offset === 0 ? 144 : 2.25;
-  const next = modes.map(({ state, cov, weight }) => {
+function observe(modes, offset, value, noise, gate) {
+  const next = modes.map(mode => {
+    const { state, cov, weight } = mode;
     const a = cov[offset][offset] + noise;
     const b = cov[offset][offset + 1];
     const c = cov[offset + 1][offset];
@@ -69,25 +93,42 @@ function observe(modes, offset, value) {
     const gain = cov.map((row) => [(d * row[offset] - c * row[offset + 1]) / det,
       (a * row[offset + 1] - b * row[offset]) / det]);
     return {
+      ...mode, nis: dot(innovation, solved),
       state: state.map((x, i) => x + dot(gain[i], innovation)),
       cov: matrix((i, j) => cov[i][j] - gain[i][0] * cov[offset][j] - gain[i][1] * cov[offset + 1][j]),
       logWeight: Math.log(weight) - .5 * (dot(innovation, solved) + Math.log(det)),
     };
   });
+  if (gate && next.every(mode => mode.nis > gate)) return modes;
   const max = Math.max(...next.map((mode) => mode.logWeight));
   const weights = next.map((mode) => Math.exp(mode.logWeight - max));
   const sum = weights.reduce((total, weight) => total + weight, 0);
-  return next.map(({ state, cov }, i) => ({ state, cov, weight: weights[i] / sum }));
+  return next.map((mode, i) => ({ ...mode, weight: weights[i] / sum }));
 }
 
-export function fitTurnFilter(start, observations) {
-  let modes = rates.map((_, i) => ({
-    state: [0, 0, 0, 0],
-    cov: matrix((row, col) => row === col ? [144, 144, 10000, 10000][row] : 0),
-    weight: i === 0 ? .98 : .01,
+export function fitTurnFilter(start, observations, options) {
+  const { processNoise = 9, surface = false, initialVariance = 144 } = options ?? {};
+  // Direct two-argument research replays use the original three-mode experiment.
+  const priors = surface ? [1] : options ? [.97,.01,.01,.01] : [.98,.01,.01];
+  let modes = priors.map((_, i) => ({
+    state: [0, 0, 0, 0], acceleration: [0, 0], processNoise,
+    cov: matrix((row, col) => row === col ? [initialVariance, initialVariance, 10000, 10000][row] : 0),
+    weight: priors[i],
   }));
-  for (const [time, offset, value] of observations) {
-    modes = observe(advance(modes, start, time), offset, value);
+  let previousMotion;
+  for (const [time, offset, value, variance, gate] of observations) {
+    const prior = advance(modes, start, time);
+    modes = observe(prior, offset, value, variance ?? (offset === 0 ? 144 : 2.25), gate);
+    if (offset === 2 && modes !== prior && modes.length === 4) {
+      if (previousMotion) {
+        const dt = (time - previousMotion.time) / 1e9;
+        if (dt >= 0.5 && dt <= 6) {
+          const acceleration = value.map((v, i) => Math.max(-4, Math.min(4, (v - previousMotion.value[i]) / dt)));
+          modes[3].acceleration = acceleration;
+        }
+      }
+      if (!previousMotion || time - previousMotion.time >= 500_000_000) previousMotion = { time, value };
+    }
     start = time;
   }
   return { modes, time: start };
@@ -130,23 +171,30 @@ export function canFitTurnTrack(positions, velocities, nowMs) {
   return turnTrackWindow(positions, velocities, nowMs) !== null;
 }
 
-export function fitTurnTrack(positions, velocities, nowMs) {
+export function fitTurnTrack(positions, velocities, nowMs, aircraft = {}) {
   const window = turnTrackWindow(positions, velocities, nowMs);
   if (!window) return null;
   const { origin, fixes, course, eastScale } = window;
   // Keep relative times exact on an epoch-aligned half-second grid.
   const baseMs = Math.floor(origin.timestamp / 500) * 500;
   const relativeNs = (timestamp) => Math.round((timestamp - baseMs) * 1e6);
-  const observations = fixes.map(({ timestamp, lat, lon }) =>
-    [relativeNs(timestamp), 0, [(((lon - origin.lon + 540) % 360) - 180) * eastScale,
-      (lat - origin.lat) * metresPerDegree]]);
-  for (const { timestamp, speed, track } of course) {
+  const observations = fixes.map(p =>
+    [relativeNs(p.timestamp), 0, [(((p.lon - origin.lon + 540) % 360) - 180) * eastScale,
+      (p.lat - origin.lat) * metresPerDegree], observationVariance(p),
+      p.nic > 0 && p.sil > 0 ? 25 : 13.82]);
+  for (const v of course) {
+    const { timestamp, speed, track } = v;
     const speedMS = speed * (1852 / 3600);
     observations.push([relativeNs(timestamp), 2, [speedMS * Math.sin(track * radians),
-      speedMS * Math.cos(track * radians)]]);
+      speedMS * Math.cos(track * radians)], observationVariance(v, true)]);
   }
   observations.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  return { ...fitTurnFilter(relativeNs(origin.timestamp), observations), origin, eastScale, baseMs };
+  const categoryNoise = ({ 0xA1: 12, 0xA5: 6, 0xA6: 25, 0xA7: 20 })[aircraft.emitterCategory];
+  const registryNoise = ({ 'Rotary Wing': 20, 'Light Aircraft': 12 })[aircraft.dynamicsClass];
+  const processNoise = categoryNoise ?? (aircraft.emitterCategory ? 9 : registryNoise ?? 9);
+  return { ...fitTurnFilter(relativeNs(origin.timestamp), observations, {
+    processNoise, initialVariance: observationVariance(origin),
+  }), origin, eastScale, baseMs };
 }
 
 export function turnPoint(fit, timestampMs, confidence) {

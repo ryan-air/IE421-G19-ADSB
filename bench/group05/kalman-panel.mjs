@@ -1,5 +1,7 @@
 import { radiusM, sixSecondForecasts } from './gateway/six_second_forecast.mjs';
 
+import { windEstimate, windVelocity } from './gateway/flight_models.mjs';
+
 const historyMs = 20_000;
 const positionReportMask = 1 | (1 << 12); // kPosition and kPositionRefresh
 const positionTimeoutMs = 15_000;
@@ -38,7 +40,7 @@ function sampleTurn() {
 export function canForecast({ aircraft, positions }, nowMs) {
   const latest = positions.at(-1);
   return latest && nowMs - latest.timestamp <= positionTimeoutMs &&
-    (positions.length >= 2 || (Number.isFinite(aircraft.gs) && aircraft.gs > 0 && Number.isFinite(aircraft.track)));
+    (positions.length >= 2 || (aircraft.on_ground && aircraft.gs === 0) || (Number.isFinite(aircraft.gs) && aircraft.gs > 0 && Number.isFinite(aircraft.track)));
 }
 
 const displayRadiusNm = 10;
@@ -74,11 +76,13 @@ export function setupGroup05Kalman(viewer) {
       <p class="kalman-caption">6-second paths · nominal 95% endpoint radii</p>
       <label><input type="checkbox" id="kalman-constant" checked> <span class="kalman-line constant"></span> Constant velocity</label>
       <label><input type="checkbox" id="kalman-turn" checked> <span class="kalman-line turn"></span> Turn-aware (IMM)</label>
+      <label><input type="checkbox" id="kalman-surface" checked> Surface motion</label>
       <label for="kalman-aircraft">Forecast details</label>
       <select id="kalman-aircraft"><option value="">All within ${displayRadiusNm} NM of map center</option><option value="sample">Sample turn (simulated)</option></select>
       <button type="button" id="kalman-focus" disabled>Zoom to forecast</button>
       <p id="kalman-status" role="status"></p>
       <p id="kalman-probability" hidden></p>
+      <p id="kalman-outlook" hidden></p>
     </details>
     <style>
       #controlPanel .kalman-comparison { margin-bottom: 14px; padding: 9px 10px; border: 1px solid #5a6574; border-radius: 5px; background: #131922; }
@@ -97,6 +101,7 @@ export function setupGroup05Kalman(viewer) {
   const focus = document.getElementById('kalman-focus');
   const status = document.getElementById('kalman-status');
   const probability = document.getElementById('kalman-probability');
+  const outlook = document.getElementById('kalman-outlook');
   const constantColor = Cesium.Color.fromCssColorString('#73ddff');
   const turnColor = Cesium.Color.fromCssColorString('#e9a1fc');
   const models = [
@@ -104,6 +109,9 @@ export function setupGroup05Kalman(viewer) {
     { label: 'Turn-aware', input: document.getElementById('kalman-turn'), color: turnColor,
       material: new Cesium.PolylineDashMaterialProperty({ color: turnColor, dashLength: 14 }), width: 3 },
   ];
+  const surfaceColor = Cesium.Color.fromCssColorString('#9ce6ac');
+  models.push({ label: 'Surface motion', input: document.getElementById('kalman-surface'),
+    color: surfaceColor, material: surfaceColor, width: 3 });
   const layer = new Cesium.CustomDataSource('Kalman forecasts');
   viewer.dataSources.add(layer);
   const histories = new Map();
@@ -132,10 +140,10 @@ export function setupGroup05Kalman(viewer) {
       return Cesium.Matrix4.multiplyByPoint(frame,
         new Cesium.Cartesian3(radius * Math.cos(angle), radius * Math.sin(angle), 0), new Cesium.Cartesian3());
     });
-    const line = { material: model.material, arcType: Cesium.ArcType.NONE };
+    const line = { material: model.material, arcType: index === 2 ? Cesium.ArcType.GEODESIC : Cesium.ArcType.NONE, clampToGround: index === 2 };
     const pathEntity = previous?.path ?? layer.entities.add({
       id: hex + '-' + index + '-path',
-      point: { pixelSize: 7, color: model.color, outlineColor: Cesium.Color.BLACK, outlineWidth: 1 },
+      point: { heightReference: index === 2 ? Cesium.HeightReference.CLAMP_TO_GROUND : Cesium.HeightReference.NONE, pixelSize: 7, color: model.color, outlineColor: Cesium.Color.BLACK, outlineWidth: 1 },
       polyline: { ...line, width: model.width },
     });
     const ringEntity = previous?.ring ?? layer.entities.add({
@@ -195,7 +203,7 @@ export function setupGroup05Kalman(viewer) {
         available++;
         if (inRadius) nearby++;
       }
-      if (selected) detail = { endpoints, estimates, cohort, inRadius };
+      if (selected) detail = { endpoints, estimates, cohort, inRadius, outlook: entry.outlook, ground: entry.aircraft.on_ground };
     }
     for (const [key, drawing] of drawings) {
       if (nextKeys.has(key)) continue;
@@ -205,19 +213,39 @@ export function setupGroup05Kalman(viewer) {
     }
     focusSphere = bounds.length ? Cesium.BoundingSphere.fromPoints(bounds) : undefined;
     focus.disabled = !focusSphere;
-    probability.hidden = !detail?.endpoints.length;
+    const projection = detail?.outlook;
+    outlook.hidden = !projection;
+    if (projection) {
+      const items = ['Experimental 5-minute projection ' + projection.lat.toFixed(3) + '°, ' + projection.lon.toFixed(3) + '°'];
+      if (Number.isFinite(projection.altitude)) items.push(Math.round(projection.altitude) + ' ft ' + (projection.altitudeReference ?? ''));
+      if (projection.intent?.valid & 1) items.push((projection.intent.fms ? 'FMS' : 'MCP/FCU') +
+        ' selected ' + projection.intent.altFt + ' ft' + (projection.capture ? ' (capture projected)' : ''));
+      if (projection.intent?.valid & 2) items.push('setting ' + projection.intent.qnh + ' hPa');
+      if (projection.intent?.valid & 4) items.push('selected heading ' + Math.round(projection.intent.heading) + '°');
+      if (projection.intent?.valid & 8) {
+        const modes = ['ap', 'hold', 'vnav', 'lnav', 'approach'].filter(name => projection.intent[name]);
+        if (modes.length) items.push(modes.join(' / ').toUpperCase());
+      }
+      if (projection.advisory) items.push('active resolution advisory');
+      if (projection.emergency) items.push('emergency code ' + projection.emergency);
+      if (projection.wind) items.push('wind E/N ' + projection.wind.east.toFixed(1) + '/' + projection.wind.north.toFixed(1) + ' m/s');
+      items.push(projection.doppler ? 'Doppler at +6 s ' + Math.round(projection.doppler.hz) + ' Hz' : 'receiver Doppler unavailable');
+      outlook.textContent = items.join(' · ');
+    }
+    probability.hidden = !detail?.endpoints.length || detail.ground;
     probability.textContent = probability.hidden ? '' : detail.estimates.length
       ? 'Estimated chance within ' + radiusM + ' m horizontally at +6 s (' + detail.cohort +
         ' recent course change). ' + detail.estimates.join(' · ') + ' in replay.'
       : 'Six-second probability unavailable for this track history.';
     if (workerFailed && !simulated) return 'Forecast worker unavailable. Reload the dashboard to retry.';
     if (models.every(model => !model.input.checked)) return 'Choose a filter to draw its path.';
-    if (!simulated && !histories.size) return 'Waiting for airborne positions. Check the live feed or start a replay.';
+    if (!simulated && !histories.size) return 'Waiting for aircraft positions. Check the live feed or start a replay.';
     if (!simulated && !center && !select.value) return 'Point the center of the map at the globe to see nearby forecasts.';
-    if (!select.value && !available) return 'Waiting for visible airborne aircraft with enough reports for the selected filters.';
+    if (!select.value && !available) return 'Waiting for visible aircraft with enough reports for the selected filters.';
     if (!select.value) return nearby + ' of ' + available + ' forecastable aircraft within ' + displayRadiusNm + ' NM of map center.';
     if (!detail?.endpoints.length) return 'Waiting for recent reports for the selected filter.';
     if (!detail.inRadius) return 'Selected aircraft is outside the display radius. Zoom to forecast to see its paths.';
+    if (detail.ground) return 'Six-second surface motion forecast.';
     if (detail.endpoints.length === 2) return Math.round(Cesium.Cartesian3.distance(...detail.endpoints)) + ' m between endpoints at +6 s.';
     return models[1].input.checked && models[0].input.checked
       ? 'Showing constant velocity. Turn-aware needs more recent reports.' : 'Showing one filter.';
@@ -250,8 +278,8 @@ export function setupGroup05Kalman(viewer) {
       const eligible = [...histories.values()].filter(entry => canForecast(entry, nowMs));
       if (!eligible.length) return;
       inFlight = { eligible, time: nowMs };
-      worker.postMessage({ nowMs, tracks: eligible.map(({ aircraft, positions, velocities }) =>
-        ({ aircraft, positions, velocities })) });
+      worker.postMessage({ nowMs, tracks: eligible.map(({ aircraft, positions, velocities, intents, verticalReports }) =>
+        ({ aircraft, positions, velocities, intents, verticalReports })) });
     }, 400);
   }
 
@@ -259,7 +287,7 @@ export function setupGroup05Kalman(viewer) {
     const { eligible, time } = inFlight;
     inFlight = undefined;
     eligible.forEach((entry, index) => {
-      if (histories.get(entry.aircraft.hex) === entry && time <= nowMs) entry.forecasts = data[index];
+      if (histories.get(entry.aircraft.hex) === entry && time <= nowMs) Object.assign(entry, data[index]);
     });
     scheduleRender();
     scheduleWork();
@@ -270,11 +298,11 @@ export function setupGroup05Kalman(viewer) {
     scheduleRender();
   };
 
-  function update(tracks, isVisible = () => true) {
+  function update(tracks, isVisible = () => true, classify = a => a.emitterClass) {
     visible = isVisible;
-    const airborne = tracks.filter(a => !a.on_ground && a.eventNs &&
-      [a.lat, a.lon, a.altitude].every(Number.isFinite));
-    const current = new Map(airborne.map((a) => [a.hex, { ...a, timestamp: Number(BigInt(a.eventNs) / 1_000_000n) }]));
+    const located = tracks.filter(a => a.eventNs && Number.isFinite(a.lat) && Number.isFinite(a.lon) &&
+      (a.on_ground || Number.isFinite(a.altitude)));
+    const current = new Map(located.map((a) => [a.hex, { ...a, timestamp: Number(BigInt(a.eventNs) / 1_000_000n) }]));
     for (const hex of histories.keys()) {
       if (!current.has(hex)) {
         histories.delete(hex);
@@ -287,19 +315,40 @@ export function setupGroup05Kalman(viewer) {
       if (!entry || a.timestamp !== entry.aircraft.timestamp || a.eventMask !== entry.aircraft.eventMask ||
           a.lat !== entry.aircraft.lat || a.lon !== entry.aircraft.lon || a.altitude !== entry.aircraft.altitude ||
           a.gs !== entry.aircraft.gs || a.track !== entry.aircraft.track) dirty = true;
-      if (!entry || a.timestamp < entry.aircraft.timestamp) {
-        entry = { aircraft: a, positions: [], velocities: [] };
+      if (!entry || a.timestamp < entry.aircraft.timestamp || a.on_ground !== entry.aircraft.on_ground) {
+        entry = { aircraft: a, positions: [], velocities: [], intents: [], verticalReports: [] };
+        dirty = true;
         histories.set(hex, entry);
       }
-      entry.aircraft = { ...a, speed: a.gs };
+      entry.aircraft = { ...a, speed: a.gs, dynamicsClass: classify(a) };
       const { timestamp, lat, lon, altitude, track, eventMask } = a;
       const cutoff = nowMs - historyMs;
-      addObservation(entry.positions, { timestamp, lat, lon, altitude }, ['lat', 'lon'], eventMask & positionReportMask, cutoff);
-      if (Number.isFinite(a.gs) && a.gs > 0 && Number.isFinite(track)) {
-        addObservation(entry.velocities, { timestamp, speed: a.gs, track }, ['speed', 'track'], eventMask & 12, cutoff);
+      const { altitudeReference, adsb_version, nac_p, nic, sil, nuc_p } = a;
+      if (!a.on_ground || a.surfacePosition) {
+        addObservation(entry.positions, { timestamp, lat, lon, altitude, altitudeReference, adsb_version, nac_p, nic, sil, nuc_p },
+          ['lat', 'lon'], eventMask & positionReportMask, cutoff);
       }
+      const observed = a.observation?.motion;
+      const wind = windEstimate(a, nowMs);
+      if (wind) entry.wind = { ...wind, timestamp: Math.min(observed.timestamp, a.observation.air.timestamp) };
+      const bridged = windVelocity(a, entry.wind, nowMs);
+      if (bridged) {
+        Object.assign(entry.aircraft, { speed: bridged.speed, gs: bridged.speed, track: bridged.track });
+        addObservation(entry.velocities, bridged, ['speed', 'track'], true, cutoff);
+      } else if (observed?.hasGS && !a.on_ground) {
+        addObservation(entry.velocities, { timestamp: observed.timestamp, speed: observed.gs, track: observed.track,
+          nacv: observed.nacv, adsb_version }, ['speed', 'track'], true, cutoff);
+      } else if (Number.isFinite(a.gs) && ((a.gs > 0 && Number.isFinite(track)) || (a.on_ground && a.gs === 0))) {
+        addObservation(entry.velocities, { timestamp, speed: a.gs, track: track ?? 0, adsb_version },
+          ['speed', 'track'], eventMask & 12, cutoff);
+      }
+      for (const r of [a.observation?.motion, a.observation?.air].filter(Boolean).sort((x, y) => x.timestamp - y.timestamp)) {
+        if (r.hasDiff || r.hasRate) addObservation(entry.verticalReports, r, ['vr', 'diffFt'], true, cutoff);
+      }
+      const intent = a.observation?.intent;
+      if (intent) addObservation(entry.intents, intent, ['heading', 'altFt', 'valid'], true, cutoff);
     }
-    const sorted = airborne.filter(visible).sort((a, b) => a.label.localeCompare(b.label) || a.hex.localeCompare(b.hex));
+    const sorted = located.filter(visible).sort((a, b) => a.label.localeCompare(b.label) || a.hex.localeCompare(b.hex));
     const key = JSON.stringify(sorted.map(({ hex, label }) => [hex, label]));
     if (key !== options) {
       const selected = select.value;

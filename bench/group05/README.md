@@ -86,7 +86,14 @@ For tracks with enough recent reports, the panel also gives each selected
 filter's estimated chance of coming within 100 horizontal metres of its
 six-second endpoint. The fraction beside the percentage counts hits and trials
 in the matching RX1 replay group. Altitude is outside this measure. The drawn
-rings still use each filter's nominal 95% radius. [Scoring method and validation](../results/kalman-forecast-pilots/endpoint-probability.md)
+rings still use each filter's nominal 95% radius. [Scoring method and validation](../results/kalman-forecast-pilots/flight-observations.md)
+
+The surface filter uses surface positions and movement reports. Select an
+airborne aircraft under **Forecast details** to inspect its experimental
+five-minute projection and receiver-relative Doppler at +6 s. Workbench
+replays automatically request supplemental observations from the current
+publisher. Legacy publishers supply the fields carried by their track feed.
+[Model inputs, replay scores, and limitations](../results/kalman-forecast-pilots/flight-observations.md)
 
 The dashboard gateway removes an airborne marker and its forecast selection once
 its last accepted position is more than 15 seconds old in feed event time. The

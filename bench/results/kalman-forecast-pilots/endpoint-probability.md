@@ -1,5 +1,8 @@
 # Six-second endpoint probability
 
+This table records the earlier three-mode experiment at commit `e8af645`.
+The dashboard now uses the [adaptive model and recalibrated probabilities](flight-observations.md).
+
 The dashboard estimates how often a later reported position falls within
 100 horizontal metres of each filter's six-second endpoint. It uses observed
 frequencies from RX1 on November 30 and December 8. December 9 (five clips)

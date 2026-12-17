@@ -36,7 +36,7 @@ function startPublisher(replay, publisher) {
     replay.path, '--feed', loopback + ':' + port, '--bind', loopback,
     '--retransmit-port', '0', '--snapshot-port', '0',
     '--speed', '1', '--no-flush'
-  ], {stdio: ['ignore', 'pipe', 'pipe']});
+  ], {stdio: ['ignore', 'pipe', 'pipe'], env: {...process.env, ADSB_FORECAST_OBSERVATIONS: '1'}});
   replay.child = child;
   let errorOutput = '';
   child.stderr.setEncoding('utf8').on('data', (chunk) => {
@@ -57,6 +57,7 @@ function startPublisher(replay, publisher) {
     });
     const lines = createInterface({input: child.stdout});
     lines.on('line', (line) => {
+      if (line.startsWith('forecast ')) { replay.gateway.forecastObservations.accept(line); return; }
       const duration = /^recording duration_ns (\d+)$/.exec(line);
       if (duration) replay.durationMs = Number(duration[1]) / 1e6;
       const match = /^session\s+\S+\s+feed\s+\S+\s+retransmit\s+127\.0\.0\.1:(\d+)\s+snapshot\s+127\.0\.0\.1:(\d+)/.exec(line);

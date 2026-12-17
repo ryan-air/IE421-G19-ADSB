@@ -142,3 +142,22 @@ An independent review found two flow-control bugs, both fixed with regression te
 - an ack did not re-send a pending change of flags only, such as ENDED.
 
 Mutation testing planted 31 bugs across the subscriber, fan-out, flow control, WebSocket framing and static serving. The tests catch 30. The survivor removes the directory-containment check, which is a second layer: any escape needs a `..` segment, and the dotfile rule already refuses those.
+
+### Forecast observations for the map
+
+Workbench replays negotiate supplemental observations with the locally built
+publisher. For a live receiver, pipe publisher output into the matching gateway
+and use the existing UDP feed for sequenced track updates. Supply the actual
+antenna latitude, longitude and ellipsoid height in metres to enable Doppler.
+
+```sh
+ADSB_FORECAST_OBSERVATIONS=1 core/build/release/tools/adsb-live --iq "$iq" \
+  --receiver "$lat,$lon" --receiver-height-m "$height_m" --publish 127.0.0.1:41900 | \
+  node gateway/bin/adsb-gateway.mjs --feed 127.0.0.1:41900 --forecast-stdin
+```
+
+The gateway joins observations on publisher session, ICAO address and event
+time. Only the map WebSocket adds an optional `F1` UTF-8 JSON tail to the
+72-byte track record. The sequenced UDP feed, recovery digest and raw
+WebSocket retain their original bytes. Missing, expired and future metadata
+are excluded. [Observation handling](src/forecast_observations.mjs)

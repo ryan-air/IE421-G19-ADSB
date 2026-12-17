@@ -2,6 +2,7 @@
 // adsb-gateway: subscribe to the track feed and serve it to browsers over
 // WebSockets. Launch the Group 05 dashboard separately.
 
+import { createInterface } from 'node:readline';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -14,6 +15,7 @@ const usage = `usage: adsb-gateway [options]
   --retransmit HOST:PORT  retransmit server (default 127.0.0.1:41901)
   --snapshot HOST:PORT    snapshot server (default 127.0.0.1:41902)
   --listen HOST:PORT      HTTP + WebSocket address (default 127.0.0.1:8080)
+  --forecast-stdin       read publisher forecast observations from standard input
   --replay-history        warm up new connections with the last 20 event-time seconds of a replay
   --aircraft-types FILE   aircraft type lookup (default: data/aircraft-types-by-hex.json)
   --flush-ms N            batch WebSocket frames for N ms (default 0: send as soon as possible)
@@ -47,6 +49,7 @@ for (let i = 0; i < args.length; i++) {
     return args[++i];
   };
   switch (a) {
+    case '--forecast-stdin': opt.forecastStdin = true; break;
     case '--replay-history': opt.replayHistory = true; break;
     case '--feed': opt.feed = parseEndpoint(val()); break;
     case '--interface': opt.interfaceHost = val(); break;
@@ -121,6 +124,7 @@ const log = (...a) => {
 };
 
 try {
+  if (opt.forecastStdin) createInterface({ input: process.stdin }).on('line', line => gw.forecastObservations.accept(line));
   await gw.start();
 } catch (e) {
   console.error(`adsb-gateway: ${e.message}`);

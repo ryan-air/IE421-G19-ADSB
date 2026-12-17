@@ -14,6 +14,7 @@
 
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
+import { ForecastObservations } from './forecast_observations.mjs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -78,6 +79,7 @@ function deleteMessage(icao) {
 export class Gateway {
   constructor(opts = {}) {
     this.opts = { ...defaultGatewayOptions, ...opts };
+    this.forecastObservations = new ForecastObservations();
     this.clients = new Set();
     this.checkpoints = [];
     // The map is a projection of the recovered book. Raw subscribers and
@@ -394,12 +396,16 @@ export class Gateway {
     let count = 0;
     let bytes = 0;
     const tracks = c.mapView ? this.mapTracks : this.book.tracks;
+    const appendUpdate = u => {
+      const message = c.mapView ? this.forecastObservations.forUpdate(this.core.session, u) : u;
+      parts.push(message.length === 72 ? kLenUpdate : u16le(message.length), message);
+      bytes += 2 + message.length;
+    };
     const snapshot = c.needSnapshot;
     if (snapshot) {
       for (const u of historicalTracks ?? tracks.values()) {
-        parts.push(kLenUpdate, u);
+        appendUpdate(u);
         count++;
-        bytes += 2 + 72; // u16 length + TrackUpdate
       }
       c.needSnapshot = Boolean(historicalTracks);
       c.dirty.clear();
@@ -409,8 +415,7 @@ export class Gateway {
       for (const icao of c.dirty) {
         const u = tracks.get(icao);
         if (u) {
-          parts.push(kLenUpdate, u);
-          bytes += 2 + 72; // u16 length + TrackUpdate
+          appendUpdate(u);
           const pub = Number(u.readBigUInt64LE(56));
           if (pub !== 0) this.lat.feed_to_ws.record(nowPub - pub);
         } else {

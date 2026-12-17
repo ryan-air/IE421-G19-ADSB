@@ -141,6 +141,7 @@ void decode_velocity(const FrameBits& b, DecodedMsg& out) noexcept {
   out.subtype = u8(st);
   if (st < 1 || st > 4) return;  // reserved subtypes
 
+  out.velocity_accuracy = u8(b.me(11, 13));
   if (st == 1 || st == 2) {
     const auto v_ew = static_cast<unsigned>(b.me(15, 24));
     const auto v_ns = static_cast<unsigned>(b.me(26, 35));
@@ -188,7 +189,8 @@ void decode_velocity(const FrameBits& b, DecodedMsg& out) noexcept {
 void decode_aircraft_status(const FrameBits& b, DecodedMsg& out) noexcept {
   const auto st = static_cast<unsigned>(b.me(6, 8));
   out.subtype = u8(st);
-  if (st != 1) return;  // only emergency/priority status is decoded
+  if (st == 2) out.active_ra = b.me(9, 22) != 0 && !b.me_bit(27);
+  if (st != 1) return;
   out.emergency = u8(b.me(9, 11));
   out.fields |= kFieldEmergency;
   // An all-zero Mode A field here means "no code available" (unlike DF5/21,

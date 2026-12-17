@@ -1,8 +1,5 @@
-import { ProbabilityCone } from './gateway/prediction.mjs';
-import { fitTurnTrack, turnPoints } from './gateway/turn_forecast.mjs';
+import { radiusM, sixSecondForecasts } from './gateway/six_second_forecast.mjs';
 
-const horizon = 6;
-const confidence = 0.95;
 const historyMs = 20_000;
 const feetToMetres = 0.3048;
 
@@ -36,12 +33,6 @@ function sampleTurn() {
   return { aircraft, positions, velocities };
 }
 
-function predict({ aircraft, positions, velocities }, nowMs) {
-  const baseline = new ProbabilityCone(aircraft, positions, horizon, confidence, nowMs).getPredictionPoints();
-  const fit = fitTurnTrack(positions, velocities, nowMs);
-  return [baseline, fit ? turnPoints(fit, baseline, nowMs, confidence) : null];
-}
-
 export function setupGroup05Kalman(viewer) {
   const controls = document.getElementById('controlPanel');
   controls.insertAdjacentHTML('afterbegin', `
@@ -54,6 +45,7 @@ export function setupGroup05Kalman(viewer) {
       <select id="kalman-aircraft"><option value="">Select an aircraft</option><option value="sample">Sample turn (simulated)</option></select>
       <button type="button" id="kalman-focus" disabled>Zoom to forecast</button>
       <p id="kalman-status" role="status"></p>
+      <p id="kalman-probability" hidden></p>
     </details>
     <style>
       #controlPanel .kalman-comparison { margin-bottom: 14px; padding: 9px 10px; border: 1px solid #5a6574; border-radius: 5px; background: #131922; }
@@ -72,11 +64,12 @@ export function setupGroup05Kalman(viewer) {
   const select = document.getElementById('kalman-aircraft');
   const focus = document.getElementById('kalman-focus');
   const status = document.getElementById('kalman-status');
+  const probability = document.getElementById('kalman-probability');
   const constantColor = Cesium.Color.fromCssColorString('#73ddff');
   const turnColor = Cesium.Color.fromCssColorString('#e9a1fc');
   const models = [
-    { input: document.getElementById('kalman-constant'), color: constantColor, material: constantColor, width: 5 },
-    { input: document.getElementById('kalman-turn'), color: turnColor,
+    { label: 'Constant velocity', input: document.getElementById('kalman-constant'), color: constantColor, material: constantColor, width: 5 },
+    { label: 'Turn-aware', input: document.getElementById('kalman-turn'), color: turnColor,
       material: new Cesium.PolylineDashMaterialProperty({ color: turnColor, dashLength: 14 }), width: 3 },
   ];
   const layer = new Cesium.CustomDataSource('Kalman forecasts');
@@ -113,6 +106,8 @@ export function setupGroup05Kalman(viewer) {
     layer.entities.removeAll();
     focus.disabled = true;
     focusSphere = undefined;
+    probability.hidden = true;
+    probability.textContent = '';
     if (!panel.open) return '';
     if (!select.value) return 'Choose an aircraft or the simulated turn.';
     const simulated = select.value === 'sample';
@@ -122,16 +117,29 @@ export function setupGroup05Kalman(viewer) {
     if (models.every(({ input }) => !input.checked)) return 'Choose a filter to draw its path.';
     const endpoints = [];
     const bounds = [];
-    const forecasts = predict(entry, time);
+    const forecasts = sixSecondForecasts(entry, time);
+    const estimates = [];
+    let courseChange;
     for (const [index, model] of models.entries()) {
       const path = forecasts[index];
       if (!model.input.checked || !path?.every(({ lat, lon, altitude, radius }) =>
         [lat, lon, altitude, radius].every(Number.isFinite) && radius > 0)) continue;
       const forecast = draw(path, model);
+      const estimate = path.at(-1).horizontalContainment;
+      if (estimate) {
+        courseChange = estimate.cohort;
+        estimates.push(model.label + ' ' + (estimate.probability * 100).toFixed(1) +
+          '% (' + estimate.hits + '/' + estimate.trials + ')');
+      }
       endpoints.push(forecast.endpoint);
       bounds.push(...forecast.bounds);
     }
     if (bounds.length) {
+      probability.textContent = estimates.length
+        ? 'Estimated chance within ' + radiusM + ' m horizontally at +6 s (' + courseChange +
+          ' recent course change). ' + estimates.join(' · ') + ' in replay.'
+        : 'Six-second probability unavailable for this track history.';
+      probability.hidden = false;
       focusSphere = Cesium.BoundingSphere.fromPoints(bounds);
       focus.disabled = false;
     }

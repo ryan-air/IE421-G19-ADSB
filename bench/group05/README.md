@@ -71,6 +71,12 @@ once per event-time second from the preceding 20 seconds, then sends the current
 aircraft table. Allow about three seconds for catch-up. Tracks with too few
 recent reports can still show only the constant-velocity forecast.
 
+For tracks with enough recent reports, the panel also gives each selected
+filter's estimated chance of coming within 100 horizontal metres of its
+six-second endpoint. The fraction beside the percentage counts hits and trials
+in the matching RX1 replay group. Altitude is outside this measure. The drawn
+rings still use each filter's nominal 95% radius. [Scoring method and validation](../results/kalman-forecast-pilots/endpoint-probability.md)
+
 The dashboard gateway removes an airborne marker and its forecast selection once
 its last accepted position is more than 15 seconds old in feed event time. The
 next accepted position restores it, including a repeated fix at the same coordinates

@@ -107,7 +107,7 @@ function horizontalPrediction(modes) {
   return { center, covariance };
 }
 
-export function fitTurnTrack(positions, velocities, nowMs) {
+function turnTrackWindow(positions, velocities, nowMs) {
   const fixes = positions.filter((p) => p.timestamp >= nowMs - 20_000 && p.timestamp <= nowMs)
     .sort((a, b) => a.timestamp - b.timestamp);
   const motions = velocities.filter((v) => v.timestamp >= nowMs - 20_000 && v.timestamp <= nowMs)
@@ -123,10 +123,21 @@ export function fitTurnTrack(positions, velocities, nowMs) {
   if (fixes.length - first < 2 || course.length < 2) return null;
   const eastScale = metresPerDegree * Math.cos(origin.lat * radians);
   if (eastScale < 1) return null;
+  return { origin, fixes: fixes.slice(first + 1), course, eastScale };
+}
+
+export function canFitTurnTrack(positions, velocities, nowMs) {
+  return turnTrackWindow(positions, velocities, nowMs) !== null;
+}
+
+export function fitTurnTrack(positions, velocities, nowMs) {
+  const window = turnTrackWindow(positions, velocities, nowMs);
+  if (!window) return null;
+  const { origin, fixes, course, eastScale } = window;
   // Keep relative times exact on an epoch-aligned half-second grid.
   const baseMs = Math.floor(origin.timestamp / 500) * 500;
   const relativeNs = (timestamp) => Math.round((timestamp - baseMs) * 1e6);
-  const observations = fixes.slice(first + 1).map(({ timestamp, lat, lon }) =>
+  const observations = fixes.map(({ timestamp, lat, lon }) =>
     [relativeNs(timestamp), 0, [(((lon - origin.lon + 540) % 360) - 180) * eastScale,
       (lat - origin.lat) * metresPerDegree]]);
   for (const { timestamp, speed, track } of course) {

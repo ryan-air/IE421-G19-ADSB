@@ -61,8 +61,14 @@ dashboard-only stage.
 
 ## Kalman forecast comparison
 
-Open **Kalman forecasts** in the collision settings panel. Select an airborne
-track or **Sample turn (simulated)**, then click **Zoom to forecast**. The panel
+Kalman forecasts run by default, including while the panel is collapsed.
+**Automatic** follows one visible airborne track and picks another when it
+disappears or loses usable motion history. To follow a particular aircraft,
+open **Kalman forecasts** and select it. **Zoom to forecast** centers its path.
+With an empty feed, start a capture replay in IQ Workbench or choose **Sample
+turn (simulated)**. With a populated feed, the aircraft type filter also affects
+which tracks are available. Constant velocity can start from one position with
+ground speed and track, or from two recent position reports. The panel
 compares six-second constant-velocity and turn-aware Kalman forecasts and
 shows their nominal 95% endpoint radii. The turn-aware filter uses recent
 position and velocity reports. A new tab opened during a Workbench replay

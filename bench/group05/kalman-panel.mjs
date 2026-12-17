@@ -1,6 +1,9 @@
 import { radiusM, sixSecondForecasts } from './gateway/six_second_forecast.mjs';
+import { canFitTurnTrack } from './gateway/turn_forecast.mjs';
 
 const historyMs = 20_000;
+const positionReportMask = 1 | (1 << 12); // kPosition and kPositionRefresh
+const positionTimeoutMs = 15_000;
 const feetToMetres = 0.3048;
 
 function addObservation(samples, observation, fields, reported, cutoff) {
@@ -33,6 +36,28 @@ function sampleTurn() {
   return { aircraft, positions, velocities };
 }
 
+function canForecast({ aircraft, positions }, nowMs) {
+  const latest = positions.at(-1);
+  return latest && nowMs - latest.timestamp <= positionTimeoutMs &&
+    (positions.length >= 2 || (Number.isFinite(aircraft.gs) && aircraft.gs > 0 && Number.isFinite(aircraft.track)));
+}
+
+// Hold the current aircraft while it supports the requested models.
+export function automaticTrack(histories, currentHex, nowMs, preferTurn) {
+  const current = histories.get(currentHex);
+  let fallback;
+  if (current && canForecast(current, nowMs)) {
+    if (!preferTurn || canFitTurnTrack(current.positions, current.velocities, nowMs)) return currentHex;
+    fallback = currentHex;
+  }
+  for (const [hex, entry] of histories) {
+    if (hex === currentHex || !canForecast(entry, nowMs)) continue;
+    if (!preferTurn || canFitTurnTrack(entry.positions, entry.velocities, nowMs)) return hex;
+    fallback ??= hex;
+  }
+  return fallback;
+}
+
 export function setupGroup05Kalman(viewer) {
   const controls = document.getElementById('controlPanel');
   controls.insertAdjacentHTML('afterbegin', `
@@ -42,7 +67,7 @@ export function setupGroup05Kalman(viewer) {
       <label><input type="checkbox" id="kalman-constant" checked> <span class="kalman-line constant"></span> Constant velocity</label>
       <label><input type="checkbox" id="kalman-turn" checked> <span class="kalman-line turn"></span> Turn-aware (IMM)</label>
       <label for="kalman-aircraft">Track</label>
-      <select id="kalman-aircraft"><option value="">Select an aircraft</option><option value="sample">Sample turn (simulated)</option></select>
+      <select id="kalman-aircraft"><option value="">Automatic</option><option value="sample">Sample turn (simulated)</option></select>
       <button type="button" id="kalman-focus" disabled>Zoom to forecast</button>
       <p id="kalman-status" role="status"></p>
       <p id="kalman-probability" hidden></p>
@@ -60,7 +85,6 @@ export function setupGroup05Kalman(viewer) {
       .kalman-comparison button:disabled { opacity: 0.45; }
       #kalman-status { margin: 2px 0 0; }
     </style>`);
-  const panel = controls.querySelector('.kalman-comparison');
   const select = document.getElementById('kalman-aircraft');
   const focus = document.getElementById('kalman-focus');
   const status = document.getElementById('kalman-status');
@@ -77,6 +101,7 @@ export function setupGroup05Kalman(viewer) {
   const histories = new Map();
   const sample = sampleTurn();
   let nowMs = 0;
+  let autoHex;
   let options = '';
   let focusSphere;
   let pendingRender;
@@ -108,13 +133,20 @@ export function setupGroup05Kalman(viewer) {
     focusSphere = undefined;
     probability.hidden = true;
     probability.textContent = '';
-    if (!panel.open) return '';
-    if (!select.value) return 'Choose an aircraft or the simulated turn.';
+    if (!select.value) {
+      autoHex = automaticTrack(histories, autoHex, nowMs, models[1].input.checked);
+      select.options[0].text = autoHex ? 'Automatic · ' + histories.get(autoHex).aircraft.label : 'Automatic';
+    }
     const simulated = select.value === 'sample';
-    const entry = simulated ? sample : histories.get(select.value);
+    const entry = simulated ? sample : histories.get(select.value || autoHex);
     const time = simulated ? sample.aircraft.timestamp : nowMs;
-    if (!entry || time - entry.aircraft.timestamp > 10_000) return 'Waiting for a recent track.';
     if (models.every(({ input }) => !input.checked)) return 'Choose a filter to draw its path.';
+    if (!entry && !histories.size) {
+      return 'Waiting for airborne positions. Check the live feed, start a replay, or check the aircraft type filter.';
+    }
+    if (!entry || (!simulated && !canForecast(entry, nowMs))) {
+      return 'Waiting for two recent positions, or a position with ground speed and track.';
+    }
     const endpoints = [];
     const bounds = [];
     const forecasts = sixSecondForecasts(entry, time);
@@ -146,7 +178,10 @@ export function setupGroup05Kalman(viewer) {
     if (endpoints.length === 2) {
       return `${Math.round(Cesium.Cartesian3.distance(...endpoints))} m between endpoints at +6 s.`;
     }
-    if (models[1].input.checked && !forecasts[1]) return 'Turn-aware needs more recent position and velocity reports.';
+    if (models[1].input.checked && !forecasts[1]) {
+      return (endpoints.length ? 'Showing constant velocity. ' : '') +
+        'Turn-aware needs more recent position and velocity reports.';
+    }
     return endpoints.length ? 'Showing one filter.' : 'Waiting for usable track measurements.';
   }
 
@@ -164,8 +199,8 @@ export function setupGroup05Kalman(viewer) {
   }
 
   function update(tracks) {
-    const airborne = tracks.filter((a) => !a.on_ground && Number.isFinite(a.gs) &&
-      a.gs > 0 && Number.isFinite(a.track) && a.eventNs);
+    const airborne = tracks.filter(a => !a.on_ground && a.eventNs &&
+      [a.lat, a.lon, a.altitude].every(Number.isFinite));
     const current = new Map(airborne.map((a) => [a.hex, { ...a, timestamp: Number(BigInt(a.eventNs) / 1_000_000n) }]));
     for (const hex of histories.keys()) if (!current.has(hex)) histories.delete(hex);
     nowMs = Array.from(current.values()).reduce((latest, a) => Math.max(latest, a.timestamp), 0);
@@ -178,8 +213,10 @@ export function setupGroup05Kalman(viewer) {
       entry.aircraft = { ...a, speed: a.gs };
       const { timestamp, lat, lon, altitude, track, eventMask } = a;
       const cutoff = nowMs - historyMs;
-      addObservation(entry.positions, { timestamp, lat, lon, altitude }, ['lat', 'lon'], eventMask & 1, cutoff);
-      addObservation(entry.velocities, { timestamp, speed: a.gs, track }, ['speed', 'track'], eventMask & 12, cutoff);
+      addObservation(entry.positions, { timestamp, lat, lon, altitude }, ['lat', 'lon'], eventMask & positionReportMask, cutoff);
+      if (Number.isFinite(a.gs) && a.gs > 0 && Number.isFinite(track)) {
+        addObservation(entry.velocities, { timestamp, speed: a.gs, track }, ['speed', 'track'], eventMask & 12, cutoff);
+      }
     }
     const sorted = airborne.sort((a, b) => a.label.localeCompare(b.label) || a.hex.localeCompare(b.hex));
     const key = JSON.stringify(sorted.map(({ hex, label }) => [hex, label]));
@@ -190,10 +227,9 @@ export function setupGroup05Kalman(viewer) {
       select.value = selected === 'sample' || current.has(selected) ? selected : '';
       options = key;
     }
-    if (panel.open && select.value !== 'sample' && !pendingRender) pendingRender = setTimeout(render, 400);
+    if (select.value !== 'sample' && !pendingRender) pendingRender = setTimeout(render, 400);
   }
 
-  panel.addEventListener('toggle', render);
   select.addEventListener('change', render);
   for (const { input } of models) input.addEventListener('change', render);
   focus.addEventListener('click', () => {

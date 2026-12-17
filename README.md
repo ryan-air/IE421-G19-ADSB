@@ -36,8 +36,9 @@ geometry-based RF ray trace, and the evidence behind each displayed aircraft**.
 The Spring replay shows which channels decoded each reply, the track-steered
 additions, and frame-average SNR from the recorded IQ. Across 143 matched
 ENY3429 replies the median beam gain over the stronger channel was 1.61 dB.
-The December 9 site survey is still needed to calibrate absolute bearings and
-model local reflections. Carrier statistics for this pass remain open.
+A fit on 25 aircraft failed to validate absolute bearing on ten held-out aircraft.
+The supplied site point supports modeled direct paths to all six beam additions.
+The local reflector geometry remains unknown. Carrier statistics for this pass remain open.
 [Beamforming replay](bench/group05/README.md#beamforming-replay) · [Demo measurements](REPRODUCING.md#rf-evidence-for-the-skyline-demo)
 
 ## Get started

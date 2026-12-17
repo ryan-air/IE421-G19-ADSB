@@ -38,7 +38,9 @@ export function describeSite(site, calibration, track, pass, event) {
   if (!site) return {text: 'Absolute bearing and RF paths await a site survey.'};
   const path = event && pathAt(site, pass.fixes, event.tick / 12e6);
   if (!path) return {text: 'Site: ' + site.source + ' · awaiting a reply bracketed by track fixes.'};
-  const parts = ['Modeled direct ' + (path.directM / 1000).toFixed(2) + ' km'];
+  const trackAzimuth = (Math.atan2(path.unit[0], path.unit[1]) * 180 / Math.PI + 360) % 360;
+  const parts = ['Modeled direct ' + (path.directM / 1000).toFixed(2) + ' km (' +
+    fmt(path.directM / 299792458 * 1e6) + ' µs)', 'ADS-B bearing ' + fmt(trackAzimuth) + '° true'];
   if (path.bounce) parts.push('reflected ' + (path.reflectedM / 1000).toFixed(3) + ' km · +' +
     fmt(path.excessNs) + ' ns (' + site.reflector.source + ')');
   else if (site.reflector) parts.push('bounce outside modeled surface');
@@ -48,8 +50,7 @@ export function describeSite(site, calibration, track, pass, event) {
     const azimuths = bearings(site.baselineEnuM, path.unit[2], event.rx2MinusRx1Deg - calibration.offsetDeg);
     parts.push(azimuths.length ? 'RF azimuth candidates ' + azimuths.map(fmt).join(' / ') + '° true' :
       'No resolved azimuth at track elevation');
-    parts.push('ADS-B bearing ' + fmt((Math.atan2(path.unit[0], path.unit[1]) * 180 / Math.PI + 360) % 360) +
-      '° true · reference ' + site.calibration.icao + ', n=' + calibration.n + ', R=' + calibration.concentration.toFixed(2));
+    parts.push('Reference ' + site.calibration.icao + ', n=' + calibration.n + ', R=' + calibration.concentration.toFixed(2));
   } else parts.push('Absolute RF bearing unavailable');
   return {text: parts.join(' · '), path};
 }

@@ -48,7 +48,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install numpy==2.2.4
+      - run: python -m pip install numpy==2.2.4 scipy==1.15.2
       - name: Build the offline receiver and generator
         run: |
           cmake -S core -B "$ADSB_BUILD" -DADSB_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release

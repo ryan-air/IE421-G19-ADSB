@@ -4,6 +4,8 @@ import {test} from 'node:test';
 import {bearings, pathAt, fitReference, validateSite} from '../matlab/beamforming/site-trace.mjs';
 import {parseMeasurements, describeSite, windowSnr} from '../matlab/beamforming/replay-rf.mjs';
 
+import {directPaths} from '../coherent/export_pass_paths.mjs';
+
 const report = JSON.parse(await readFile(new URL('../matlab/beamforming/dec09-later.json', import.meta.url)));
 const raw = await readFile(new URL('../matlab/beamforming/dec09-later-rf.jsonl', import.meta.url), 'utf8');
 
@@ -60,4 +62,19 @@ test('circular reference fit preserves sign, competing azimuths and held-out air
   assert.equal(fitReference(site, {tracks:{AA46CB:pass}}, events.slice(0,2)).offsetDeg, null);
   assert.equal(fitReference(site, {tracks:{AA46CB:pass}}, events.map((e,i) =>
     ({...e, rx2MinusRx1Deg:i*120}))).offsetDeg, null);
+});
+
+
+test('export direct paths at reply time without an orientation or a reflector', () => {
+  const input = {...site, rx1:[5,7,20], calibration:null, reflector:null};
+  const track = {callsign:'TEST', fixes:[[0,5,7,120/.3048],[4,5,7,120/.3048]],
+    trials:[{additions:[{tick:24e6,payload:'example'},{tick:60e6,payload:'gap'}]}]};
+  const data = directPaths({inputs:report.inputs, tracks:{TEST:track}}, input, 'TEST');
+  assert.equal(data.missingFixes, 1);
+  assert.equal(data.features.length, 1);
+  const ray = data.features[0];
+  assert.equal(ray.properties.payload, 'example');
+  assert.deepEqual(ray.geometry.coordinates[0], [7,5,20]);
+  assert.ok(Math.abs(ray.properties.distanceM - 100) < 1e-6);
+  assert.ok(Math.abs(ray.properties.travelTimeUs - 100e6/299792458) < 1e-6);
 });

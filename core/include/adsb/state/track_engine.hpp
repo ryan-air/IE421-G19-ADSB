@@ -14,7 +14,8 @@
 //  * Duplicates: a frame whose payload hash was seen on the same track within
 //    `dedup_window_ns` is dropped (demodulator double-detections, or the
 //    same transmission arriving on two receiver lines).
-//  * Out-of-order: each field group (position, velocity, altitude, identity,
+//  * Out-of-order: each field group (position, motion, vertical rate,
+//    air data, altitude, identity,
 //    squawk, air/ground) keeps its own timestamp; an older update for that
 //    group is ignored and counted.
 //  * Positions: CPR global decoding from an even/odd pair within the pair
@@ -430,16 +431,21 @@ class BasicTrackEngine {
     if (b.bds != 0x60 || !(b.valid & modes::CommB::kMagneticHeading) ||
         !(b.valid & modes::CommB::kIndicatedAirspeed))
       return;
-    if (rx < c.commb_ts_ns) return;  // older than the last one
-    const bool adsb = c.adsb_airdata_ts_ns != 0 && rx <= c.adsb_airdata_ts_ns + kWindowNs;
-    const bool confirmed = c.commb_ts_ns != 0 && rx <= c.commb_ts_ns + kWindowNs && [&] {
+    // Only distinct, eligible observation times can confirm an inferred
+    // register. Replies inside the direct-source window cannot seed a pair.
+    if (rx <= c.commb_ts_ns) return;
+    if (c.adsb_airdata_ts_ns != 0 &&
+        (rx <= c.adsb_airdata_ts_ns || rx - c.adsb_airdata_ts_ns <= kWindowNs))
+      return;
+    const bool confirmed = c.commb_ts_ns != 0 && rx - c.commb_ts_ns <= kWindowNs && [&] {
       const float d = std::fabs(b.magnetic_heading_deg - c.commb_heading_deg);
       return std::min(d, 360.0f - d) <= 10.0f && std::fabs(b.indicated_airspeed_kt - c.commb_ias_kt) <= 20.0f;
     }();
     c.commb_ts_ns = rx;
     c.commb_heading_deg = b.magnetic_heading_deg;
     c.commb_ias_kt = b.indicated_airspeed_kt;
-    if (adsb || !confirmed) return;
+    if (!confirmed) return;
+    c.confirmed_airdata_ns = rx;
     auto hd = static_cast<std::uint16_t>(std::lround(static_cast<double>(b.magnetic_heading_deg) * 100.0));
     if (hd >= 36000) hd = 0;
     const auto as = static_cast<std::uint16_t>(
@@ -558,32 +564,40 @@ class BasicTrackEngine {
       }
     }
 
-    const bool has_vel = m.has(modes::kFieldGroundSpeed) || m.has(modes::kFieldTrack) ||
-                         m.has(modes::kFieldVerticalRate) || m.has(modes::kFieldHeading) ||
-                         m.has(modes::kFieldAirspeed);
-    if (has_vel && fresh(h.vel_ts_ns, rx)) {
-      if (m.has(modes::kFieldGroundSpeed)) {
+    // Ground vector, vertical rate and air data can arrive independently.
+    // A later observation in one group must not discard a fresh field in another.
+    const bool speed = m.has(modes::kFieldGroundSpeed);
+    const bool track = m.has(modes::kFieldTrack);
+    if ((speed || track) && fresh(c.motion_ts_ns, rx)) {
+      h.vel_ts_ns = std::max(h.vel_ts_ns, rx);
+      if (speed) {
         const auto gs = static_cast<std::uint16_t>(
             std::min<long>(65534, std::lround(static_cast<double>(m.ground_speed_kt) * 10.0)));
         set_field(h.gs_dkt, gs, h.valid, kHasGroundSpeed, mask, um::kGroundSpeed);
         c.gs_ts_ns = rx;
       }
-      if (m.has(modes::kFieldTrack)) {
+      if (track) {
         auto t = static_cast<std::uint16_t>(std::lround(static_cast<double>(m.track_deg) * 100.0));
         if (t >= 36000) t = 0;
         set_field(h.track_cdeg, t, h.valid, kHasTrack, mask, um::kTrack);
       }
-      if (m.has(modes::kFieldVerticalRate)) {
-        const auto vr = static_cast<std::int16_t>(std::clamp(m.vertical_rate_fpm, -32767, 32767));
-        set_field(h.vrate_fpm, vr, h.valid, kHasVerticalRate, mask, um::kVerticalRate);
-        c.vrate_ts_ns = rx;
-      }
+    }
+    if (m.has(modes::kFieldVerticalRate) && fresh(c.vrate_ts_ns, rx)) {
+      h.vel_ts_ns = std::max(h.vel_ts_ns, rx);
+      const auto vr = static_cast<std::int16_t>(std::clamp(m.vertical_rate_fpm, -32767, 32767));
+      set_field(h.vrate_fpm, vr, h.valid, kHasVerticalRate, mask, um::kVerticalRate);
+    }
+    const bool air_data = m.has(modes::kFieldHeading) || m.has(modes::kFieldAirspeed);
+    // Equal-time direct observations win. Tentative replies are not a freshness barrier.
+    if (air_data && rx < c.confirmed_airdata_ns) {
+      ++stats_.out_of_order;
+    } else if (air_data && fresh(c.adsb_airdata_ts_ns, rx)) {
+      h.vel_ts_ns = std::max(h.vel_ts_ns, rx);
       if (m.has(modes::kFieldHeading)) {
         auto hd = static_cast<std::uint16_t>(std::lround(static_cast<double>(m.heading_deg) * 100.0));
         if (hd >= 36000) hd = 0;
         set_field(c.heading_cdeg, hd, h.valid, kHasHeading, mask, um::kHeading);
         set_flag(h, tf::kHeadingTrue, c.heading_true_north, mask, um::kHeading);
-        c.adsb_airdata_ts_ns = rx;
         // The airspeed was Comm-B's and this message has none: it is dropped,
         // since the flag can no longer say where it came from.
         if ((h.wire_flags & tf::kAirDataCommB) && !m.has(modes::kFieldAirspeed)) drop_airspeed(h, mask);
@@ -594,7 +608,6 @@ class BasicTrackEngine {
             std::min<long>(65534, std::lround(static_cast<double>(m.airspeed_kt))));
         set_field(c.airspeed_kt, as, h.valid, kHasAirspeed, mask, um::kAirspeed);
         set_flag(h, tf::kAirspeedTrue, m.airspeed_true, mask, um::kAirspeed);
-        c.adsb_airdata_ts_ns = rx;
         if ((h.wire_flags & tf::kAirDataCommB) && !m.has(modes::kFieldHeading)) drop_heading(h, mask);
         set_flag(h, tf::kAirDataCommB, false, mask, kAirData);
       }

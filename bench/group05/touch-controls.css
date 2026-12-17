@@ -146,3 +146,20 @@
 #beamforming-panel::backdrop { background: rgba(0,0,0,.65); }
 #beamforming-panel form { text-align: right; margin: 0; padding: 5px 10px; }
 #beamforming-panel iframe { flex: 1; min-height: 0; width: 100%; border: 0; }
+
+#beam-replay-demo, #beam-demo-error {
+  position: absolute; left: 10px; bottom: 150px; z-index: 2;
+  max-width: calc(100vw - 20px); padding: 8px 12px; background: #151515; color: white;
+}
+#beam-replay-demo { border: 1px solid #aaa; border-radius: 4px; cursor: pointer; }
+#beam-demo-error { bottom: 195px; }
+#group05-playback:has(#beam-replay-panel:not([hidden])) { width: min(300px, calc(100vw - 20px)); }
+#beam-replay-panel { border-top: 1px solid #666; padding: 8px 0; }
+#beam-replay-panel label { display: block; }
+#beam-replay-details select, #beam-replay-details button { margin-top: 6px; padding: 4px; }
+#beam-replay-details p { margin: 6px 0; font-variant-numeric: tabular-nums; }
+@media (max-width: 768px), (any-pointer: coarse) {
+  #beam-replay-demo { bottom: 230px; }
+  #beam-demo-error { bottom: 275px; }
+  #group05-playback { max-height: 40dvh; overflow-y: auto; }
+}

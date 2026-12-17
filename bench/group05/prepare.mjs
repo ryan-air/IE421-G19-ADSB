@@ -299,6 +299,7 @@ if (bundled) {
   await symlink(modelDir, join(stage, 'public/models'), 'dir');
 }
 if (managed) {
+  await cp(join(root, 'bench/coherent/dec09-later-rx1.adsbrec'), join(stage, 'dec09-later-rx1.adsbrec'));
   for (const file of ['workbench-launch.cjs', 'dashboard-replay.cjs']) {
     await cp(new URL('./' + file, import.meta.url), join(stage, file));
   }

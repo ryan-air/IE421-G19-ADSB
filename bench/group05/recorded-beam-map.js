@@ -3,7 +3,17 @@ function bindRecordedBeamMap(viewer) {
   const panel = document.getElementById('beamforming-panel');
   const frame = panel.querySelector('iframe');
   const clear = document.getElementById('beamforming-clear');
+  const demo = document.getElementById('beam-replay-demo');
+  if (demo) import('./beamforming/pass-replay.mjs').then(({bindPassReplay}) => {
+    bindPassReplay(viewer);
+    demo.disabled = false;
+  }).catch(error => {
+    const status = document.getElementById('beam-demo-error');
+    status.textContent = 'Beamforming replay unavailable. ' + error.message;
+    status.hidden = false;
+  });
   let entity, selectedPass;
+  window.addEventListener('beam-replay-source', () => clear.onclick());
   clear.onclick = () => {
     if (entity) viewer.entities.remove(entity);
     entity = selectedPass = undefined;

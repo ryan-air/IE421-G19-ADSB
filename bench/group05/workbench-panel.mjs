@@ -20,9 +20,20 @@ export function workbenchPanel(origin, replay = false) {
       <iframe title="ADS-B IQ Workbench" data-src="${origin}/" referrerpolicy="no-referrer"
         style="display:block;border:0;width:100%;height:calc(100% - 48px)"></iframe>
     </dialog>
-    ${replay ? `<div id="group05-playback" hidden>
+    ${replay ? `<button type="button" id="beam-replay-demo" disabled>Replay beamforming pass</button>
+    <output id="beam-demo-error" hidden></output>
+    <div id="group05-playback" hidden>
       <div class="playback-time"><span>Replay</span><span id="group05-replay-time"></span></div>
       <progress id="group05-replay-progress" aria-label="Recording playback"></progress>
+      <section id="beam-replay-panel" hidden aria-label="Recorded beamforming">
+        <label><input type="checkbox" id="beam-replay-toggle"> Show measured beamforming</label>
+        <div id="beam-replay-details" hidden>
+          <select id="beam-replay-track" aria-label="Beamforming replay track"></select>
+          <button type="button" id="beam-replay-locate">Locate track</button>
+          <p id="beam-replay-window"></p><p id="beam-replay-counts"></p><p id="beam-replay-extra"></p>
+          <small>The dot marks reception. Yellow cones show projected flight paths.</small>
+        </div>
+      </section>
       <button type="button" id="group05-stop-replay" hidden>Return to usual feed</button>
     </div>` : ''}
     <script>

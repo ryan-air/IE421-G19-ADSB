@@ -35,9 +35,10 @@ For the skyline demo, the professor asked to see **calibrated beamforming, a
 geometry-based RF ray trace, and the evidence behind each displayed aircraft**.
 The planned overlay will identify the receiver units and channels that decoded
 each reply and show per-channel SNR, estimated carrier frequency in Hz, and its
-standard deviation over a stated interval. The current viewer shows tracks.
-The real-array comparison, site ray trace and RF overlay are still to be
-completed. [Demo measurements](REPRODUCING.md#rf-evidence-for-the-skyline-demo)
+standard deviation over a stated interval. The Spring map can replay a measured RX1/RX2 pass and show when track-steered
+combining recovered additional replies. Absolute bearing calibration, per-channel
+SNR and carrier statistics on the pass, and the site ray trace remain open.
+[Beamforming replay](bench/group05/README.md#beamforming-replay) · [Demo measurements](REPRODUCING.md#rf-evidence-for-the-skyline-demo)
 
 ## Get started
 

@@ -1,7 +1,7 @@
-const {randomUUID} = require('node:crypto');
+const {createHash, randomUUID} = require('node:crypto');
 const {spawn} = require('node:child_process');
 const {createWriteStream, readFileSync, rmSync} = require('node:fs');
-const {access, mkdtemp, rm} = require('node:fs/promises');
+const {access, copyFile, mkdtemp, readFile, rm, stat} = require('node:fs/promises');
 const http = require('node:http');
 const https = require('node:https');
 const {tmpdir} = require('node:os');
@@ -13,6 +13,23 @@ const {pathToFileURL} = require('node:url');
 
 const maxRecording = 32 * 1024 ** 3;
 const loopback = '127.0.0.1';
+const beamSample = 'dec09-later-rx1.adsbrec';
+// The three-aircraft demo and the full RX1 decode share the same IQ timebase.
+const beamSampleHashes = new Map([
+  [53060, '36be006b113f2ebcaa1594f6a4755ba86c0d4496bd11594deee1fddfe96659bb'],
+  [2735763, 'b1f069689b4a0e41f80bc862fdb67a18df9e07ea5c630af3f004c88af3a0195c']
+]);
+
+async function matchBeamSample(path) {
+  const expected = beamSampleHashes.get((await stat(path)).size);
+  if (!expected) return null;
+  const data = await readFile(path);
+  if (createHash('sha256').update(data).digest('hex') !== expected) return null;
+  // The publisher starts its clock at the first frame. Convert its original radio tick to IQ time.
+  const headerSize = data.readUInt16LE(10);
+  return {recording: 'dec09-later', firstSampleSeconds:
+    Number(data.readBigUInt64LE(headerSize + 8)) / data.readUInt32LE(12)};
+}
 
 async function saveRecording(input, length, path) {
   if (!Number.isSafeInteger(length) || length <= 0 || length > maxRecording) {
@@ -198,6 +215,7 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
       const dir = await mkdtemp(join(tmpdir(), 'spring-feed-replay-'));
       pending = {dir, path: join(dir, 'recording.adsbrec')};
       await getRecording(pending.path);
+      const beamPass = await matchBeamSample(pending.path);
       const {Gateway} = await import(pathToFileURL(gatewayModule).href);
       // Give every replay its own book, sockets and feed session.
       pending.gateway = new Gateway({
@@ -223,7 +241,7 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
       active.closed.then(() => rm(dir, {recursive: true, force: true})).catch(console.error);
       res.status(201).json({
         websocketUrl: 'ws://127.0.0.1:' + active.gateway.address().port + '/gateway/map/ws',
-        startedAtMs: active.startedAtMs, durationMs: active.durationMs
+        startedAtMs: active.startedAtMs, durationMs: active.durationMs, beamPass
       });
     } catch (error) {
       await dispose(pending).catch(console.error);
@@ -273,6 +291,8 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
     if (!req.is('application/octet-stream')) throw new Error('Choose an .adsbrec file.');
     await saveRecording(req, Number(req.get('Content-Length')), path);
   }));
+  app.post('/api/workbench/replay/beamforming', (req, res) => start(req, res, path =>
+    copyFile(join(__dirname, beamSample), path)));
   app.post('/api/workbench/replay/run/:id', (req, res) => start(req, res, async (path) => {
     if (!/^[a-f0-9]{16}$/.test(req.params.id)) throw new Error('Choose a completed Workbench run.');
     const response = await fetch(workbenchOrigin + '/api/runs/' + req.params.id + '/scenario.adsbrec', {
@@ -314,4 +334,4 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
   };
 }
 
-module.exports = {registerReplay, maxRecording};
+module.exports = {registerReplay, maxRecording, matchBeamSample};

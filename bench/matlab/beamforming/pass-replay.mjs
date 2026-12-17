@@ -1,0 +1,109 @@
+import {loadRecording} from './recordings.mjs';
+
+const radioHz = 12_000_000;
+
+export function passAtTime(pass, seconds) {
+  const row = pass.trials.find(trial => trial.start <= seconds && seconds < trial.end);
+  const fixes = pass.fixes.filter(fix => fix[0] <= seconds);
+  const received = pass.trials.flatMap(trial => trial.additions || [])
+    .filter(event => event.tick / radioHz <= seconds);
+  const last = received.at(-1);
+  const windowNew = row ? received.filter(event => event.tick >= row.start * radioHz).length : 0;
+  return {row, fixes, last, total: received.length, windowNew};
+}
+
+export function bindPassReplay(viewer) {
+  const el = name => document.getElementById('beam-replay-' + name);
+  const panel = el('panel'), toggle = el('toggle'), details = el('details'), tracks = el('track');
+  let report, entity, seconds = 0, generation = 0;
+  const position = ([,lat,lon,feet]) => Cesium.Cartesian3.fromDegrees(lon, lat, feet * .3048);
+
+  function removeEntity() {
+    if (entity) viewer.entities.remove(entity);
+    entity = undefined;
+  }
+
+  function draw() {
+    details.hidden = !toggle.checked;
+    if (!report || !toggle.checked) {
+      removeEntity();
+      return;
+    }
+    const pass = report.tracks[tracks.value];
+    const {row, fixes, last, total, windowNew} = passAtTime(pass, seconds);
+    const scored = row?.status === 'scored';
+    const phase = scored ? 'RX2 phase ' + row.rx2AppliedDeg + '°' : 'Insufficient phase calibration';
+    el('window').textContent = row ? row.start + '–' + row.end + ' s · ' + phase :
+      seconds < pass.trials[0].start ? 'Collecting phase references' : 'Scoring interval finished';
+    el('counts').textContent = row ? 'Full window: RX1 ' + row.rx1 + ' · RX2 ' + row.rx2 +
+      ' · either ' + row.union + ' · magnitude ' + row.magnitude + ' · beam ' + (scored ? row.beam : '—') : '';
+    el('extra').textContent = total + ' additional ' + (total === 1 ? 'reply' : 'replies') + ' so far' +
+      (last ? ' · latest at ' + (last.tick / radioHz).toFixed(2) + ' s' : '');
+    if (!entity) {
+      entity = viewer.entities.add({
+        name: pass.callsign + ' · measured RX1/RX2 replay',
+        point: {pixelSize: 13, outlineColor: Cesium.Color.BLACK, outlineWidth: 2,
+          disableDepthTestDistance: Number.POSITIVE_INFINITY},
+        label: {font: '14px sans-serif', showBackground: true, pixelOffset: new Cesium.Cartesian2(0, -25),
+          disableDepthTestDistance: Number.POSITIVE_INFINITY},
+        polyline: {width: 3, material: Cesium.Color.AQUAMARINE}
+      });
+    }
+    const fix = fixes.at(-1);
+    entity.show = Boolean(fix && seconds - fix[0] <= 15);
+    if (entity.show) {
+      entity.position = position(fix);
+      entity.polyline.positions = fixes.map(position);
+      entity.point.color = !scored ? Cesium.Color.LIGHTGRAY :
+        windowNew ? Cesium.Color.LIMEGREEN : Cesium.Color.DEEPSKYBLUE;
+      entity.label.text = pass.callsign + (scored ? ' · +' + windowNew + ' this window' : ' · unscored');
+    }
+    viewer.scene.requestRender();
+  }
+
+  function locate() {
+    if (!report || !toggle.checked) return;
+    const points = report.tracks[tracks.value].fixes.map(position);
+    if (!points.length) return;
+    const sphere = Cesium.BoundingSphere.fromPoints(points);
+    viewer.camera.flyToBoundingSphere(sphere, {duration: .5,
+      offset: new Cesium.HeadingPitchRange(0, -Math.PI / 2, Math.max(7000, 4 * sphere.radius))});
+  }
+
+  window.addEventListener('beam-replay-source', async ({detail: {beamPass, enableBeam}}) => {
+    const current = ++generation;
+    removeEntity();
+    report = undefined;
+    panel.hidden = true;
+    tracks.replaceChildren();
+    seconds = beamPass?.firstSampleSeconds || 0;
+    if (!beamPass) return;
+    try {
+      const data = await loadRecording(beamPass.recording);
+      if (generation !== current) return;
+      report = data;
+      for (const [key, pass] of Object.entries(data.tracks)) {
+        tracks.add(new Option(pass.callsign || key, key));
+      }
+      // Show the pass with the most calibrated windows on first open.
+      const eligible = pass => pass.trials.filter(row => row.status === 'scored').length;
+      tracks.value = Object.keys(data.tracks).sort((a,b) => eligible(data.tracks[b]) - eligible(data.tracks[a]))[0];
+      panel.hidden = false;
+      toggle.checked = Boolean(enableBeam);
+      draw();
+      locate();
+    } catch (error) {
+      if (current !== generation) return;
+      const output = document.getElementById('beam-demo-error');
+      output.textContent = 'Beamforming evidence unavailable. ' + error.message;
+      output.hidden = false;
+    }
+  });
+  window.addEventListener('beam-replay-time', ({detail}) => {
+    seconds = detail;
+    if (report && toggle.checked) draw();
+  });
+  toggle.onchange = () => { draw(); locate(); };
+  tracks.onchange = () => { removeEntity(); draw(); locate(); };
+  el('locate').onclick = locate;
+}

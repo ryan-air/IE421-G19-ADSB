@@ -102,6 +102,14 @@ using `adsb-demod --format sc16q11 --rate 2400000 --weak-bits 0` and filtering D
 A SHA-256 match identifies the replay. Its first 12 MHz
 radio tick aligns the publisher clock with the excerpt's sample time.
 
+For a reply in the current six-second window, the panel shows its payload,
+aligned radio time, decoding channel(s) or beam addition, and RX1 / RX2 / beam
+SNR. A dash means the local estimator or steering reference was unavailable.
+Full-window medians use the same replies on all displayed paths. Both IQ
+channels belong to one Pluto+. The optional `--beam-site SURVEY.json` argument
+to `prepare.mjs` enables geometry for a documented installation.
+[Measurement method, results and survey fields](../coherent/TRACK_PASS.md#per-reply-rf-evidence)
+
 ## Kalman forecast comparison
 
 Open **Kalman forecasts** in the collision settings panel. Select an airborne
@@ -270,8 +278,7 @@ frequency estimates. Add the mean frequency, sample standard deviation,
 observation count and interval for the pass. Show missing measurements as
 unavailable.
 
-The viewer already replays decoded tracks. The RF evidence overlay still
-needs per-channel analysis joined by aircraft, payload and aligned event time.
+The December 9 replay includes joined channel and beam SNR. Field verification of absolute bearing and reflections, and pass-level carrier statistics, remain open.
 [Demo measurements](../../REPRODUCING.md#rf-evidence-for-the-skyline-demo)
 
 ## Existing work reused

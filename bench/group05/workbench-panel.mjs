@@ -31,6 +31,7 @@ export function workbenchPanel(origin, replay = false) {
           <select id="beam-replay-track" aria-label="Beamforming replay track"></select>
           <button type="button" id="beam-replay-locate">Locate track</button>
           <p id="beam-replay-window"></p><p id="beam-replay-counts"></p><p id="beam-replay-extra"></p>
+          <p id="beam-replay-snr" title="Matched replies with usable local noise estimates on every displayed path. Dash means unavailable."></p><p id="beam-replay-reply"></p><p id="beam-replay-site"></p>
           <small>The dot marks reception. Yellow cones show projected flight paths.</small>
         </div>
       </section>

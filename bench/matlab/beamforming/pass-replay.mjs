@@ -1,5 +1,7 @@
 import {loadRecording} from './recordings.mjs';
 
+import {parseMeasurements, describeReply, windowSnr, describeSite, drawPaths} from './replay-rf.mjs';
+
 const radioHz = 12_000_000;
 
 export function passAtTime(pass, seconds) {
@@ -15,10 +17,13 @@ export function passAtTime(pass, seconds) {
 export function bindPassReplay(viewer) {
   const el = name => document.getElementById('beam-replay-' + name);
   const panel = el('panel'), toggle = el('toggle'), details = el('details'), tracks = el('track');
-  let report, entity, seconds = 0, generation = 0;
+  let report, measurements, rfError, entity, rayEvent, rays = [], seconds = 0, generation = 0;
   const position = ([,lat,lon,feet]) => Cesium.Cartesian3.fromDegrees(lon, lat, feet * .3048);
 
   function removeEntity() {
+    for (const ray of rays) viewer.entities.remove(ray);
+    rays = [];
+    rayEvent = undefined;
     if (entity) viewer.entities.remove(entity);
     entity = undefined;
   }
@@ -27,6 +32,7 @@ export function bindPassReplay(viewer) {
     details.hidden = !toggle.checked;
     if (!report || !toggle.checked) {
       removeEntity();
+      viewer.scene.requestRender();
       return;
     }
     const pass = report.tracks[tracks.value];
@@ -39,6 +45,17 @@ export function bindPassReplay(viewer) {
       ' · either ' + row.union + ' · magnitude ' + row.magnitude + ' · beam ' + (scored ? row.beam : '—') : '';
     el('extra').textContent = total + ' additional ' + (total === 1 ? 'reply' : 'replies') + ' so far' +
       (last ? ' · latest at ' + (last.tick / radioHz).toFixed(2) + ' s' : '');
+    const events = measurements?.tracks.get(tracks.value) || [];
+    const event = row && events.findLast(e => e.tick <= seconds * radioHz && e.tick >= row.start * radioHz);
+    el('snr').textContent = rfError || (row && measurements ? windowSnr(events, row) : '');
+    el('reply').textContent = event ? describeReply(event) : '';
+    const site = describeSite(report.site, measurements?.calibration, tracks.value, pass, event);
+    el('site').textContent = site.text;
+    if (rayEvent !== event) {
+      for (const ray of rays) viewer.entities.remove(ray);
+      rays = drawPaths(viewer, report.site, site.path);
+      rayEvent = event;
+    }
     if (!entity) {
       entity = viewer.entities.add({
         name: pass.callsign + ' · measured RX1/RX2 replay',
@@ -73,7 +90,9 @@ export function bindPassReplay(viewer) {
   window.addEventListener('beam-replay-source', async ({detail: {beamPass, enableBeam}}) => {
     const current = ++generation;
     removeEntity();
-    report = undefined;
+    report = measurements = undefined;
+    viewer.scene.requestRender();
+    rfError = '';
     panel.hidden = true;
     tracks.replaceChildren();
     seconds = beamPass?.firstSampleSeconds || 0;
@@ -81,6 +100,17 @@ export function bindPassReplay(viewer) {
     try {
       const data = await loadRecording(beamPass.recording);
       if (generation !== current) return;
+      let evidence;
+      try {
+        const response = await fetch(new URL('./dec09-later-rf.jsonl', import.meta.url));
+        if (!response.ok) throw Error('Could not load per-reply measurements.');
+        evidence = parseMeasurements(await response.text(), data);
+      } catch (error) {
+        if (generation !== current) return;
+        rfError = 'SNR unavailable. ' + error.message;
+      }
+      if (generation !== current) return;
+      measurements = evidence;
       report = data;
       for (const [key, pass] of Object.entries(data.tracks)) {
         tracks.add(new Option(pass.callsign || key, key));

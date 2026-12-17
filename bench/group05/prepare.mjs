@@ -63,7 +63,7 @@ renderer = replaceOnce(renderer, 'baseLayerPicker: false',
   navigationInstructionsInitiallyVisible: false,
   baseLayerPicker: false`);
 renderer = replaceOnce(renderer, '\nviewer.camera.flyTo({',
-  '\nbindGroup05TouchControls(viewer);\n\nviewer.camera.flyTo({');
+  '\nbindGroup05TouchControls(viewer);\nbindRecordedBeamMap(viewer);\n\nviewer.camera.flyTo({');
 renderer = replaceOnce(renderer, 'duration: 2', 'duration: 0');
 renderer = replaceOnce(renderer, 'fromDegrees(-87.6298, 41.8781, 15000)',
   'fromDegrees(-87.6298, 41.8781, 45000)');
@@ -203,6 +203,8 @@ index = replaceOnce(index, '    <div id="controlPanel">',
 index = replaceOnce(index, '        </select>\n    </div>',
   `        </select>
     </div>
+    <button type="button" id="beamforming-clear" hidden>Clear recorded pass</button>
+    <button type="button" id="beamforming-open" aria-haspopup="dialog">Beamforming Lab</button>
     <div id="group05-touch-controls" role="group" aria-label="Map controls">
       <button type="button" data-camera="zoomIn" aria-label="Zoom in">+</button>
       <button type="button" data-camera="zoomOut" aria-label="Zoom out">−</button>
@@ -220,6 +222,12 @@ index = replaceOnce(index, '<script src="config-fetch.js"></script>',
       <input id="group05-controlled-conflict" type="checkbox"> Show controlled conflict (synthetic aircraft)
     </label>
     ${panel}
+    <dialog id="beamforming-panel" aria-label="Beamforming Lab">
+      <form method="dialog"><button type="submit">Return to map</button></form>
+      <iframe title="Beamforming Lab"></iframe>
+    </dialog>
+    <script src="beamforming-panel.js"></script>
+    <script src="recorded-beam-map.js"></script>
     <script src="touch-controls.js?v=2"></script>
     <script src="live-feed.js"></script>
     <script src="gateway-address.js"></script>
@@ -299,9 +307,10 @@ if (managed) {
 await cp(join(source, 'package.json'), join(stage, 'package.json'));
 await cp(join(source, 'public/config-fetch.js'), join(stage, 'public/config-fetch.js'));
 await cp(new URL('./track-adapter.js', import.meta.url), join(stage, 'public/track-adapter.js'));
-for (const asset of ['touch-controls.css', 'touch-controls.js', 'conflict-notices.js']) {
+for (const asset of ['touch-controls.css', 'touch-controls.js', 'conflict-notices.js', 'beamforming-panel.js', 'recorded-beam-map.js']) {
   await cp(new URL('./' + asset, import.meta.url), join(stage, 'public', asset));
 }
+await cp(join(root, 'bench/matlab/beamforming'), join(stage, 'public/beamforming'), {recursive: true});
 for (const asset of ['kalman-panel.mjs', 'kalman-worker.mjs']) {
   await cp(new URL('./' + asset, import.meta.url), join(stage, 'public', asset));
 }

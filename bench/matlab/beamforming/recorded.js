@@ -1,0 +1,130 @@
+import {loadRecording, originalRecording, recordings, summarizePass} from './recordings.mjs';
+
+{
+  const el = id => document.getElementById(id);
+  const selector = el('track');
+  const capture = el('recording');
+  const reports = new Map();
+  let report;
+
+  function choose(key) {
+    if (!report.tracks[key]) return;
+    selector.value = key;
+    for (const row of el('comparison-rows').rows) {
+      row.classList.toggle('selected', row.dataset.recording === capture.value && row.dataset.track === key);
+    }
+    const track = report.tracks[key];
+    el('results').hidden = true;
+    const total = track.trials.reduce((sum, r) => sum + r.union, 0);
+    el('pass-baseline').textContent = total + ' distinct replies decoded by RX1 or RX2 across ' +
+      track.trials.length + ' test windows. The simulated array controls are separate from this recorded comparison.';
+    el('steer-pass').disabled = false;
+  }
+
+  function showResults() {
+    const rows = report.tracks[selector.value].trials;
+    const scored = rows.filter(r => r.status === 'scored');
+    const added = scored.flatMap(r => r.additions);
+    const beamLost = scored.reduce((sum,r) => sum + r.missedByBeam, 0);
+    const baseline = scored.reduce((sum,r) => sum + r.union, 0);
+    el('pass-summary').textContent = added.length + ' additional replies over the ' + baseline +
+      ' decoded by either channel in ' + scored.length + ' scored windows.';
+    const alsoSingle = added.filter(e => e.windowedSingle).length;
+    const matlabMatches = added.filter(e => e.matlab?.beam).length;
+    const matlabSingles = added.filter(e => e.matlab?.rx1 || e.matlab?.rx2).length;
+    el('pass-check').textContent = matlabMatches + ' of the additions were also decoded by MATLAB on the combined IQ, and ' + matlabSingles + ' on individual IQ. ' +
+      'Magnitude combining recovered ' + added.filter(e => e.alsoMagnitude).length +
+      ' of the additions. A second individual-channel run with the same windows and scaling recovered ' +
+      alsoSingle + '. The steered beam missed ' + beamLost + ' baseline replies.';
+    el('pass-rows').replaceChildren();
+    for (const r of rows) {
+      const row = el('pass-rows').insertRow();
+      for (const value of [r.start + '–' + r.end, r.status === 'scored' ? r.rx2AppliedDeg + '°' : '—',
+        r.rx1, r.rx2, r.union, r.magnitude, r.beam ?? '—', r.additions?.length ?? '—']) {
+        row.insertCell().textContent = value;
+      }
+    }
+    el('events').textContent = added.map(e => (e.tick / 12e6).toFixed(6) + ' s  ' + e.payload +
+      (e.matlab?.beam ? '  MATLAB beam' : '') + (e.matlab?.rx1 ? '  MATLAB RX1' : '') +
+      (e.matlab?.rx2 ? '  MATLAB RX2' : '') + (e.alsoMagnitude ? '  magnitude' : '')).join('\n') || (scored.length ? 'No additional replies' : 'No scored windows');
+    if (!scored.length) {
+      el('pass-summary').textContent = 'No window met the phase-calibration threshold for this track.';
+      el('pass-check').textContent = 'The individual-channel and magnitude counts are available below.';
+    }
+    el('results').hidden = false;
+  }
+
+  function selectRecording(id, requestedTrack) {
+    capture.value = id;
+    report = reports.get(id);
+    el('capture').textContent = report.capture + ' · 2.4 MS/s paired recording';
+    selector.replaceChildren();
+    for (const [key, track] of Object.entries(report.tracks)) {
+      selector.add(new Option((track.callsign || 'Aircraft') + ' · ' + key, key));
+    }
+    choose(Object.hasOwn(report.tracks, requestedTrack) ? requestedTrack : selector.value);
+  }
+
+  function comparison() {
+    let baseline = 0, allBaseline = 0, extra = 0, positive = 0, tested = 0, unscored = 0;
+    for (const {id, label} of recordings) {
+      for (const [key, track] of Object.entries(reports.get(id).tracks)) {
+        const s = summarizePass(track);
+        if (id !== originalRecording) {
+          baseline += s.baseline;
+          allBaseline += s.allBaseline;
+          extra += s.newReplies;
+          if (s.scored) tested++;
+          else unscored++;
+          if (s.newReplies) positive++;
+        }
+        const row = el('comparison-rows').insertRow();
+        row.dataset.recording = id;
+        row.dataset.track = key;
+        row.insertCell().textContent = label;
+        const button = document.createElement('button');
+        button.textContent = track.callsign || key;
+        button.onclick = () => {
+          selectRecording(id, key);
+          showResults();
+          el('pass-detail').scrollIntoView({block:'start'});
+        };
+        row.insertCell().append(button);
+        for (const value of [s.scored + ' / ' + s.attempted, s.baseline, s.scored ? s.newReplies : '—',
+          s.baseline ? (100 * s.newReplies / s.baseline).toFixed(1) + '%' : '—',
+          s.scored ? s.beyondMagnitude : '—', s.scored ? s.corroborated : '—', s.scored ? s.lost : '—']) {
+          row.insertCell().textContent = value;
+        }
+      }
+    }
+    el('repeat-summary').textContent = 'Follow-up excerpts added ' + extra + ' replies to ' + baseline +
+      ' distinct replies from RX1 or RX2 in scored windows (' + (baseline ? (100 * extra / baseline).toFixed(1) + '%' : 'gain unavailable') +
+      '). ' + positive + ' of ' + tested + ' scored tracks gained replies. ' +
+      (unscored ? unscored + ' tracks had no qualifying windows. ' : '') +
+      (allBaseline ? 'Including windows where steering was skipped, the gain was ' +
+        (100 * extra / allBaseline).toFixed(1) + '%.' : '');
+  }
+
+  try {
+    const data = await Promise.all(recordings.map(item => loadRecording(item.id)));
+    recordings.forEach(({id,label}, i) => {
+      reports.set(id, data[i]);
+      capture.add(new Option(label, id));
+    });
+    comparison();
+    const params = new URLSearchParams(location.search);
+    const id = params.get('recording');
+    selectRecording(reports.has(id) ? id : originalRecording, params.get('track'));
+    if (params.has('track')) showResults();
+    capture.disabled = selector.disabled = false;
+    capture.onchange = () => selectRecording(capture.value);
+    selector.onchange = () => choose(selector.value);
+    el('steer-pass').onclick = showResults;
+    el('map-pass').hidden = window.parent === window;
+    el('map-pass').disabled = false;
+    el('map-pass').onclick = () => parent.postMessage({type:'beamforming-map-pass', recording:capture.value,
+      track:selector.value}, location.origin);
+  } catch (error) {
+    el('capture').textContent = 'Recorded-pass comparison unavailable. ' + error.message;
+  }
+}

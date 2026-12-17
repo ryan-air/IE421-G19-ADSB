@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Recorded aircraft passes · Beamforming Lab</title>
+  <link rel="stylesheet" href="beamforming.css">
+  <style>
+    .pass-controls { display:flex; flex-wrap:wrap; gap:1rem; align-items:end; margin:1rem 0; }
+    .comparison { margin-bottom:1rem; }
+    #comparison-rows td:nth-child(2) { text-align:left; }
+    #comparison-rows tr.selected { background:#24382f; }
+    #comparison-rows button { white-space:nowrap; }
+    .pass-controls label { min-width:12rem; } .pass-controls button { margin-bottom:1px; }
+    .scroll-table { overflow:auto; }
+    table { width:100%; border-collapse:collapse; margin:.6rem 0; font-variant-numeric:tabular-nums; }
+    th, td { padding:.45rem; text-align:right; border-bottom:1px solid var(--line); }
+    th:first-child, td:first-child { text-align:left; white-space:nowrap; }
+    th { font-weight:500; color:var(--muted); }
+    td:last-child { color:var(--trace); }
+    .pass-summary { font-size:1.1rem; margin:1rem 0 .5rem; color:var(--text); }
+    details { margin:.75rem 0; } summary { cursor:pointer; }
+  </style>
+</head><body>
+  <main>
+    <div class="intro"><div><h1>Recorded aircraft passes</h1><p id="capture">Loading paired IQ results…</p></div>
+      <a href="beamforming.html">Array simulator</a></div>
+    <section class="comparison">
+      <h2>Pass comparison</h2>
+      <p id="repeat-summary" aria-live="polite"></p>
+      <div class="scroll-table"><table>
+        <thead><tr><th>Recording</th><th>Track</th><th>Scored / tried</th><th>Either RX</th><th>New</th><th>Gain</th><th>Beyond magnitude</th><th>Corroborated</th><th>Missed by beam</th></tr></thead>
+        <tbody id="comparison-rows"></tbody>
+      </table></div>
+      <p>Gain is additional replies divided by distinct single-channel replies in scored windows. Corroborated additions also decoded on the beam in MATLAB and passed both individual-channel checks. Select a track to inspect its windows.</p>
+    </section>
+    <section id="pass-detail">
+      <h2>Track-referenced steering</h2>
+      <p>The offline decoder aligned RX2 to earlier clean replies from the selected aircraft, then held that phase for the next six seconds. The phase is measured in the recording. Absolute beam azimuth is uncalibrated.</p>
+      <div class="pass-controls">
+        <label>Recording<select id="recording" disabled></select></label>
+        <label>Recorded track<select id="track" disabled></select></label>
+        <button id="map-pass" disabled>Show track on Spring map</button>
+        <button id="steer-pass" disabled>View steered results</button>
+      </div>
+      <p id="pass-baseline" aria-live="polite"></p>
+      <div id="results" hidden>
+        <p class="pass-summary" id="pass-summary"></p>
+        <p id="pass-check"></p>
+        <div class="scroll-table"><table>
+          <thead><tr><th>IQ time (s)</th><th>RX2 phase</th><th>RX1</th><th>RX2</th><th>Either RX</th><th>Magnitude</th><th>Steered</th><th>New</th></tr></thead>
+          <tbody id="pass-rows"></tbody></table></div>
+        <p>New counts exact DF17 payloads absent from both individual decodes within 200 µs. An em dash marks a window with insufficient phase calibration.</p>
+        <details><summary>Additional replies by time and payload</summary>
+          <pre id="events"></pre></details>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="recorded.js"></script>
+</body></html>

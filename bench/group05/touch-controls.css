@@ -123,3 +123,26 @@
 #collisionBox button:focus-visible { outline: 2px solid #ffcc00; outline-offset: -2px; }
 #collisionBox button:hover { background: rgba(255, 255, 255, .09); }
 #collisionBox .risk-info { white-space: pre-line; }
+
+#beamforming-open, #beamforming-panel button {
+  padding: 8px 12px;
+  border: 1px solid #777;
+  border-radius: 4px;
+  background: #252525;
+  color: white;
+  cursor: pointer;
+}
+#beamforming-panel {
+  box-sizing: border-box;
+  width: min(1220px, 96vw);
+  height: 94vh;
+  height: 94dvh;
+  padding: 0;
+  border: 1px solid #50625c;
+  border-radius: 8px;
+  background: #0e1616;
+}
+#beamforming-panel[open] { display: flex; flex-direction: column; }
+#beamforming-panel::backdrop { background: rgba(0,0,0,.65); }
+#beamforming-panel form { text-align: right; margin: 0; padding: 5px 10px; }
+#beamforming-panel iframe { flex: 1; min-height: 0; width: 100%; border: 0; }

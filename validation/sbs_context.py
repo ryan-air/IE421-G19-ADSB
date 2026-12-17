@@ -120,7 +120,7 @@ def lag_stats(lags):
                 p95_absolute_ms=absolute[math.ceil(.95*len(lags))-1]/1e6 if lags else None)
 
 
-def audit(folder):
+def observations(folder):
     meta = json.loads((folder/'feed.json').read_text())
     if meta['speed'] != 1 or meta['sent'] != meta['records']:
         raise ValueError('expected fully sent 1x comparison')
@@ -168,6 +168,11 @@ def audit(folder):
             times.sort()
     if not pools or not inputs:
         raise ValueError('no comparison data')
+    return by_type, empty, inputs, accepted, pools, extra, original_lags
+
+
+def audit(folder):
+    by_type, empty, inputs, accepted, pools, extra, original_lags = observations(folder)
     result = dict(extra=len(extra), remaining_sbs=sum(len(p.live) for p in pools.values()),
                   type_codes=Counter(row[2] for row in extra))
     for ms in (100, 250, 500):

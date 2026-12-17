@@ -1,5 +1,4 @@
 import { radiusM, sixSecondForecasts } from './gateway/six_second_forecast.mjs';
-import { canFitTurnTrack } from './gateway/turn_forecast.mjs';
 
 const historyMs = 20_000;
 const positionReportMask = 1 | (1 << 12); // kPosition and kPositionRefresh
@@ -36,26 +35,35 @@ function sampleTurn() {
   return { aircraft, positions, velocities };
 }
 
-function canForecast({ aircraft, positions }, nowMs) {
+export function canForecast({ aircraft, positions }, nowMs) {
   const latest = positions.at(-1);
   return latest && nowMs - latest.timestamp <= positionTimeoutMs &&
     (positions.length >= 2 || (Number.isFinite(aircraft.gs) && aircraft.gs > 0 && Number.isFinite(aircraft.track)));
 }
 
-// Hold the current aircraft while it supports the requested models.
-export function automaticTrack(histories, currentHex, nowMs, preferTurn) {
-  const current = histories.get(currentHex);
-  let fallback;
-  if (current && canForecast(current, nowMs)) {
-    if (!preferTurn || canFitTurnTrack(current.positions, current.velocities, nowMs)) return currentHex;
-    fallback = currentHex;
-  }
-  for (const [hex, entry] of histories) {
-    if (hex === currentHex || !canForecast(entry, nowMs)) continue;
-    if (!preferTurn || canFitTurnTrack(entry.positions, entry.velocities, nowMs)) return hex;
-    fallback ??= hex;
-  }
-  return fallback;
+const displayRadiusNm = 10;
+const radians = Math.PI / 180;
+const maxHaversine = Math.sin(displayRadiusNm * 1852 / (2 * 6371008.8)) ** 2;
+
+export function withinDisplayRadius(aircraft, center) {
+  if (!center) return false;
+  const dLat = (aircraft.lat - center.lat) * radians;
+  const dLon = (aircraft.lon - center.lon) * radians;
+  const haversine = Math.sin(dLat / 2) ** 2 + Math.cos(aircraft.lat * radians) *
+    Math.cos(center.lat * radians) * Math.sin(dLon / 2) ** 2;
+  return haversine <= maxHaversine;
+}
+
+function mapCenter(viewer) {
+  const { canvas, camera } = viewer;
+  if (!canvas.clientWidth || !canvas.clientHeight) return null;
+  const globe = viewer.scene.globe;
+  const pixel = new Cesium.Cartesian2(canvas.clientWidth / 2, canvas.clientHeight / 2);
+  const ray = camera.getPickRay(pixel);
+  const hit = (ray && globe.pick(ray, viewer.scene)) || camera.pickEllipsoid(pixel, globe.ellipsoid);
+  if (!hit) return null;
+  const p = globe.ellipsoid.cartesianToCartographic(hit);
+  return { lat: Cesium.Math.toDegrees(p.latitude), lon: Cesium.Math.toDegrees(p.longitude) };
 }
 
 export function setupGroup05Kalman(viewer) {
@@ -66,8 +74,8 @@ export function setupGroup05Kalman(viewer) {
       <p class="kalman-caption">6-second paths · nominal 95% endpoint radii</p>
       <label><input type="checkbox" id="kalman-constant" checked> <span class="kalman-line constant"></span> Constant velocity</label>
       <label><input type="checkbox" id="kalman-turn" checked> <span class="kalman-line turn"></span> Turn-aware (IMM)</label>
-      <label for="kalman-aircraft">Track</label>
-      <select id="kalman-aircraft"><option value="">Automatic</option><option value="sample">Sample turn (simulated)</option></select>
+      <label for="kalman-aircraft">Forecast details</label>
+      <select id="kalman-aircraft"><option value="">All within ${displayRadiusNm} NM of map center</option><option value="sample">Sample turn (simulated)</option></select>
       <button type="button" id="kalman-focus" disabled>Zoom to forecast</button>
       <p id="kalman-status" role="status"></p>
       <p id="kalman-probability" hidden></p>
@@ -101,12 +109,19 @@ export function setupGroup05Kalman(viewer) {
   const histories = new Map();
   const sample = sampleTurn();
   let nowMs = 0;
-  let autoHex;
+  const worker = new Worker(new URL('./kalman-worker.mjs', import.meta.url), { type: 'module' });
+  const drawings = new Map();
+  sample.forecasts = sixSecondForecasts(sample, sample.aircraft.timestamp);
+  let inFlight;
+  let workTimer;
+  let dirty = false;
+  let workerFailed = false;
+  let visible = () => true;
   let options = '';
   let focusSphere;
   let pendingRender;
 
-  function draw(points, model) {
+  function draw(points, model, hex, index, previous) {
     const positions = points.map(({ lat, lon, altitude }) =>
       Cesium.Cartesian3.fromDegrees(lon, lat, altitude * feetToMetres));
     const endpoint = positions.at(-1);
@@ -118,71 +133,94 @@ export function setupGroup05Kalman(viewer) {
         new Cesium.Cartesian3(radius * Math.cos(angle), radius * Math.sin(angle), 0), new Cesium.Cartesian3());
     });
     const line = { material: model.material, arcType: Cesium.ArcType.NONE };
-    layer.entities.add({
-      position: endpoint,
+    const pathEntity = previous?.path ?? layer.entities.add({
+      id: hex + '-' + index + '-path',
       point: { pixelSize: 7, color: model.color, outlineColor: Cesium.Color.BLACK, outlineWidth: 1 },
-      polyline: { ...line, positions, width: model.width },
+      polyline: { ...line, width: model.width },
     });
-    layer.entities.add({ polyline: { ...line, positions: ring, width: 2 } });
-    return { endpoint, bounds: positions.concat(ring) };
+    const ringEntity = previous?.ring ?? layer.entities.add({
+      id: hex + '-' + index + '-ring', polyline: { ...line, width: 2 },
+    });
+    pathEntity.position = endpoint;
+    pathEntity.polyline.positions = positions;
+    ringEntity.polyline.positions = ring;
+    return { path: pathEntity, ring: ringEntity, points, bounds: positions.concat(ring) };
   }
 
   function renderPaths() {
-    layer.entities.removeAll();
-    focus.disabled = true;
-    focusSphere = undefined;
-    probability.hidden = true;
-    probability.textContent = '';
-    if (!select.value) {
-      autoHex = automaticTrack(histories, autoHex, nowMs, models[1].input.checked);
-      select.options[0].text = autoHex ? 'Automatic · ' + histories.get(autoHex).aircraft.label : 'Automatic';
-    }
     const simulated = select.value === 'sample';
-    const entry = simulated ? sample : histories.get(select.value || autoHex);
-    const time = simulated ? sample.aircraft.timestamp : nowMs;
-    if (models.every(({ input }) => !input.checked)) return 'Choose a filter to draw its path.';
-    if (!entry && !histories.size) {
-      return 'Waiting for airborne positions. Check the live feed, start a replay, or check the aircraft type filter.';
-    }
-    if (!entry || (!simulated && !canForecast(entry, nowMs))) {
-      return 'Waiting for two recent positions, or a position with ground speed and track.';
-    }
-    const endpoints = [];
+    const center = mapCenter(viewer);
+    const nextKeys = new Set();
     const bounds = [];
-    const forecasts = sixSecondForecasts(entry, time);
-    const estimates = [];
-    let courseChange;
-    for (const [index, model] of models.entries()) {
-      const path = forecasts[index];
-      if (!model.input.checked || !path?.every(({ lat, lon, altitude, radius }) =>
-        [lat, lon, altitude, radius].every(Number.isFinite) && radius > 0)) continue;
-      const forecast = draw(path, model);
-      const estimate = path.at(-1).horizontalContainment;
-      if (estimate) {
-        courseChange = estimate.cohort;
-        estimates.push(model.label + ' ' + (estimate.probability * 100).toFixed(1) +
-          '% (' + estimate.hits + '/' + estimate.trials + ')');
+    let nearby = 0;
+    let available = 0;
+    let detail;
+    for (const [hex, entry] of simulated ? [['sample', sample]] : histories) {
+      if (!simulated && (!canForecast(entry, nowMs) || !visible(entry.aircraft))) continue;
+      const paths = entry.forecasts;
+      if (!paths) continue;
+      const inRadius = simulated || withinDisplayRadius(entry.aircraft, center);
+      const selected = select.value === hex;
+      const endpoints = [];
+      const estimates = [];
+      let cohort;
+      let hasPath = false;
+      for (const [index, model] of models.entries()) {
+        const path = paths[index];
+        if (!model.input.checked || !path) continue;
+        hasPath = true;
+        const key = hex + '-' + index;
+        if (inRadius) {
+          nextKeys.add(key);
+          let drawing = drawings.get(key);
+          if (drawing?.points !== path) {
+            drawing = draw(path, model, hex, index, drawing);
+            drawings.set(key, drawing);
+          }
+          if (!select.value || selected) bounds.push(...drawing.bounds);
+        }
+        if (selected) {
+          const end = path.at(-1);
+          endpoints.push(Cesium.Cartesian3.fromDegrees(end.lon, end.lat, end.altitude * feetToMetres));
+          if (!inRadius) bounds.push(...path.map(p => Cesium.Cartesian3.fromDegrees(p.lon, p.lat, p.altitude * feetToMetres)));
+          const est = end.horizontalContainment;
+          if (est) {
+            cohort = est.cohort;
+            estimates.push(model.label + ' ' + (est.probability * 100).toFixed(1) +
+              '% (' + est.hits + '/' + est.trials + ')');
+          }
+        }
       }
-      endpoints.push(forecast.endpoint);
-      bounds.push(...forecast.bounds);
+      if (hasPath) {
+        available++;
+        if (inRadius) nearby++;
+      }
+      if (selected) detail = { endpoints, estimates, cohort, inRadius };
     }
-    if (bounds.length) {
-      probability.textContent = estimates.length
-        ? 'Estimated chance within ' + radiusM + ' m horizontally at +6 s (' + courseChange +
-          ' recent course change). ' + estimates.join(' · ') + ' in replay.'
-        : 'Six-second probability unavailable for this track history.';
-      probability.hidden = false;
-      focusSphere = Cesium.BoundingSphere.fromPoints(bounds);
-      focus.disabled = false;
+    for (const [key, drawing] of drawings) {
+      if (nextKeys.has(key)) continue;
+      layer.entities.remove(drawing.path);
+      layer.entities.remove(drawing.ring);
+      drawings.delete(key);
     }
-    if (endpoints.length === 2) {
-      return `${Math.round(Cesium.Cartesian3.distance(...endpoints))} m between endpoints at +6 s.`;
-    }
-    if (models[1].input.checked && !forecasts[1]) {
-      return (endpoints.length ? 'Showing constant velocity. ' : '') +
-        'Turn-aware needs more recent position and velocity reports.';
-    }
-    return endpoints.length ? 'Showing one filter.' : 'Waiting for usable track measurements.';
+    focusSphere = bounds.length ? Cesium.BoundingSphere.fromPoints(bounds) : undefined;
+    focus.disabled = !focusSphere;
+    probability.hidden = !detail?.endpoints.length;
+    probability.textContent = probability.hidden ? '' : detail.estimates.length
+      ? 'Estimated chance within ' + radiusM + ' m horizontally at +6 s (' + detail.cohort +
+        ' recent course change). ' + detail.estimates.join(' · ') + ' in replay.'
+      : 'Six-second probability unavailable for this track history.';
+    if (workerFailed && !simulated) return 'Forecast worker unavailable. Reload the dashboard to retry.';
+    if (models.every(model => !model.input.checked)) return 'Choose a filter to draw its path.';
+    if (!simulated && !histories.size) return 'Waiting for airborne positions. Check the live feed or start a replay.';
+    if (!simulated && !center && !select.value) return 'Point the center of the map at the globe to see nearby forecasts.';
+    if (!select.value && !available) return 'Waiting for visible airborne aircraft with enough reports for the selected filters.';
+    if (!select.value) return nearby + ' of ' + available + ' forecastable aircraft within ' + displayRadiusNm + ' NM of map center.';
+    if (!detail?.endpoints.length) return 'Waiting for recent reports for the selected filter.';
+    if (!detail.inRadius) return 'Selected aircraft is outside the display radius. Zoom to forecast to see its paths.';
+    if (detail.endpoints.length === 2) return Math.round(Cesium.Cartesian3.distance(...detail.endpoints)) + ' m between endpoints at +6 s.';
+    return models[1].input.checked && models[0].input.checked
+      ? 'Showing constant velocity. Turn-aware needs more recent reports.' : 'Showing one filter.';
   }
 
   function render() {
@@ -198,14 +236,57 @@ export function setupGroup05Kalman(viewer) {
     }
   }
 
-  function update(tracks) {
+  function scheduleRender() {
+    if (!pendingRender) pendingRender = setTimeout(render, 80);
+  }
+
+  // Coalesce feed updates while the worker is busy. Panning only redraws the
+  // cached paths and never schedules a Kalman fit.
+  function scheduleWork() {
+    if (workTimer || inFlight || !dirty || workerFailed) return;
+    workTimer = setTimeout(() => {
+      workTimer = undefined;
+      dirty = false;
+      const eligible = [...histories.values()].filter(entry => canForecast(entry, nowMs));
+      if (!eligible.length) return;
+      inFlight = { eligible, time: nowMs };
+      worker.postMessage({ nowMs, tracks: eligible.map(({ aircraft, positions, velocities }) =>
+        ({ aircraft, positions, velocities })) });
+    }, 400);
+  }
+
+  worker.onmessage = ({ data }) => {
+    const { eligible, time } = inFlight;
+    inFlight = undefined;
+    eligible.forEach((entry, index) => {
+      if (histories.get(entry.aircraft.hex) === entry && time <= nowMs) entry.forecasts = data[index];
+    });
+    scheduleRender();
+    scheduleWork();
+  };
+  worker.onerror = () => {
+    workerFailed = true;
+    for (const entry of histories.values()) delete entry.forecasts;
+    scheduleRender();
+  };
+
+  function update(tracks, isVisible = () => true) {
+    visible = isVisible;
     const airborne = tracks.filter(a => !a.on_ground && a.eventNs &&
       [a.lat, a.lon, a.altitude].every(Number.isFinite));
     const current = new Map(airborne.map((a) => [a.hex, { ...a, timestamp: Number(BigInt(a.eventNs) / 1_000_000n) }]));
-    for (const hex of histories.keys()) if (!current.has(hex)) histories.delete(hex);
+    for (const hex of histories.keys()) {
+      if (!current.has(hex)) {
+        histories.delete(hex);
+        dirty = true;
+      }
+    }
     nowMs = Array.from(current.values()).reduce((latest, a) => Math.max(latest, a.timestamp), 0);
     for (const [hex, a] of current) {
       let entry = histories.get(hex);
+      if (!entry || a.timestamp !== entry.aircraft.timestamp || a.eventMask !== entry.aircraft.eventMask ||
+          a.lat !== entry.aircraft.lat || a.lon !== entry.aircraft.lon || a.altitude !== entry.aircraft.altitude ||
+          a.gs !== entry.aircraft.gs || a.track !== entry.aircraft.track) dirty = true;
       if (!entry || a.timestamp < entry.aircraft.timestamp) {
         entry = { aircraft: a, positions: [], velocities: [] };
         histories.set(hex, entry);
@@ -218,18 +299,29 @@ export function setupGroup05Kalman(viewer) {
         addObservation(entry.velocities, { timestamp, speed: a.gs, track }, ['speed', 'track'], eventMask & 12, cutoff);
       }
     }
-    const sorted = airborne.sort((a, b) => a.label.localeCompare(b.label) || a.hex.localeCompare(b.hex));
+    const sorted = airborne.filter(visible).sort((a, b) => a.label.localeCompare(b.label) || a.hex.localeCompare(b.hex));
     const key = JSON.stringify(sorted.map(({ hex, label }) => [hex, label]));
     if (key !== options) {
       const selected = select.value;
       select.length = 2;
       for (const { hex, label } of sorted) select.add(new Option(`${label} · ${hex}`, hex));
-      select.value = selected === 'sample' || current.has(selected) ? selected : '';
+      select.value = selected === 'sample' || sorted.some(a => a.hex === selected) ? selected : '';
       options = key;
     }
-    if (select.value !== 'sample' && !pendingRender) pendingRender = setTimeout(render, 400);
+    scheduleWork();
+    if (select.value !== 'sample') scheduleRender();
   }
 
+  const lastView = new Cesium.Matrix4();
+  viewer.scene.preRender.addEventListener(() => {
+    const view = viewer.camera.viewMatrix;
+    if (!Cesium.Matrix4.equals(view, lastView)) {
+      Cesium.Matrix4.clone(view, lastView);
+      scheduleRender();
+    }
+  });
+  viewer.camera.moveEnd.addEventListener(scheduleRender);
+  window.addEventListener('resize', scheduleRender);
   select.addEventListener('change', render);
   for (const { input } of models) input.addEventListener('change', render);
   focus.addEventListener('click', () => {

@@ -85,7 +85,7 @@ import('./kalman-panel.mjs').then(({ setupGroup05Kalman }) => {
 }).catch(error => console.error('Could not initialize Kalman forecasts', error));
 typeFilterSelect.addEventListener('change', updateKalmanTracks);
 function updateKalmanTracks() {
-  kalman?.update(receivedTracks.filter(a => selectedTypes.has('Show All') || selectedTypes.has(classOf(a))));
+  kalman?.update(receivedTracks, a => selectedTypes.has('Show All') || selectedTypes.has(classOf(a)));
 }
 window.group05Tracks.connect(tracks => {
   receivedTracks = tracks;
@@ -302,7 +302,9 @@ await cp(new URL('./track-adapter.js', import.meta.url), join(stage, 'public/tra
 for (const asset of ['touch-controls.css', 'touch-controls.js', 'conflict-notices.js']) {
   await cp(new URL('./' + asset, import.meta.url), join(stage, 'public', asset));
 }
-await cp(new URL('./kalman-panel.mjs', import.meta.url), join(stage, 'public/kalman-panel.mjs'));
+for (const asset of ['kalman-panel.mjs', 'kalman-worker.mjs']) {
+  await cp(new URL('./' + asset, import.meta.url), join(stage, 'public', asset));
+}
 for (const model of ['prediction.mjs', 'turn_forecast.mjs', 'six_second_forecast.mjs']) {
   await cp(new URL('../../gateway/src/' + model, import.meta.url), join(stage, 'public/gateway', model));
 }

@@ -62,9 +62,14 @@ dashboard-only stage.
 ## Kalman forecast comparison
 
 Kalman forecasts run by default, including while the panel is collapsed.
-**Automatic** follows one visible airborne track and picks another when it
-disappears or loses usable motion history. To follow a particular aircraft,
-open **Kalman forecasts** and select it. **Zoom to forecast** centers its path.
+A background worker calculates six-second forecasts for every eligible airborne
+aircraft in the feed. The map draws paths and endpoint rings for aircraft whose
+latest horizontal position is within 10 nautical miles (18.52 km) of the ground
+point under the screen center and matches the aircraft type filter. Panning
+updates the overlay from the latest forecast batch. If the screen center points
+at the sky, nearby paths clear until the globe is centered again.
+Choose an aircraft under **Forecast details** for its probability, or **Zoom to
+forecast** to center its path. Other nearby aircraft keep their paths.
 With an empty feed, start a capture replay in IQ Workbench or choose **Sample
 turn (simulated)**. With a populated feed, the aircraft type filter also affects
 which tracks are available. Constant velocity can start from one position with

@@ -10,31 +10,26 @@ const stage = await mkdtemp(join(tmpdir(), 'kalman-panel-test-'));
 after(() => rm(stage, { recursive: true, force: true }));
 await cp(new URL('./kalman-panel.mjs', import.meta.url), join(stage, 'kalman-panel.mjs'));
 await symlink(new URL('../../gateway/src/', import.meta.url), join(stage, 'gateway'), 'dir');
-const { automaticTrack } = await import(pathToFileURL(join(stage, 'kalman-panel.mjs')));
+const { canForecast, withinDisplayRadius } = await import(pathToFileURL(join(stage, 'kalman-panel.mjs')));
 
 const positions = [1000, 3000].map(timestamp => ({ timestamp, lat: 42, lon: -87, altitude: 5000 }));
 const sparse = { aircraft: {}, positions: positions.slice(0, 1), velocities: [] };
 const baseline = { aircraft: {}, positions, velocities: [] };
 const fromVelocity = { ...sparse, aircraft: { gs: 200, track: 0 } };
-const ready = { ...baseline, velocities: [1000, 3000].map(timestamp => ({ timestamp, track: 0, speed: 200 })) };
 
-test('automatic waits for motion, uses positions alone and recovers after expiry', () => {
-  const tracks = new Map([['A', sparse]]);
-  assert.equal(automaticTrack(tracks, undefined, 3000, true), undefined);
-  tracks.set('A', baseline);
-  assert.equal(automaticTrack(tracks, undefined, 3000, true), 'A');
-  assert.equal(automaticTrack(tracks, 'A', 18001, true), undefined);
-  tracks.set('A', { ...fromVelocity, positions: [{ ...positions[0], timestamp: 18002 }] });
-  assert.equal(automaticTrack(tracks, undefined, 18002, true), 'A');
+test('motion eligibility accepts positions alone, expires and recovers on a fresh report', () => {
+  assert.equal(canForecast(sparse, 3000), false);
+  assert.equal(canForecast(baseline, 3000), true);
+  assert.equal(canForecast(baseline, 18001), false);
+  assert.equal(canForecast(fromVelocity, 3000), true);
 });
 
-test('automatic prefers a turn-ready aircraft, holds it, and switches when it leaves', () => {
-  const tracks = new Map([['A', fromVelocity], ['B', ready], ['C', ready]]);
-  assert.equal(automaticTrack(tracks, 'A', 3000, true), 'B');
-  assert.equal(automaticTrack(tracks, 'C', 3000, true), 'C');
-  assert.equal(automaticTrack(tracks, 'A', 3000, false), 'A');
-  tracks.delete('C');
-  assert.equal(automaticTrack(tracks, 'C', 3000, true), 'B');
-  tracks.clear();
-  assert.equal(automaticTrack(tracks, 'B', 3000, true), undefined);
+test('10 NM ground-distance gate handles boundary, date line, latitude and sky', () => {
+  const center = { lat: 0, lon: 0 };
+  const edgeDegrees = 18520 / 6371008.8 * 180 / Math.PI;
+  assert.ok(withinDisplayRadius({ lat: edgeDegrees - 1e-7, lon: 0 }, center));
+  assert.equal(withinDisplayRadius({ lat: 0, lon: edgeDegrees + 1e-7 }, center), false);
+  assert.ok(withinDisplayRadius({ lat: 75, lon: -179.85 }, { lat: 75, lon: 179.85 }));
+  assert.equal(withinDisplayRadius({ lat: 0, lon: -179.85 }, { lat: 0, lon: 179.85 }), false);
+  assert.equal(withinDisplayRadius(center, null), false);
 });

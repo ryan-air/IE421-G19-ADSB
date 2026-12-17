@@ -17,19 +17,24 @@
     const lat = number(a.lat, -90, 90);
     const lon = number(a.lon, -180, 180);
     const altitude = number(a.altitude, -2000, 150000);
-    if (lat === null || lon === null || altitude === null) return null;
+    if (lat === null || lon === null || (altitude === null && !a.on_ground)) return null;
     const v = new DataView(wire.buffer, wire.byteOffset, wire.byteLength);
     const gs = v.getUint16(36, true);
     const track = v.getUint16(38, true);
     const heading = v.getUint16(64, true);
     const callsign = typeof a.flight === 'string' && /^[A-Z0-9 ]{1,8}$/.test(a.flight) ? a.flight : null;
+    let observation;
+    if (wire.length > 74 && wire[72] === 70 && wire[73] === 49) {
+      try { observation = JSON.parse(new TextDecoder().decode(wire.subarray(74))); } catch { /* old or incomplete extension */ }
+    }
     return {
+      observation, surfacePosition: Boolean(wire[54] & 8),
       ...a, flight: callsign, label: callsign ?? a.hex, lat, lon,
       icaoType: (wire[54] & 4) === 0 ? window.group05Types?.[a.hex] : undefined,
       emitterCategory: wire[52] || null,
       emitterClass: emitterClasses[wire[52]] ?? 'Unknown',
       // The upstream renderer names its plotting height alt_baro and converts feet to metres.
-      alt_baro: altitude, altitudeReference: wire[54] & 1 ? 'gnss' : 'barometric',
+      alt_baro: altitude ?? 0, altitudeReference: wire[54] & 1 ? 'gnss' : 'barometric',
       gs: gs === 65535 ? null : gs / 10,
       track: track >= 36000 ? null : track / 100,
       heading: heading >= 36000 ? null : heading / 100,

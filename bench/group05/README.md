@@ -81,8 +81,19 @@ sample-based cross-checks. [Open recorded passes](http://127.0.0.1:8001/?lab=rec
 
 ## Kalman forecast comparison
 
-Open **Kalman forecasts** in the collision settings panel. Select an airborne
-track or **Sample turn (simulated)**, then click **Zoom to forecast**. The panel
+Kalman forecasts run by default, including while the panel is collapsed.
+A background worker calculates six-second forecasts for every eligible airborne
+aircraft in the feed. The map draws paths and endpoint rings for aircraft whose
+latest horizontal position is within 10 nautical miles (18.52 km) of the ground
+point under the screen center and matches the aircraft type filter. Panning
+updates the overlay from the latest forecast batch. If the screen center points
+at the sky, nearby paths clear until the globe is centered again.
+Choose an aircraft under **Forecast details** for its probability, or **Zoom to
+forecast** to center its path. Other nearby aircraft keep their paths.
+With an empty feed, start a capture replay in IQ Workbench or choose **Sample
+turn (simulated)**. With a populated feed, the aircraft type filter also affects
+which tracks are available. Constant velocity can start from one position with
+ground speed and track, or from two recent position reports. The panel
 compares six-second constant-velocity and turn-aware Kalman forecasts and
 shows their nominal 95% endpoint radii. The turn-aware filter uses recent
 position and velocity reports. A new tab opened during a Workbench replay
@@ -90,6 +101,19 @@ joins that recording automatically. The replay gateway sends snapshots sampled
 once per event-time second from the preceding 20 seconds, then sends the current
 aircraft table. Allow about three seconds for catch-up. Tracks with too few
 recent reports can still show only the constant-velocity forecast.
+
+For tracks with enough recent reports, the panel also gives each selected
+filter's estimated chance of coming within 100 horizontal metres of its
+six-second endpoint. The fraction beside the percentage counts hits and trials
+in the matching RX1 replay group. Altitude is outside this measure. The drawn
+rings still use each filter's nominal 95% radius. [Scoring method and validation](../results/kalman-forecast-pilots/flight-observations.md)
+
+The surface filter uses surface positions and movement reports. Select an
+airborne aircraft under **Forecast details** to inspect its experimental
+five-minute projection and receiver-relative Doppler at +6 s. Workbench
+replays automatically request supplemental observations from the current
+publisher. Legacy publishers supply the fields carried by their track feed.
+[Model inputs, replay scores, and limitations](../results/kalman-forecast-pilots/flight-observations.md)
 
 The dashboard gateway removes an airborne marker and its forecast selection once
 its last accepted position is more than 15 seconds old in feed event time. The
@@ -285,3 +309,5 @@ needs per-channel analysis joined by aircraft, payload and aligned event time.
 Aniket Shandilya implemented external source retrieval, testable staging and
 track mapping, and exercised the integrated browser and archival paths with
 AI-assisted development.
+
+Chicago airborne forecasts also evaluate published airway, SID and STAR legs against recent ground tracks. Selecting a matching aircraft shows its route-conditioned alternative in the Kalman panel. The bundled FAA cycles cover October 29 through the December 24, 2026 changeover. [Coverage, vectoring rules and replay comparison](../results/kalman-forecast-pilots/chicago-routes.md)

@@ -256,6 +256,9 @@ class BasicTrackEngine {
       ++stats_.duplicates;
       return;
     }
+    if constexpr (requires { sink.forecast.write(m, meta.rx_ns); }) {
+      if (!repaired) sink.forecast.write(m, meta.rx_ns);
+    }
     remember(c, meta);
     ++c.frames;
     if (meta.rx_ns > h.last_seen_ns) h.last_seen_ns = meta.rx_ns;

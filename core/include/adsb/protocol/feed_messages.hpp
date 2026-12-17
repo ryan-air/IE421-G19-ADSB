@@ -42,6 +42,7 @@ inline constexpr std::uint16_t kAirGround = static_cast<std::uint16_t>(1u << 8);
 inline constexpr std::uint16_t kHeading = static_cast<std::uint16_t>(1u << 9);  // heading_cdeg or flags.kHeadingTrue
 inline constexpr std::uint16_t kAirspeed = static_cast<std::uint16_t>(1u << 10);  // airspeed_kt or flags.kAirspeedTrue
 inline constexpr std::uint16_t kIntegrity = static_cast<std::uint16_t>(1u << 11);  // nic, adsb_version, nac_p, sil or nuc_p
+inline constexpr std::uint16_t kPositionRefresh = static_cast<std::uint16_t>(1u << 12);  // accepted position fix at unchanged coordinates
 inline constexpr std::uint16_t kNewTrack = static_cast<std::uint16_t>(1u << 15);  // first update for this ICAO address in this session
 }  // namespace update_mask
 

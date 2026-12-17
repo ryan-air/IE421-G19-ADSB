@@ -7,6 +7,7 @@ import { test } from 'node:test';
 
 import { FrameFlags, decodeFrame } from '../public/gateway_protocol.mjs';
 import { Gateway } from '../src/gateway.mjs';
+import { trackDelete, trackUpdate } from './helpers.mjs';
 import { sleep, waitFor } from './net_fixture.mjs';
 
 function stubClient(overrides = {}) {
@@ -86,4 +87,83 @@ test('a client out of credit is dropped after stuckMs even on a quiet feed', asy
   assert.equal(c.ws.open, false, 'terminated as stuck');
   assert.equal(g.counters.clients_dropped_stuck, 1);
   clearTimeout(g.retryTimer);
+});
+
+test('a late replay connection warms only from recent same-session books before catching up', async () => {
+  const g = gateway({ replayHistory: true });
+  const apply = (seq, msg) => {
+    g.core.expected = seq + 1;
+    g.onFeedMessage(seq, msg, g.book.apply(msg));
+  };
+  for (let seq = 1; seq <= 25; seq++) {
+    apply(seq, trackUpdate({icao: 1, eventTs: seq * 1e9, alt: seq}));
+  }
+  assert.equal(g.checkpoints.length, 21);
+  const {c, frames} = stubClient({catchupEnd: 25, window: 1});
+  g.clients.add(c);
+  g.flush();
+  assert.equal(frames[0].asOfSeq, 5);
+  assert.equal(Buffer.from(frames[0].messages[0]).readInt32LE(32), 5);
+  apply(26, trackDelete(1, 50e9));
+  g.flush();
+  assert.equal(frames.length, 1, 'new input cannot bypass pacing');
+  await waitFor(() => !c.catchupTimer, 2000, 'historical frame pacing');
+  g.flush();
+  assert.equal(frames.length, 1, 'no unacknowledged credit');
+  g.onClientMessage(c, ack(1), true);
+  g.flush();
+  assert.equal(frames[1].asOfSeq, 26);
+  assert.deepEqual(frames[1].messages, []);
+  assert.equal(c.needSnapshot, false);
+
+  apply(27, trackUpdate({icao: 2, eventTs: 51e9}));
+  const late = stubClient({catchupEnd: 27});
+  g.clients.add(late.c);
+  g.flush();
+  assert.ok(late.c.catchupTimer);
+  g.onBookReplaced(true);
+  assert.equal(late.c.catchupTimer, null);
+  assert.equal(late.c.catchupEnd, 0);
+  assert.deepEqual(g.checkpoints, []);
+  g.clients.clear();
+  clearTimeout(g.retryTimer);
+});
+
+test('map expires at >15 s of event time, holds through other reports and restores on a fix', () => {
+  const g = gateway({replayHistory: true});
+  const map = stubClient({mapView: true}), raw = stubClient();
+  g.clients.add(map.c);
+  g.clients.add(raw.c);
+  const send = (icao, eventTs, mask, flags = 0) => {
+    const u = trackUpdate({icao, eventTs, mask, flags, lat: 42, lon: -88});
+    const seq = g.core.expected++;
+    g.onFeedMessage(seq, u, g.book.apply(u));
+    g.flush();
+  };
+  send(1, 0n, 1);
+  send(2, 0n, 1, 2);
+  send(1, 14_000_000_000n, 4);
+  send(3, 15_000_000_000n, 2);
+  assert.ok(g.mapTracks.has(1), 'exactly 15 s is still eligible');
+  send(3, 15_000_000_001n, 2);
+  const expired = map.frames.at(-1).messages;
+  assert.equal(expired.length, 1);
+  assert.equal(expired[0][0], 0x44);
+  assert.equal(Buffer.from(expired[0]).readUInt32LE(4), 1);
+  assert.ok(g.book.tracks.has(1));
+  assert.ok(g.mapTracks.has(2), 'ground exemption');
+  assert.equal(raw.frames.at(-1).messages[0][0], 0x55);
+  send(1, 16_000_000_000n, 2);
+  assert.equal(map.frames.at(-1).messages.length, 0);
+  assert.ok(!g.checkpoints.at(-1).mapTracks.some(u => u.readUInt32LE(4) === 1));
+  send(1, 17_000_000_000n, 4096); // accepted repeated position at identical coordinates
+  assert.equal(map.frames.at(-1).messages[0][0], 0x55);
+  send(2, 18_000_000_000n, 256); // takeoff with old coordinates
+  assert.ok(!g.mapTracks.has(2));
+  g.onBookReplaced(false, 33_000_000_000n);
+  assert.equal(g.mapTracks.size, 0, 'snapshot delivery does not refresh coordinates');
+  g.onBookReplaced(true);
+  assert.equal(g.mapTime, 0n);
+  send(1, 1n, 1);
+  assert.ok(g.mapTracks.has(1), 'new session may start at a lower timestamp');
 });

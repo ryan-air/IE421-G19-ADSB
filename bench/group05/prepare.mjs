@@ -33,6 +33,7 @@ if (bundled) {
   }
 }
 const url = new URL(socket);
+if (url.pathname === '/gateway/ws') url.pathname = '/gateway/map/ws';
 if (!['ws:', 'wss:'].includes(url.protocol)) throw new Error('expected a WebSocket URL');
 const typeFile = process.env.GROUP05_TYPE_LOOKUP;
 const rawTypes = typeFile ? JSON.parse(await readFile(typeFile, 'utf8')) : {};
@@ -231,25 +232,29 @@ if (managed) {
   const workbenchPort = Number(new URL(workbenchOrigin).port || 80);
   const runtime = bundled ? "path.join(__dirname, 'workbench')" : JSON.stringify(root);
   const runtimeBuild = bundled ? "path.join(runtime, 'core/build/release')" : JSON.stringify(build);
-  server = replaceOnce(server, originalListen, `const {startWorkbench} = require('./workbench-launch.cjs');
+  const staticFiles = "app.use(express.static(path.join(__dirname, 'public')));";
+  server = replaceOnce(server, staticFiles, `const {startWorkbench} = require('./workbench-launch.cjs');
 const {registerReplay} = require('./dashboard-replay.cjs');
 const runtime = ${runtime};
 const build = ${runtimeBuild};
 const dashboardPort = Number(PORT);
-registerReplay(app, {
-  dashboardPort,
+const routeGateway = registerReplay(app, {
+  dashboardPort, usualGateway: ${JSON.stringify(url.href)},
+  addressFile: path.join(__dirname, 'public/gateway-address.js'),
   workbenchOrigin: 'http://127.0.0.1:${workbenchPort}',
   gatewayModule: path.join(runtime, 'gateway/src/gateway.mjs'),
   captureScript: path.join(runtime, 'bench/iq-gui/map_capture.py'),
   publisher: path.join(build, 'tools/adsb-publish')
 });
-startWorkbench(dashboardPort, ${workbenchPort}, {
+${staticFiles}`);
+  server = replaceOnce(server, originalListen, `startWorkbench(dashboardPort, ${workbenchPort}, {
   script: path.join(runtime, 'bench/iq-gui/server.py'), build
 }).then(() => {
   const server = app.listen(Number(PORT), '127.0.0.1', (error) => {
     if (error) throw error;
     console.log('Spring dashboard: http://127.0.0.1:' + PORT);
   });
+  server.on('upgrade', routeGateway);
   server.requestTimeout = 60 * 60_000; // Large local capture uploads.
 }).catch((error) => {
   console.error('Could not start the Spring dashboard bundle:', error.message);

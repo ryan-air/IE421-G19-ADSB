@@ -65,8 +65,20 @@ Open **Kalman forecasts** in the collision settings panel. Select an airborne
 track or **Sample turn (simulated)**, then click **Zoom to forecast**. The panel
 compares six-second constant-velocity and turn-aware Kalman forecasts and
 shows their nominal 95% endpoint radii. The turn-aware filter uses recent
-position and velocity reports seen by the browser. A fresh page may have only
-the constant-velocity forecast until more reports arrive.
+position and velocity reports. A new tab opened during a Workbench replay
+joins that recording automatically. The replay gateway sends snapshots sampled
+once per event-time second from the preceding 20 seconds, then sends the current
+aircraft table. Allow about three seconds for catch-up. Tracks with too few
+recent reports can still show only the constant-velocity forecast.
+
+The dashboard gateway removes an airborne marker and its forecast selection once
+its last accepted position is more than 15 seconds old in feed event time. The
+next accepted position restores it, including a repeated fix at the same coordinates
+with an updated publisher. Ground tracks are exempt. The raw track book continues
+to follow the publisher during these gaps.
+
+For a standalone recording publisher, start the receiving gateway with
+`--replay-history` before playback. Workbench enables this automatically.
 
 The sample and comparison overlays are drawn locally in Cesium. They do not
 produce feed traffic or contribute to the Group 05 collision score.
@@ -94,13 +106,13 @@ tools="$run/core/tools"
 "$tools/adsb-beast-import" "$run/chicago.beast" -o "$run/chicago.adsbrec" \
   --receiver 41.88,-87.63 --start 2026-12-15T18:00:00Z
 
-node gateway/bin/adsb-gateway.mjs --feed 127.0.0.1:41900 &
+node gateway/bin/adsb-gateway.mjs --replay-history --feed 127.0.0.1:41900 &
 gateway_pid=$!
 PORT=8001 node "$run/staged/server.js" &
 gui_pid=$!
 trap 'kill "$gui_pid" "$gateway_pid" 2>/dev/null || true' EXIT
 
-# Open http://127.0.0.1:8001/ before publishing. Keep this shell open.
+# Open http://127.0.0.1:8001/ and keep this shell open during playback.
 "$tools/adsb-publish" "$run/chicago.adsbrec" --feed 127.0.0.1:41900 \
   --bind 127.0.0.1 --speed 0.7
 ```

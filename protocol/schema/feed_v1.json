@@ -31,6 +31,7 @@
         {"name": "kHeading",      "bit": 9,  "doc": "heading_cdeg or flags.kHeadingTrue"},
         {"name": "kAirspeed",     "bit": 10, "doc": "airspeed_kt or flags.kAirspeedTrue"},
         {"name": "kIntegrity",    "bit": 11, "doc": "nic, adsb_version, nac_p, sil or nuc_p"},
+        {"name": "kPositionRefresh", "bit": 12, "doc": "accepted position fix at unchanged coordinates"},
         {"name": "kNewTrack",     "bit": 15, "doc": "first update for this ICAO address in this session"}
       ]
     },

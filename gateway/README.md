@@ -33,6 +33,8 @@ Use `--aircraft-types FILE` to override the default
 
 ## How it works
 
+**Map feed.** Group 05 uses `/gateway/map/ws`. Snapshots, replay catch-up and deltas all show the same map projection as of their sequence. Airborne coordinates expire once the feed event clock is more than 15 seconds past their last position fix. A fresh fix immediately restores the marker and ground tracks remain eligible. The full-state `/gateway/ws` and recovery digest still include suppressed tracks. Older publishers signal changed coordinates only. Rebuild the publisher to signal a verified repeat fix at unchanged coordinates. A recovery snapshot with no evidence of a recent fix waits for the next one.
+
 **Feed side.** `src/feed.mjs` is a port of the C++ `SubscriberCore` (`core/src/feed/subscriber.cpp`), rule for rule. It handles in-order apply, buffering ahead of `expected`, retransmit requests with timeouts and chunking, the NAK → TCP snapshot fallback, sessions (restart, stale packets, 8 retired sessions), end of session, and the forged-sequence bound. `src/feed_client.mjs` adds sockets. Its snapshot fetch is asynchronous, so the feed keeps being buffered while a snapshot is in flight. The book keeps raw wire bytes, so its digest equals the C++ `FeedBook::digest()` of the same state.
 
 **Fan-out.** Each client has a set of ICAO addresses that changed since its last frame. A flush sends the current bytes of each (or a delete). After every frame, the client's table therefore equals the gateway's book at the frame's `as_of_seq`, however far the client fell behind. A slow client receives less data, but each frame brings it fully up to date. Its pending state is bounded by the number of aircraft, never by the message rate, and it never delays other clients.

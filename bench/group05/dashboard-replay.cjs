@@ -1,7 +1,9 @@
 const {randomUUID} = require('node:crypto');
 const {spawn} = require('node:child_process');
-const {createWriteStream, rmSync} = require('node:fs');
+const {createWriteStream, readFileSync, rmSync} = require('node:fs');
 const {access, mkdtemp, rm} = require('node:fs/promises');
+const http = require('node:http');
+const https = require('node:https');
 const {tmpdir} = require('node:os');
 const {dirname, join} = require('node:path');
 const {createInterface} = require('node:readline');
@@ -99,7 +101,37 @@ function captureTool(args, request) {
   });
 }
 
-function registerReplay(app, {dashboardPort, workbenchOrigin, gatewayModule, publisher, captureScript}) {
+// Relay only the configured gateway's WebSocket handshake. Cookies and other
+// dashboard request headers belong to the dashboard and stay there.
+function connectUsualGateway(target, req, socket, head) {
+  const url = new URL(target);
+  url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
+  const transport = url.protocol === 'https:' ? https : http;
+  const upstream = transport.request(url, {headers: {
+    Connection: 'Upgrade', Upgrade: 'websocket', Origin: req.headers.origin,
+    'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': req.headers['sec-websocket-key']
+  }});
+  const abort = () => upstream.destroy();
+  socket.once('close', abort);
+  socket.on('error', () => socket.destroy());
+  upstream.on('error', () => socket.destroy());
+  upstream.on('response', res => { res.destroy(); socket.destroy(); });
+  upstream.on('upgrade', (res, peer, initial) => {
+    socket.off('close', abort);
+    if (socket.destroyed) { peer.destroy(); return; }
+    peer.on('error', () => socket.destroy());
+    peer.once('close', () => socket.destroy());
+    socket.once('close', () => peer.destroy());
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n' +
+      'Sec-WebSocket-Accept: ' + res.headers['sec-websocket-accept'] + '\r\n\r\n');
+    if (initial.length) socket.write(initial);
+    if (head.length) peer.write(head);
+    socket.pipe(peer).pipe(socket);
+  });
+  upstream.end();
+}
+
+function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenchOrigin, gatewayModule, publisher, captureScript}) {
   const allowedOrigins = ['http://127.0.0.1:' + dashboardPort, 'http://localhost:' + dashboardPort];
   let capture;
   let expiry;
@@ -118,6 +150,15 @@ function registerReplay(app, {dashboardPort, workbenchOrigin, gatewayModule, pub
     expiry.unref();
   }
   let active;
+  // Serve the existing bootstrap configuration directly for the usual feed.
+  // A tab opened on a replay uses a stable local endpoint for reconnects.
+  const replayAddress = readFileSync(addressFile, 'utf8') +
+    "\nwindow.group05Gateway = 'ws://' + location.host + '/gateway/ws';\n";
+  app.get('/gateway-address.js', (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    if (active) res.type('js').send(replayAddress);
+    else next();
+  });
   let pending;
   let busy = false;
   process.once('exit', () => {
@@ -160,7 +201,7 @@ function registerReplay(app, {dashboardPort, workbenchOrigin, gatewayModule, pub
       const {Gateway} = await import(pathToFileURL(gatewayModule).href);
       // Give every replay its own book, sockets and feed session.
       pending.gateway = new Gateway({
-        aircraftTypesPath: null,
+        aircraftTypesPath: null, replayHistory: true,
         listen: {host: loopback, port: 0},
         feedOptions: {
           feed: {host: loopback, port: 0},
@@ -175,12 +216,13 @@ function registerReplay(app, {dashboardPort, workbenchOrigin, gatewayModule, pub
       };
       await pending.gateway.start();
       await startPublisher(pending, publisher);
-      await dispose(active);
+      const previous = active;
       active = pending;
       pending = undefined;
+      await dispose(previous);
       active.closed.then(() => rm(dir, {recursive: true, force: true})).catch(console.error);
       res.status(201).json({
-        websocketUrl: 'ws://127.0.0.1:' + active.gateway.address().port + '/gateway/ws',
+        websocketUrl: 'ws://127.0.0.1:' + active.gateway.address().port + '/gateway/map/ws',
         startedAtMs: active.startedAtMs, durationMs: active.durationMs
       });
     } catch (error) {
@@ -247,13 +289,29 @@ function registerReplay(app, {dashboardPort, workbenchOrigin, gatewayModule, pub
     if (busy) return res.status(409).json({error: 'A replay request is already in progress.'});
     busy = true;
     try {
-      await dispose(active);
+      const previous = active;
       active = undefined;
+      await dispose(previous);
       res.sendStatus(204);
     } finally {
       busy = false;
     }
   });
+
+  // Existing connections keep their feed. New tabs and reconnects join the
+  // selected recording until the Workbench returns to the configured feed.
+  return (req, socket, head) => {
+    if (req.url !== '/gateway/ws' || !allowedOrigins.includes(req.headers.origin) ||
+        !req.headers['sec-websocket-key']) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    if (active) {
+      req.url = '/gateway/map/ws';
+      active.gateway.onUpgrade(req, socket, head);
+    }
+    else connectUsualGateway(usualGateway, req, socket, head);
+  };
 }
 
 module.exports = {registerReplay, maxRecording};

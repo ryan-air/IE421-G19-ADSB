@@ -617,7 +617,7 @@ export class SubscriberCore {
       this.book.clear();
       for (const t of snap.tracks) this.book.put(t);
       this.expected = snap.asOfSeq + 1;
-      this.handler?.onSnapshotLoaded?.();
+      this.handler?.onSnapshotLoaded?.(snap.eventTsNs);
     }
     this.knownNext = Math.max(this.knownNext, snap.asOfSeq + 1);
     this.confirming = false;

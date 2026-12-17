@@ -17,6 +17,7 @@ import http from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { TrackFlags, UpdateMask } from '../../protocol/generated/feed_messages.mjs';
 import { FrameFlags, FrameKind, encodeFrameHeader, toAircraft } from '../public/gateway_protocol.mjs';
 import { ClockSync, LatencyHistogram, hrNs } from './clock.mjs';
 import { ApplyResult, Mode } from './feed.mjs';
@@ -29,7 +30,13 @@ export const repoRoot = resolve(here, '..', '..');
 const publicDir = resolve(here, '..', 'public');
 
 const kPositionBit = 1; // UpdateMask.kPosition
+const positionTimeoutNs = 15_000_000_000n;
+const fixMask = UpdateMask.kPosition | UpdateMask.kPositionRefresh;
 const kDeleteEntryBytes = 16;
+const replayWindowMs = 20_000;
+const checkpointIntervalMs = 1_000;
+// The dashboard normally renders its conflated table once per 100 ms.
+const catchupFrameMs = 150;
 
 export const defaultGatewayOptions = Object.freeze({
   listen: { host: '127.0.0.1', port: 8080 },
@@ -40,6 +47,7 @@ export const defaultGatewayOptions = Object.freeze({
   maxClients: 256,
   statusMs: 1000,
   trailPoints: 200,
+  replayHistory: false,
   clockHelper: null,
   coneCacheMs: 2000, // reuse an aircraft's probability cone this long (the Fall 2025 server: 3 s)
   collisionCacheMs: 2000, // reuse the /api/collisions/kalman result this long
@@ -71,6 +79,13 @@ export class Gateway {
   constructor(opts = {}) {
     this.opts = { ...defaultGatewayOptions, ...opts };
     this.clients = new Set();
+    this.checkpoints = [];
+    // The map is a projection of the recovered book. Raw subscribers and
+    // recovery digests continue to use the original feed bytes.
+    this.mapTracks = new Map();
+    this.lastFix = new Map();
+    this.mapTime = 0n;
+    this.nextMapExpiry = null;
     this.seen = new Map(); // icao -> { first, last } wall ms (for the Fall 2025 API)
     this.trails = new Map(); // icao -> [{lat, lon, altitude, speed, track, seen, event_ms}]
     // Probability cones, computed per REST request (never per feed message):
@@ -103,7 +118,7 @@ export class Gateway {
       handler: {
         onMessage: (seq, msg, r) => this.onFeedMessage(seq, msg, r),
         onReset: () => this.onBookReplaced(true),
-        onSnapshotLoaded: () => this.onBookReplaced(false),
+        onSnapshotLoaded: time => this.onBookReplaced(false, time),
       },
     });
   }
@@ -167,13 +182,23 @@ export class Gateway {
 
   // ---- Feed side ----------------------------------------------------------
 
-  onFeedMessage(_seq, msg, r) {
+  onFeedMessage(seq, msg, r) {
     if (r !== ApplyResult.kUpdate && r !== ApplyResult.kDelete) return;
     const icao = msg.readUInt32LE(4);
-    for (const c of this.clients) {
-      if (c.needSnapshot) continue;
-      if (c.dirty.has(icao)) this.counters.conflated++;
-      else c.dirty.add(icao);
+    const timeNs = msg.readBigUInt64LE(8);
+    this.advanceMap(timeNs);
+    const wasVisible = this.mapTracks.has(icao);
+    const update = this.book.tracks.get(icao);
+    this.updateMapTrack(icao, update);
+    this.markDirty(icao, wasVisible || this.mapTracks.has(icao), true);
+    if (this.opts.replayHistory) {
+      const time = Number(this.mapTime / 1_000_000n);
+      while (this.checkpoints.length && this.checkpoints[0].time < time - replayWindowMs) this.checkpoints.shift();
+      const last = this.checkpoints.at(-1);
+      if (!last || time >= last.time + checkpointIntervalMs) {
+        this.checkpoints.push({time, seq, tracks: Array.from(this.book.tracks.values()),
+          mapTracks: Array.from(this.mapTracks.values())});
+      }
     }
     const nowMs = Date.now();
     if (r === ApplyResult.kUpdate) {
@@ -190,6 +215,52 @@ export class Gateway {
     this.scheduleFlush();
   }
 
+  markDirty(icao, mapChanged, rawChanged) {
+    for (const c of this.clients) {
+      if (c.needSnapshot || !(c.mapView ? mapChanged : rawChanged)) continue;
+      if (c.dirty.has(icao)) this.counters.conflated++;
+      else c.dirty.add(icao);
+    }
+  }
+
+  advanceMap(time) {
+    if (time > this.mapTime) this.mapTime = time;
+    if (this.nextMapExpiry === null || this.mapTime <= this.nextMapExpiry) return;
+    this.nextMapExpiry = null;
+    for (const [icao, fix] of this.lastFix) {
+      const expires = fix + positionTimeoutNs;
+      if (expires < this.mapTime) {
+        this.lastFix.delete(icao);
+        const track = this.mapTracks.get(icao);
+        if (track && !(track[54] & TrackFlags.kOnGround)) {
+          this.mapTracks.delete(icao);
+          this.markDirty(icao, true, false);
+        }
+      } else if (this.nextMapExpiry === null || expires < this.nextMapExpiry) {
+        this.nextMapExpiry = expires;
+      }
+    }
+  }
+
+  updateMapTrack(icao, u, knownFix = this.lastFix.get(icao)) {
+    if (!u || u.readInt32LE(24) === -2147483648 || u.readInt32LE(28) === -2147483648) {
+      this.lastFix.delete(icao);
+      this.mapTracks.delete(icao);
+      return;
+    }
+    if (u.readUInt16LE(2) & fixMask) {
+      const time = u.readBigUInt64LE(8);
+      if (knownFix === undefined || time > knownFix) knownFix = time;
+    }
+    if (knownFix !== undefined && knownFix + positionTimeoutNs >= this.mapTime) {
+      this.lastFix.set(icao, knownFix);
+      const expires = knownFix + positionTimeoutNs;
+      if (this.nextMapExpiry === null || expires < this.nextMapExpiry) this.nextMapExpiry = expires;
+    }
+    if ((u[54] & TrackFlags.kOnGround) || this.lastFix.has(icao)) this.mapTracks.set(icao, u);
+    else this.mapTracks.delete(icao);
+  }
+
   addTrailPoint(icao, msg, nowMs) {
     const a = toAircraft(msg);
     if (a.lat === null || a.lon === null) return;
@@ -203,7 +274,24 @@ export class Gateway {
   }
 
   // A new session cleared the book, or a snapshot replaced it.
-  onBookReplaced(cleared) {
+  onBookReplaced(cleared, snapshotTime = 0n) {
+    const previousTracks = this.mapTracks;
+    const previousFixes = this.lastFix;
+    this.mapTracks = new Map();
+    this.lastFix = new Map();
+    this.nextMapExpiry = null;
+    if (cleared) this.mapTime = 0n;
+    else {
+      // A recovery snapshot carries original updates. Its delivery time gives
+      // no evidence about the age of coordinates cached in a velocity update.
+      this.advanceMap(snapshotTime);
+      for (const u of this.book.tracks.values()) this.advanceMap(u.readBigUInt64LE(8));
+      for (const [icao, u] of this.book.tracks) {
+        const known = previousTracks.get(icao)?.equals(u) ? previousFixes.get(icao) : undefined;
+        this.updateMapTrack(icao, u, known);
+      }
+    }
+    this.checkpoints.length = 0;
     const nowMs = Date.now();
     this.coneCache.clear();
     this.collisionCache.clear();
@@ -220,6 +308,9 @@ export class Gateway {
       }
     }
     for (const c of this.clients) {
+      clearTimeout(c.catchupTimer);
+      c.catchupTimer = null;
+      c.catchupEnd = 0;
       c.needSnapshot = true;
       c.dirty.clear();
     }
@@ -256,7 +347,7 @@ export class Gateway {
     const asOf = this.asOfSeq();
     let blocked = false;
     for (const c of this.clients) {
-      if (!c.ws.open) continue;
+      if (!c.ws.open || c.catchupTimer) continue;
       if (!c.needSnapshot && c.dirty.size === 0 && c.sentFlags === flags && c.sentSeq === asOf) continue;
       const overBuffer = c.ws.bufferedBytes > this.opts.highWater;
       const noCredit = c.window > 0 && c.sentFrames - c.ackedFrames >= c.window;
@@ -271,7 +362,20 @@ export class Gateway {
         continue;
       }
       c.stuckSince = 0;
-      this.sendTo(c, flags, asOf);
+      // Keep needSnapshot set during warm-up. Intervening live updates are
+      // captured by the final current snapshot, even if the feed has stopped.
+      const checkpoint = c.catchupEnd && !(flags & FrameFlags.kStale) &&
+        this.checkpoints.find(p => p.seq > c.sentSeq && p.seq <= c.catchupEnd && p.seq < asOf);
+      if (checkpoint) {
+        this.sendTo(c, 0, checkpoint.seq, c.mapView ? checkpoint.mapTracks : checkpoint.tracks);
+        c.catchupTimer = setTimeout(() => {
+          c.catchupTimer = null;
+          this.scheduleFlush();
+        }, catchupFrameMs);
+      } else {
+        c.catchupEnd = 0;
+        this.sendTo(c, flags, asOf);
+      }
     }
     // A skipped client is retried when its socket drains, and also on a short
     // timer: 'drain' only fires if a write saw a full buffer, and the kernel
@@ -285,19 +389,19 @@ export class Gateway {
     }
   }
 
-  sendTo(c, flags, asOf) {
+  sendTo(c, flags, asOf, historicalTracks) {
     const parts = [null];
     let count = 0;
     let bytes = 0;
-    const tracks = this.book.tracks;
+    const tracks = c.mapView ? this.mapTracks : this.book.tracks;
     const snapshot = c.needSnapshot;
     if (snapshot) {
-      for (const u of tracks.values()) {
+      for (const u of historicalTracks ?? tracks.values()) {
         parts.push(kLenUpdate, u);
         count++;
         bytes += 2 + 72; // u16 length + TrackUpdate
       }
-      c.needSnapshot = false;
+      c.needSnapshot = Boolean(historicalTracks);
       c.dirty.clear();
       this.counters.snapshot_frames++;
     } else {
@@ -394,7 +498,7 @@ export class Gateway {
 
   onUpgrade(req, socket, head) {
     const path = (req.url || '').split('?')[0];
-    if (path !== '/gateway/ws') {
+    if (path !== '/gateway/ws' && path !== '/gateway/map/ws') {
       socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
       return;
     }
@@ -407,9 +511,14 @@ export class Gateway {
     if (!ws) return;
     // window > 0: flow control negotiated by the client's hello (see onClientMessage).
     const c = { ws, dirty: new Set(), needSnapshot: true, stuckSince: 0, sentFlags: -1, sentSeq: -1, window: 0, sentFrames: 0, ackedFrames: 0 };
+    c.mapView = path === '/gateway/map/ws';
+    c.catchupEnd = this.checkpoints.at(-1)?.seq ?? 0;
     this.clients.add(c);
     this.counters.clients_total++;
-    ws.on('close', () => this.clients.delete(c));
+    ws.on('close', () => {
+      clearTimeout(c.catchupTimer);
+      this.clients.delete(c);
+    });
     ws.on('drain', () => this.scheduleFlush());
     ws.on('message', (data, binary) => this.onClientMessage(c, data, binary));
     ws.sendText(JSON.stringify(this.status()));

@@ -915,7 +915,11 @@ class BasicTrackEngine {
 
     const auto lat_e7 = static_cast<std::int32_t>(std::lround(fix->lat * 1e7));
     const auto lon_e7 = static_cast<std::int32_t>(std::lround(fix->lon * 1e7));
-    if (!have_pos || lat_e7 != h.lat_e7 || lon_e7 != h.lon_e7) mask |= protocol::update_mask::kPosition;
+    // Distinguish a new fix at identical coordinates from an unrelated report
+    // carrying the cached position. Both can keep a map position current.
+    mask |= (!have_pos || lat_e7 != h.lat_e7 || lon_e7 != h.lon_e7)
+                ? protocol::update_mask::kPosition
+                : protocol::update_mask::kPositionRefresh;
     // As in readsb: a global fix rests on both frames, a local one against
     // the track on this frame and the track's position (the weaker NIC
     // counts); a local one against the receiver on this frame alone.

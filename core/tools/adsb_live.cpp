@@ -717,6 +717,7 @@ int main(int argc, char** argv) {
     if (cpu_state >= 0) adsb::pin_current_thread(cpu_state);
     CountingSink sink{&shared, pub.get(), conf};
     sink.forecast.configure(session_id, eng_cfg.has_receiver && has_receiver_height, eng_cfg.receiver_lat, eng_cfg.receiver_lon, receiver_height_m);
+    sink.forecast.clock_anchor(adsb::mono_ns(), adsb::wall_ns());
     auto publish = [&](std::uint64_t bad) {
       shared.tracks.store(engine->track_count(), std::memory_order_relaxed);
       shared.updates.store(sink.updates, std::memory_order_relaxed);

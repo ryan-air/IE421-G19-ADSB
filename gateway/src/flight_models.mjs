@@ -1,4 +1,5 @@
 // Navigation units at the feed boundary are degrees, feet, knots and feet/minute.
+import { matchChicagoRoute, blendChicagoRoute } from './chicago_routes.mjs';
 import { latLonAltToECEF } from './prediction.mjs';
 import { fitTurnFilter, forecastTurnFilter, observationVariance } from './turn_forecast.mjs';
 
@@ -164,7 +165,12 @@ export function airborneOutlook(entry, now, vertical, paths) {
     const turn = Math.sign(headingChange) * Math.min(Math.abs(headingChange), 2 * (elapsed + step / 2));
     [lat, lon] = move(lat, lon, speed * step, course + turn);
   }
+  const match = !headingChange && !emergency && !advisory ? matchChicagoRoute(entry, now) : null;
+  const route = blendChicagoRoute(match, {lat,lon}, 300);
+  const shortAlternative = paths[1] ? blendChicagoRoute(match, end, 6) : null;
   return { horizonS: 300, lat, lon, altitude, altitudeReference: vertical?.reference,
+    route,
+    shortAlternative,
     capture, headingChange, wind, doppler, intent, emergency, advisory };
 }
 

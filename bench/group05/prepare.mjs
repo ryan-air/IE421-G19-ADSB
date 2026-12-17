@@ -305,7 +305,7 @@ for (const asset of ['touch-controls.css', 'touch-controls.js', 'conflict-notice
 for (const asset of ['kalman-panel.mjs', 'kalman-worker.mjs']) {
   await cp(new URL('./' + asset, import.meta.url), join(stage, 'public', asset));
 }
-for (const model of ['prediction.mjs', 'turn_forecast.mjs', 'flight_models.mjs', 'six_second_forecast.mjs']) {
+for (const model of ['prediction.mjs', 'turn_forecast.mjs', 'flight_models.mjs', 'chicago_routes.mjs', 'chicago_navdata.mjs', 'six_second_forecast.mjs']) {
   await cp(new URL('../../gateway/src/' + model, import.meta.url), join(stage, 'public/gateway', model));
 }
 await cp(new URL('../../gateway/public/gateway_protocol.mjs', import.meta.url),

@@ -10,7 +10,7 @@ export class ForecastObservations {
     const match = /^forecast ([a-f0-9]{20}) (\d{1,8}) (\d{1,20}) (\w+) (\{.*\})$/.exec(line);
     if (!match) return;
     const [, sessionHex, address, time, kind, json] = match;
-    if (kind !== 'site' && !Object.hasOwn(agesMs, kind)) return;
+    if (kind !== 'clock' && kind !== 'site' && !Object.hasOwn(agesMs, kind)) return;
     let value;
     try { value = JSON.parse(json); } catch { return; }
     const key = Buffer.from(sessionHex, 'hex').toString('latin1');
@@ -18,6 +18,11 @@ export class ForecastObservations {
     if (!session) {
       if (this.sessions.size >= 4) this.sessions.delete(this.sessions.keys().next().value);
       this.sessions.set(key, session = { tracks: new Map() });
+    }
+    if (kind === 'clock') {
+      if (Number.isSafeInteger(value.utcMs) && value.utcMs > 0)
+        session.clock = {utcMs:value.utcMs, ns:BigInt(time)};
+      return;
     }
     if (kind === 'site') {
       if ([value.lat, value.lon, value.heightM].every(Number.isFinite) &&
@@ -43,6 +48,8 @@ export class ForecastObservations {
     const track = session.tracks.get(u.readUInt32LE(4));
     const time = u.readBigUInt64LE(8);
     const context = {};
+    if (session.clock) context.utcMs = session.clock.utcMs + Number((time-session.clock.ns)/1_000_000n);
+    else if (this.captureDay) context.captureDay = this.captureDay;
     if (session.site) context.receiver = session.site;
     for (const [kind, samples] of Object.entries(track ?? {})) {
       const sample = samples.findLast(s => s.ns <= time);

@@ -217,6 +217,15 @@ export function setupGroup05Kalman(viewer) {
     outlook.hidden = !projection;
     if (projection) {
       const items = ['Experimental 5-minute projection ' + projection.lat.toFixed(3) + '°, ' + projection.lon.toFixed(3) + '°'];
+      if (projection.route) {
+        const r = projection.route;
+        items.push('5 min alternative along ' + r.kind + ' ' + r.route + ' toward ' + r.nextFix +
+          ' at ' + r.lat.toFixed(3) + '°, ' + r.lon.toFixed(3) + '°');
+      }
+      if (projection.shortAlternative) {
+        const r = projection.shortAlternative;
+        items.push('6 s alternative along ' + r.route + ' toward ' + r.nextFix + ' differs by ' + Math.round(r.shiftM) + ' m');
+      }
       if (Number.isFinite(projection.altitude)) items.push(Math.round(projection.altitude) + ' ft ' + (projection.altitudeReference ?? ''));
       if (projection.intent?.valid & 1) items.push((projection.intent.fms ? 'FMS' : 'MCP/FCU') +
         ' selected ' + projection.intent.altFt + ' ft' + (projection.capture ? ' (capture projected)' : ''));

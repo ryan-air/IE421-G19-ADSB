@@ -289,3 +289,5 @@ needs per-channel analysis joined by aircraft, payload and aligned event time.
 Aniket Shandilya implemented external source retrieval, testable staging and
 track mapping, and exercised the integrated browser and archival paths with
 AI-assisted development.
+
+Chicago airborne forecasts also evaluate published airway, SID and STAR legs against recent ground tracks. Selecting a matching aircraft shows its route-conditioned alternative in the Kalman panel. The bundled FAA cycles cover October 29 through the December 24, 2026 changeover. [Coverage, vectoring rules and replay comparison](../results/kalman-forecast-pilots/chicago-routes.md)

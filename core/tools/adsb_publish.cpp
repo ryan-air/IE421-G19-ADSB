@@ -281,7 +281,10 @@ int main(int argc, char** argv) {
   std::uint64_t first_rx = 0, last_rx = 0, records = 0;
   const std::uint64_t wall0 = mono_ns();
   while (!g_stop.load(std::memory_order_relaxed) && rd.next(r)) {
-    if (records == 0) first_rx = r.rx_ns;
+    if (records == 0) {
+      first_rx = r.rx_ns;
+      sink.forecast.clock_anchor(first_rx, rd.info().start_wall_ns);
+    }
     if (speed > 0.0) {
       const std::uint64_t target =
           wall0 + static_cast<std::uint64_t>(static_cast<double>(r.rx_ns - first_rx) / speed);

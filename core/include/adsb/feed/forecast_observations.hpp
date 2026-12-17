@@ -25,6 +25,12 @@ struct ForecastObservations {
       std::fflush(stdout);
     }
   }
+  void clock_anchor(std::uint64_t event_ns, std::uint64_t utc_ns) const {
+    if (!enabled || utc_ns == 0) return;
+    std::printf("forecast %s 0 %llu clock {\"utcMs\":%llu}\n", session_hex,
+                static_cast<unsigned long long>(event_ns), static_cast<unsigned long long>(utc_ns / 1000000));
+    std::fflush(stdout);
+  }
   void write(const modes::DecodedMsg& m, std::uint64_t time) const {
     if (!enabled || !(m.df == 17 || (m.df == 18 && m.ca == 0))) return;
     char body[480];

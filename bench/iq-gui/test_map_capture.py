@@ -5,10 +5,17 @@ import tempfile
 import unittest
 import zipfile
 
-from map_capture import classify, convert, inspect
+from map_capture import classify, convert, inspect, named_capture_day
 
 
 class MapCaptureTest(unittest.TestCase):
+    def test_named_capture_day(self):
+        self.assertEqual(str(named_capture_day("20261208_rx1-clean.beast")), "2026-12-08")
+        self.assertEqual(str(named_capture_day("day/20261119093600_beast_binary.dat")), "2026-11-19")
+        self.assertIsNone(named_capture_day("20261208T235959.1_20261209T000100.1_rx1.dat"))
+        self.assertIsNone(named_capture_day("20261939_rx2-clean.beast"))
+        self.assertIsNone(named_capture_day("flight.beast"))
+
     def test_frame_boundaries_and_box_names(self):
         frame = b"\x1a3" + (b"\x1a\x1a" + bytes(20))
         self.assertEqual(classify("unknown.bin", frame * 2)["kind"], "beast")

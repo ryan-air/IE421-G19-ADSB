@@ -198,7 +198,7 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
       });
       const dir = await mkdtemp(join(tmpdir(), 'spring-feed-replay-'));
       pending = {dir, path: join(dir, 'recording.adsbrec')};
-      await getRecording(pending.path);
+      const captureDay = await getRecording(pending.path);
       const {Gateway} = await import(pathToFileURL(gatewayModule).href);
       // Give every replay its own book, sockets and feed session.
       pending.gateway = new Gateway({
@@ -217,6 +217,8 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
       };
       await pending.gateway.start();
       await startPublisher(pending, publisher);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(captureDay) && pending.durationMs <= 86400000)
+        pending.gateway.forecastObservations.captureDay = captureDay;
       const previous = active;
       active = pending;
       pending = undefined;
@@ -267,8 +269,9 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
     if (!Number.isSafeInteger(index) || !capture.choices[index]) throw new Error('Choose a listed capture.');
     expireCapture();
     const options = {format: req.get('X-IQ-Format'), rate: Number(req.get('X-IQ-Rate'))};
-    await captureTool([captureScript, 'convert', capture.path, dirname(publisher), path],
+    const day = await captureTool([captureScript, 'convert', capture.path, dirname(publisher), path],
       {plan: capture.choices[index], options});
+    return day.trim();
   }));
   app.post('/api/workbench/replay', (req, res) => start(req, res, async (path) => {
     if (!req.is('application/octet-stream')) throw new Error('Choose an .adsbrec file.');

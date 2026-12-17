@@ -1,10 +1,18 @@
 // Score fixed event-time cutoffs with future decoded references. Use one RX
 // per capture and run calibration and held-out recordings separately.
 import { createReadStream } from 'node:fs';
+import { parseArgs } from 'node:util';
 import { basename } from 'node:path';
 import { createInterface } from 'node:readline';
 import { courseCohort, radiusM, sixSecondForecasts } from '../../gateway/src/six_second_forecast.mjs';
 import { airborneOutlook, surfacePath, verticalState } from '../../gateway/src/flight_models.mjs';
+
+const {values, positionals} = parseArgs({options:{'routes-at':{type:'string'}}, allowPositionals:true});
+const utcStart = Date.parse(values['routes-at']);
+if (values['routes-at'] && (!Number.isFinite(utcStart) || !values['routes-at'].endsWith('Z'))) {
+  throw new Error('--routes-at requires an ISO UTC recording start ending in Z');
+}
+const routeScores = {6:[], 300:[]};
 
 function targetState(t, timestamp) {
   const valid = (t.alt !== undefined ? 1 : 0) | (t.baro !== undefined ? 2 : 0) |
@@ -88,6 +96,12 @@ function score(segment, totals, samples) {
       const vertical = verticalState(entry, now);
       const paths = sixSecondForecasts(entry, now, vertical);
       if (horizon === 6) {
+        if (Number.isFinite(utcStart) && paths[1]) {
+          aircraft.observation.utcMs = utcStart + aircraft.timestamp;
+          const base = paths[1].at(-1);
+          const next = airborneOutlook(entry,now,vertical,paths).shortAlternative;
+          routeScores[6].push([errorM(base,target), errorM(next ?? base,target), next?.kind]);
+        }
         paths.forEach((path,i) => {
           if (!path) return;
           const error = errorM(path.at(-1),target);
@@ -96,6 +110,11 @@ function score(segment, totals, samples) {
         });
       } else {
         const p = airborneOutlook(entry,now,vertical,paths);
+        if (Number.isFinite(utcStart)) {
+          aircraft.observation.utcMs = utcStart + aircraft.timestamp;
+          const aided = airborneOutlook(entry,now,vertical,paths);
+          routeScores[300].push([errorM(p,target),errorM(aided.route ?? aided,target),aided.route?.kind]);
+        }
         samples.long.push(errorM(p,target));
         if (p.altitudeReference === target.altitudeReference) {
           samples.height.push(Math.abs(p.altitude-target.altitude));
@@ -110,7 +129,7 @@ function score(segment, totals, samples) {
 const empty = () => ({ lower: [[0,0],[0,0]], higher: [[0,0],[0,0]] });
 const samples = { surface: [], long: [], height: [], linear: [], captures: 0 };
 const pooled = empty();
-for (const path of process.argv.slice(2)) {
+for (const path of positionals) {
   const totals = empty();
   for (const track of await readTracks(path)) score(track,totals,samples);
   console.log(basename(path), JSON.stringify(totals));
@@ -124,4 +143,17 @@ for (const [name, values] of Object.entries(samples)) {
   values.sort((a,b) => a-b);
   console.log(name, JSON.stringify({n: values.length, median: values[Math.floor(values.length*.5)],
     p95: values[Math.ceil(values.length*.95)-1]}));
+}
+
+for (const [horizon, rows] of Object.entries(routeScores)) {
+  if (!Number.isFinite(utcStart)) continue;
+  const matched = rows.filter(r => r[2]);
+  const describe = i => {
+    const errors = matched.map(r => r[i]).sort((a,b) => a-b);
+    return {median:errors[Math.floor(errors.length/2)],p95:errors[Math.ceil(errors.length*.95)-1],
+      within100:errors.filter(e => e <= 100).length};
+  };
+  console.log('routes', horizon, JSON.stringify({eligible:rows.length, matched:matched.length,
+    byKind:Object.fromEntries(['airway','SID','STAR'].map(k=>[k,matched.filter(r=>r[2]===k).length])),
+    improved:matched.filter(r=>r[1]<r[0]).length, baseline:describe(0), guided:describe(1)}));
 }

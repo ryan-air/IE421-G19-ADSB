@@ -1446,6 +1446,62 @@ TEST(TrackEngine, CommBAirDataNeedsTwoAgreeingRepliesAndNoAdsbAirData) {
 // Found by review: ADS-B air data with only one of the two fields used to
 // relabel the other (still Comm-B's magnetic heading) as ADS-B, and a TC 31
 // then marked it true north.
+TEST(TrackEngine, LateAirDataCannotRewindConfirmedFallback) {
+  auto e = std::make_unique<TrackEngine>();
+  CollectSink sink;
+  feed(*e, modes::encode_df11(kIcao), kSec, sink);
+  feed(*e, bds60(120, 250), 10 * kSec, sink);
+  feed(*e, bds60(121, 251), 11 * kSec, sink);
+  ASSERT_TRUE(sink.updates.back().flags & protocol::track_flags::kAirDataCommB);
+  feed(*e, modes::encode_airspeed_heading(kIcao, 45, 410, true, 640), 9 * kSec, sink);
+  EXPECT_EQ(sink.updates.back().airspeed_kt, 251);
+  EXPECT_EQ(sink.updates.back().vrate_fpm, 640);
+  feed(*e, modes::encode_airspeed_heading(kIcao, 45, 411, true, 0), 11 * kSec, sink);
+  EXPECT_EQ(sink.updates.back().airspeed_kt, 411);
+  EXPECT_FALSE(sink.updates.back().flags & protocol::track_flags::kAirDataCommB);
+}
+
+TEST(TrackEngine, AirDataCannotSuppressDelayedGroundVectorOrViceVersa) {
+  for (bool air_first : {false, true}) {
+    auto e = std::make_unique<TrackEngine>();
+    CollectSink sink;
+    const auto air = modes::encode_airspeed_heading(kIcao, 45, 410, true, 640);
+    const auto ground = modes::encode_velocity(kIcao, 100, 0, -640);
+    feed(*e, air_first ? air : ground, 3 * kSec, sink);
+    feed(*e, air_first ? ground : air, 2 * kSec, sink);
+    const auto& u = sink.updates.back();
+    EXPECT_EQ(u.gs_dkt, 1000);
+    EXPECT_EQ(u.track_cdeg, 9000);
+    EXPECT_EQ(u.airspeed_kt, 410);
+    EXPECT_EQ(u.vrate_fpm, air_first ? 640 : -640);
+  }
+}
+
+TEST(TrackEngine, CommBSameTimestampCannotConfirmOrReplaceACandidate) {
+  auto e = std::make_unique<TrackEngine>();
+  CollectSink sink;
+  feed(*e, modes::encode_df11(kIcao), kSec, sink);
+  const auto reply = bds60(120.0, 250);
+  feed(*e, reply, 2 * kSec, sink);
+  feed(*e, bds60(121.0, 251), 2 * kSec, sink);
+  EXPECT_EQ(sink.updates.back().heading_cdeg, TrackUpdate::kHeadingCdegNull);
+  feed(*e, bds60(200.0, 250), 2 * kSec, sink);
+  feed(*e, bds60(121.0, 251), 32 * kSec, sink);
+  EXPECT_NEAR(sink.updates.back().heading_cdeg, 12100, 20);
+}
+
+TEST(TrackEngine, CommBRequiresTwoEligibleReportsAfterDirectAirData) {
+  auto e = std::make_unique<TrackEngine>();
+  CollectSink sink;
+  feed(*e, modes::encode_df11(kIcao), kSec, sink);
+  feed(*e, modes::encode_airspeed_heading(kIcao, 45.0, 410, true, 0), 2 * kSec, sink);
+  feed(*e, bds60(91.0, 300), 32 * kSec, sink);
+  feed(*e, bds60(92.0, 300), 32 * kSec + 1, sink);
+  EXPECT_NEAR(sink.updates.back().heading_cdeg, 4500, 20);
+  feed(*e, bds60(93.0, 301), 33 * kSec, sink);
+  EXPECT_NEAR(sink.updates.back().heading_cdeg, 9300, 20);
+}
+
 TEST(TrackEngine, PartialAdsbAirDataDropsTheCommBFieldItDoesNotReplace) {
   namespace tf = protocol::track_flags;
   auto e = std::make_unique<TrackEngine>();

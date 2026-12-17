@@ -33,3 +33,18 @@ class TraceTest(unittest.TestCase):
             r = trace([(1, 0, 0, '2')], [], [fix])
             self.assertEqual(r['direct_unmatched'], 1)
             self.assertEqual(r['extra_fix'], 1)
+
+
+class ReplayConditions(unittest.TestCase):
+    def test_reject_ineligible_runs_before_matching(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from trace_residuals import audit
+
+        with TemporaryDirectory() as d:
+            for speed, sent in [(2, 2), (1, 1), (1, 0)]:
+                meta = dict(speed=speed, sent=sent, records=2)
+                (Path(d)/'feed.json').write_text(json.dumps(meta))
+                with self.assertRaisesRegex(ValueError, 'fully sent'):
+                    audit(Path(d))

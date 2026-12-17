@@ -57,6 +57,8 @@ def trace(rows, updates, fixes):
 
 def audit(folder):
     meta = json.loads((folder/'feed.json').read_text())
+    if meta.get('speed') != 1 or not meta.get('records') or meta.get('sent') != meta['records']:
+        raise ValueError('expected fully sent 1x comparison')
     sbs = load_sbs_positions(folder/'sbs.csv', meta)
     updates, fixes = defaultdict(list), defaultdict(list)
     for row in events(folder/'new.bin', True):

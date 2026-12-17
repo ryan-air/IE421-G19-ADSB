@@ -51,12 +51,14 @@ def spatial(points, rows):
                      if abs(x-rows[i][1]) < MATCH_DEG and abs(y-rows[i][2]) < MATCH_DEG)
 
 
-def compare(folder, unrestricted=False):
-    sbs = load_sbs_positions(folder/'sbs.csv', json.loads((folder/'feed.json').read_text()))
+def compare(folder, unrestricted=False, *, keep_namespace=False):
+    meta = json.loads((folder/'feed.json').read_text())
+    sbs = load_sbs_positions(folder/'sbs.csv', meta, keep_namespace=keep_namespace)
     ours = defaultdict(list)
     for u in events(folder/'new.bin', True):
         if u.get('update_mask', 0) & 1:
-            ours[f"{u['icao']:06X}"].append((u['event_ts_ns'],u['lat_e7']/1e7,u['lon_e7']/1e7))
+            prefix = '~' if keep_namespace and u['flags'] & 4 else ''
+            ours[f"{prefix}{u['icao']:06X}"].append((u['event_ts_ns'],u['lat_e7']/1e7,u['lon_e7']/1e7))
     n, m = (sum(map(len, group.values())) for group in (ours,sbs))
     if not min(n,m):
         raise ValueError('empty position set')
@@ -95,5 +97,10 @@ if __name__ == '__main__':
     parser.add_argument('folder',type=Path)
     parser.add_argument('--unrestricted',action='store_true',
                         help='use historical coordinate-only eligibility')
+    parser.add_argument('--namespace-aware', action='store_true',
+                        help='separate non-ICAO addresses in the tracker and SBS streams')
     args = parser.parse_args()
-    print(json.dumps(compare(args.folder,args.unrestricted),indent=2))
+    result = compare(args.folder, args.unrestricted, keep_namespace=args.namespace_aware)
+    if args.namespace_aware:
+        result['namespace_aware'] = True
+    print(json.dumps(result,indent=2))

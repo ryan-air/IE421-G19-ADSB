@@ -19,11 +19,13 @@ def summarize(runs):
     values = [median(group) for group in groups.values()]
     if not values:
         return dict(addresses=0, intervals=0)
-    rng = random.Random(421)
-    draws = sorted(median(rng.choices(values, k=len(values))) for _ in range(10000))
-    return dict(addresses=len(values), intervals=sum(map(len, groups.values())),
-                tighter=sum(v < 0 for v in values), ties=values.count(0),
-                median_m=median(values), bootstrap95_m=[draws[249], draws[9749]])
+    result = dict(addresses=len(values), intervals=sum(map(len, groups.values())),
+                  tighter=sum(v < 0 for v in values), ties=values.count(0), median_m=median(values))
+    if len(values) >= 10:
+        rng = random.Random(421)
+        draws = sorted(median(rng.choices(values, k=len(values))) for _ in range(10000))
+        result['bootstrap95_m'] = [draws[249], draws[9749]]
+    return result
 
 
 if __name__ == '__main__':

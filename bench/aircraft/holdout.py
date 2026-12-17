@@ -90,11 +90,13 @@ def summarize(rows, errors, bounds):
     ids, index = np.unique(rows[:,2],return_inverse=True)
     paired = errors[:,3]-errors[:,0]
     changes = np.bincount(index,weights=paired)/np.bincount(index)
-    draws = np.random.default_rng(421).choice(changes,(2000,len(ids))).mean(1)
     result = dict(segments=len(np.unique(rows[:,1])),addresses=len(ids),windows=len(rows),
-                  paired_address_mean_m=changes.mean(),bootstrap95_m=np.quantile(draws,[.025,.975]).tolist(),
+                  paired_address_mean_m=changes.mean(),
                   coverage=(errors[:,3,None]<=bounds).mean(0).tolist(),
                   cone95=float((errors[:,0]<=rows[:,31]).mean()))
+    if len(ids) >= 10:
+        draws = np.random.default_rng(421).choice(changes,(2000,len(ids))).mean(1)
+        result['bootstrap95_m'] = np.quantile(draws,[.025,.975]).tolist()
     for i,name in enumerate(['kalman','history','cluster','hybrid','nac','lstm','spatial']):
         e = errors[:,i]
         result[name] = [e.mean(),*np.quantile(e,[.5,.95]).tolist()]

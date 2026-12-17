@@ -1,22 +1,27 @@
 // Group 05 owns its live track entities. Keep this historical overlay distinct.
 function bindRecordedBeamMap(viewer) {
+  let generation = 0;
   const panel = document.getElementById('beamforming-panel');
   const frame = panel.querySelector('iframe');
   const clear = document.getElementById('beamforming-clear');
   let entity, selectedPass;
   clear.onclick = () => {
+    generation++;
     if (entity) viewer.entities.remove(entity);
     entity = selectedPass = undefined;
     clear.hidden = true;
   };
+
   window.addEventListener('message', async event => {
     if (event.origin !== location.origin || event.source !== frame.contentWindow ||
         event.data?.type !== 'beamforming-map-pass') return;
+    const request = ++generation;
     const {loadRecording, originalRecording, recordings} = await import('./beamforming/recordings.mjs');
     const recording = event.data.recording || originalRecording;
     const source = recordings.find(item => item.id === recording);
-    if (!source) return;
+    if (!source || request !== generation) return;
     const report = await loadRecording(recording);
+    if (request !== generation) return;
     const key = event.data.track;
     if (!Object.hasOwn(report.tracks, key)) return;
     const pass = report.tracks[key];

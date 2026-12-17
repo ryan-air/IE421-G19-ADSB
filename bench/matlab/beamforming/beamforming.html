@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Beamforming Lab · Air Traffic Control</title>
+  <link rel="stylesheet" href="beamforming.css">
+</head>
+<body>
+  <header>
+    <strong>ATC Collision Tracker</strong>
+    <nav aria-label="Dashboard views"><a href="/">Dashboard</a></nav>
+  </header>
+  <main>
+    <div class="intro">
+      <div><h1>Beamforming lab</h1><p>Simulated receive array · 1090 MHz · Horizontal plane</p></div>
+      <div><a href="recorded.html" id="recorded-passes">Recorded aircraft passes</a> <button id="reset">Reset lab</button></div>
+    </div>
+    <div class="workspace">
+      <section class="response">
+        <div class="heading"><h2>Azimuth response</h2><span>Normalized dB</span></div>
+        <canvas id="pattern" role="img" aria-label="Polar plot of the receive response, clockwise from north"></canvas>
+        <div class="legend"><span>Array response</span><span>Signal A</span><span>Signal B</span></div>
+        <div class="sources">
+          <h2>Incoming signals</h2>
+          <div id="bearings"></div>
+          <p>Bearings point toward each source. Steer aligns the receive phases to that bearing.</p>
+        </div>
+      </section>
+      <div class="settings">
+        <section>
+          <div class="heading"><h2>Antenna geometry</h2><span>Top view</span></div>
+          <canvas id="array" role="img" aria-label="Antenna element positions in the east-north plane"></canvas>
+          <div class="fields">
+            <label>Layout<select id="layout"><option value="linear">Linear</option><option value="circular">Circular</option></select></label>
+            <label>Elements<select id="count"></select></label>
+          </div>
+          <label class="slider-label" for="spacing">Element spacing <output id="distance" for="spacing"></output></label>
+          <input id="spacing" type="range" min="0.1" max="1.5" value="0.5" step="0.01">
+        </section>
+        <section>
+          <div class="heading"><h2>Receive phase shifts</h2><button id="zero">Zero all</button></div>
+          <div id="phases"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+  <script src="beamforming.js"></script>
+</body>
+</html>

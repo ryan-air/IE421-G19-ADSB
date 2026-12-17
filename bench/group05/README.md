@@ -59,6 +59,26 @@ Use `--with-workbench` only when making a portable copy of the dashboard and
 its built tools for the same OS and CPU. Use `--without-workbench` for a
 dashboard-only stage.
 
+## Beamforming Lab
+
+Choose **Beamforming Lab** above the map controls or open
+[the lab on the local dashboard](http://127.0.0.1:8001/?lab=beamforming).
+Adjust array geometry, receive phases and two simulated signal bearings at
+1090 MHz. **Return to map** closes the lab and preserves its settings for the
+next visit. In MATLAB, run `addpath('bench/matlab')` and `beamformingLab` from
+the repository root to open the same controls with MATLAB computing the response.
+
+Choose **Recorded aircraft passes** in the lab to compare the original December 9
+experiment with three further paired excerpts from December 8 and 9. The table
+compares each selected aircraft, including passes with no qualifying window.
+The dashboard serves saved results and runs the simulator in the browser.
+Regenerating the MATLAB cross-checks and opening the standalone MATLAB window
+require a local MATLAB installation. Select a track, use **Show track on Spring map**, then reopen
+**Beamforming Lab** with that recorded entity selected. **View steered results**
+shows the phases used and per-window decode counts. The [offline experiment
+and reproduction steps](../coherent/TRACK_PASS.md) describe the controls and
+sample-based cross-checks. [Open recorded passes](http://127.0.0.1:8001/?lab=recorded)
+
 ## Kalman forecast comparison
 
 Open **Kalman forecasts** in the collision settings panel. Select an airborne

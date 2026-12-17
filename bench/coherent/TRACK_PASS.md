@@ -1,0 +1,126 @@
+# Track-steered paired IQ replays
+
+The Spring dashboard's **Recorded aircraft passes** view compares four
+104.167-second, 2.4 MS/s excerpts from two recording sessions. The map uses recorded ADS-B position fixes.
+The steered results are offline DF17 decode measurements on the original complex
+RX1/RX2 samples. The array simulator is a separate idealized experiment.
+
+## Original December 9 result
+
+| Track | Scored / attempted windows | Either RX | Steered alone | New over either RX | New repeated by MATLAB on beam | Baseline replies missed by beam |
+|---|---:|---:|---:|---:|---:|---:|
+| AAL2137 (ADC532) | 10 / 12 | 319 | 301 | 3 | 2 | 21 |
+| ENY4096 (A3B7F4) | 3 / 12 | 68 | 19 | 1 | 1 | 50 |
+| SWA2721 (AAADDC) | 12 / 12 | 273 | 271 | 8 | 8 | 10 |
+
+The union plus beam recovered 672 target replies across the scored windows,
+compared with 660 for the individual-channel union. Nine of the 12 additions
+were absent from magnitude combining. MATLAB reproduced 11 additions on the
+beam; it also decoded one of those from RX1 in a candidate-centered excerpt.
+The equal-window C++ single-channel controls reproduced zero. Ten additions
+therefore have a second decoder match on the beam and no single-channel match
+in either decoder. All 12 have valid DF17 checksums. The remaining beam
+candidate has a matching timing-cued pulse reading but lacks MATLAB confirmation.
+
+The beam alone missed 81 replies in the baseline union. The opposite-phase
+control decoded 161, 69 and 32 target replies respectively, compared with
+301, 19 and 271 on the steered beam. ENY4096 illustrates the limits of a
+fixed phase over six seconds. These original results use one excerpt and overlapping
+calibration periods. The 25 scored track-windows are not independent passes.
+
+## Follow-up passes
+
+The same executable, track selection, prior-phase gate, matching tolerance and
+six-second scoring windows were used for all three new excerpts. All selected
+aircraft are included. A dash denotes a pass without qualifying windows.
+Corroborated additions decoded on the beam with MATLAB and were absent in both
+the matched C++ individual-channel controls and the MATLAB individual-channel
+checks. The original comparison is excluded from these follow-up rows.
+
+| Recording excerpt | Track | Scored/tried | Either RX in scored windows | New | Gain | Corroborated |
+|---|---|---:|---:|---:|---:|---:|
+| [Dec 8, +0 s](../matlab/beamforming/dec08-start.json) | SWA1855 (ABF2C2) | 3/12 | 101 | 1 | 1.0% | 1 |
+| [Dec 8, +0 s](../matlab/beamforming/dec08-start.json) | EDV5527 (A7DADC) | 7/12 | 216 | 1 | 0.5% | 1 |
+| [Dec 8, +0 s](../matlab/beamforming/dec08-start.json) | SWA1536 (A2E28F) | 12/12 | 379 | 3 | 0.8% | 3 |
+| [Dec 8, +580 s](../matlab/beamforming/dec08-middle.json) | AAL3297 (A163F2) | 7/12 | 138 | 16 | 11.6% | 13 |
+| [Dec 8, +580 s](../matlab/beamforming/dec08-middle.json) | DAL2929 (A05410) | 1/12 | 31 | 0 | 0.0% | 0 |
+| [Dec 8, +580 s](../matlab/beamforming/dec08-middle.json) | UAL2794 (A44657) | 12/12 | 375 | 9 | 2.4% | 9 |
+| [Dec 9, 08:25:43](../matlab/beamforming/dec09-later.json) | AAL2814 (A082AC) | 0/12 | 0 | — | — | — |
+| [Dec 9, 08:25:43](../matlab/beamforming/dec09-later.json) | ENY3429 (AA46CB) | 12/12 | 373 | 6 | 1.6% | 5 |
+| [Dec 9, 08:25:43](../matlab/beamforming/dec09-later.json) | RPA4543 (A50192) | 0/12 | 0 | — | — | — |
+
+In the 54 qualifying track-windows of 108 attempted, the steered
+beam added 36 replies over 1613 unique single-channel replies (2.23%).
+Including the 3285 baseline replies across all attempted windows gives
+1.10%. MATLAB corroborated 32 additions with no matched single-channel decode.
+Magnitude combining also recovered 13 additions. The beam alone missed
+190 baseline replies in qualifying windows. Excerpts from the same session
+share the antenna setup and may include related traffic.
+
+Each December 8 excerpt consists of 1,000,000,000 bytes per channel from
+`20261208T211731.461248969_rx1_and_rx2.tar.gz`, starting at byte 0 or
+5,568,000,000 (580 s at 2.4 MS/s, four bytes per sample). The later December 9
+pair is the CRC-verified ZIP member pair with start label `082543.330621876`
+and end label `082727.497288543`. Checksum inconsistencies during the December 8 checks prompted new decodes
+of both excerpts. Both channels of the middle excerpt were extracted with a second archive
+reader and checked using `shasum -a 256` before and after the rerun. The
+per-window outputs repeated. For the middle excerpt, the final independent
+receiver check operated on read-only arrays backed by in-memory copies whose
+hashes matched both archive byte ranges. Only runs matching the source byte-range hashes contribute
+to the comparison. The per-excerpt reports include the sample
+hashes, the executable hash, timestamped additional payloads and cross-checks.
+Trial times and map fixes in each report are relative to that excerpt.
+
+## Reproduce
+
+Use the two CRC-verified members ending in
+`20261209T082214.997288543_20261209T082359.163955209_rx{1,2}.dat` from
+`20261209T082030.830621876_video_three_hours_rx1_rx2_and_midway_cam-selected.zip`.
+The archive SHA-256 is
+`e045dd162033a11c29f3e12e7e25d6f0575ce6cf4097f19c81eba0398870f5b0`.
+The [checked report](../matlab/beamforming/recorded-pass.json) includes both raw
+member hashes, the decoder executable hash, per-window settings, additional
+payloads and their 12 MHz timestamps. Times are seconds from sample zero of
+this pair. The filename supplies the recording label.
+
+The browser simulator and comparison of saved results require no local MATLAB installation.
+Regenerate a primary report with Python, NumPy and the release tools. The
+second command independently checks candidate excerpts using the MATLAB receiver.
+Set RX1 and RX2 to the extracted members and MATLAB to the MATLAB executable.
+
+```sh
+python3 bench/coherent/track_pass.py "$RX1" "$RX2" core/build/release/tools pass.json \
+  --capture 'December 9, 2026 · 08:22:14.997 recording label'
+python3 bench/coherent/check_track_pass.py "$RX1" "$RX2" pass.json checked.json \
+  "$MATLAB" core/build/release/tools/adsb-demod
+```
+
+## Selection and controls
+
+Decode both complete individual channels with weak-bit repair disabled. Select
+the three ICAOs with the most shared DF17 bursts during seconds 0–24 among
+aircraft with a position above 1,000 ft in that interval. Use the median time
+difference of common calibration bursts to align RX2 to RX1. The original
+excerpt had 1,967 such bursts and a rounded offset of zero samples. Each
+report records its own anchor count and offset. For each subsequent six-second window, estimate a
+receive phase from the preceding 12 seconds of clean shared target replies.
+The burst covariance gate rejects low coherence and inconsistent phase within
+a burst. Require at least three accepted pilots and a circular mean resultant
+length of 0.6 or more. Freeze the phase and channel noise scaling before the
+test interval. Concurrent track trials share the same two receiver streams.
+
+Compare single-channel decodes, their union, magnitude combining, the
+phase-steered beam and its 180° opposite. The union consolidates identical
+payloads within 20 Beast ticks. To count a beam addition, exclude any matching
+payload anywhere in the full single-channel streams within 200 µs. Keep both
+baseline and beam outputs when assessing supplemental recovery. All paths use
+the same C++ demodulator with repair disabled.
+
+For each addition, check the windowed, noise-scaled single-channel C++ runs.
+Also check the independent MATLAB preamble/sequence receiver without bit
+repair on 4,096-sample excerpts from the beam and from each channel. Match
+all 112 bits and timing within 20 ticks. The excerpt locations come from the
+candidate list. The second receiver only sees IQ. These checks reuse the
+recorded samples. Independent RF ground truth and surveyed array geometry
+are unavailable. The applied phase follows each track's received signal and
+can include multipath and hardware phase. Absolute beam azimuth is uncalibrated.

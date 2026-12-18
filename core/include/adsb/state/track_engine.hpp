@@ -1057,7 +1057,7 @@ class BasicTrackEngine {
     if (c.reanchoring) {
       for (std::size_t k = 0; k < kExpiredProbe; ++k) {
         ExpiredPosition& e = expired_[(home + k) & (kExpiredSlots - 1)];
-        if (e.used && e.icao == h.icao) e.used = false;
+        if (e.used && e.icao == h.icao && e.pos_ts_ns <= h.pos_ts_ns) e.used = false;
       }
       return;
     }
@@ -1068,6 +1068,8 @@ class BasicTrackEngine {
     for (std::size_t k = 0; k < kExpiredProbe; ++k) {
       ExpiredPosition& e = expired_[(home + k) & (kExpiredSlots - 1)];
       if (e.used && e.icao == h.icao) {
+        // A late track can expire after a newer one in arrival order.
+        if (e.pos_ts_ns > h.pos_ts_ns) return;
         target = &e;
         break;
       }

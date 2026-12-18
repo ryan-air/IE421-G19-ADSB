@@ -1912,6 +1912,22 @@ TEST(TrackEngine, LocalDecodeAgainstTheTrackUpToTenMinutesAndOneHundredMiles) {
 // readsb keeps the aircraft and decodes its next lone frame against the old
 // position (up to 10 minutes, 100 NM); here the expired track's position is
 // remembered for that, under the same limits plus the speed limit since it.
+TEST(TrackEngine, LateExpiredTrackCannotRewindTheLocalReference) {
+  auto engine = std::make_unique<TrackEngine>();
+  CollectSink sink;
+  feed(*engine, airborne(40.5, -88.0, false), 100 * kSec, sink);
+  feed(*engine, airborne(40.5, -88.0, true), 101 * kSec, sink);
+  engine->advance(170 * kSec, sink);
+  // A delayed pair creates a short-lived track after its own timeout.
+  feed(*engine, airborne(42.0, -88.0, false), kSec, sink);
+  feed(*engine, airborne(42.0, -88.0, true), 2 * kSec, sink);
+  ASSERT_EQ(engine->stats().cpr_global, 2u);
+  engine->advance(171 * kSec, sink);
+  ASSERT_EQ(engine->stats().tracks_expired, 2u);
+  feed(*engine, airborne(40.51, -88.0, false), 180 * kSec, sink);
+  EXPECT_EQ(engine->stats().cpr_local_expired, 1u);
+}
+
 TEST(TrackEngine, ANewTrackDecodesAgainstTheExpiredTracksPosition) {
   struct Case {
     std::uint64_t silence_s;  // from the last position to the lone frame

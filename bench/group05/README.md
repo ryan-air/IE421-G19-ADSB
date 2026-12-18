@@ -36,6 +36,17 @@ but carries no per-frame Beast signal byte or upstream RF method flag.
 Retain a coherent report and its source Beast alongside the archive for
 candidate provenance.
 
+
+Use **Import recording** on the Spring map to select raw IQ or SigMF from RX1
+and optionally a synchronized RX2. One submission starts RX1 map decoding
+and RF analysis in parallel. The map starts once its replay is available.
+The **Recording analysis** panel shows reply measurements from that same run.
+One IQ channel provides individual measurements. Two synchronized channels
+can also provide a steered SNR. In **IQ Workbench → Dashboard replay**, IQ
+archive members use this flow up to 1 GiB per channel. Selecting a named
+`_rx1.dat` member also includes its matching `_rx2.dat` sibling when available.
+Beast and ADSBREC imports continue to replay decoded frames.
+
 ## IQ Workbench and feed replay
 
 The normal launch below starts the dashboard and the local IQ Workbench
@@ -147,7 +158,7 @@ npm --prefix "$run/group05" ci --no-audit --no-fund
 node --test bench/group05/*.test.mjs
 
 cmake -S core -B "$run/core" -DADSB_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release
-cmake --build "$run/core" --target adsb-iqsynth adsb-demod adsb-carrier adsb-beast-import adsb-publish adsb-live -j 4
+cmake --build "$run/core" --target adsb-iqsynth adsb-demod adsb-carrier adsb-beast-import adsb-decode adsb-publish adsb-live -j 4
 node bench/group05/prepare.mjs "$run/group05" "$run/staged" --iq-build "$run/core"
 tools="$run/core/tools"
 "$tools/adsb-iqsynth" -o "$run/chicago" --receiver 41.88,-87.63 \

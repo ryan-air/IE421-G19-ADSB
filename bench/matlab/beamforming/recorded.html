@@ -16,13 +16,15 @@
     th:first-child, td:first-child { text-align:left; white-space:nowrap; }
     th { font-weight:500; color:var(--muted); }
     td:last-child { color:var(--trace); }
+    #rf-interval { text-align:left; padding-top:.75rem; font-weight:600; }
+    #rf-detail { overflow-wrap:anywhere; }
     .pass-summary { font-size:1.1rem; margin:1rem 0 .5rem; color:var(--text); }
     details { margin:.75rem 0; } summary { cursor:pointer; }
   </style>
 </head><body>
   <main>
     <div class="intro"><div><h1>Recorded aircraft passes</h1><p id="capture">Loading paired IQ results…</p></div>
-      <a href="beamforming.html">Array simulator</a></div>
+      <a href="http://127.0.0.1:8765/beam.html" target="_blank" rel="noopener">Analyze your recording</a> <a href="beamforming.html">Array simulator</a></div>
     <section class="comparison">
       <h2>Pass comparison</h2>
       <p id="repeat-summary" aria-live="polite"></p>
@@ -49,6 +51,23 @@
           <thead><tr><th>IQ time (s)</th><th>RX2 phase</th><th>RX1</th><th>RX2</th><th>Either RX</th><th>Magnitude</th><th>Steered</th><th>New</th></tr></thead>
           <tbody id="pass-rows"></tbody></table></div>
         <p>New counts exact DF17 payloads absent from both individual decodes within 200 µs. An em dash marks a window with insufficient phase calibration.</p>
+        <h2>Reply measurements</h2>
+        <p>Recorded IQ · 1 Pluto+ radio · 2 channels (RX1 and RX2)</p>
+        <div class="pass-controls"><label>Reply by IQ time<select id="rf-reply" disabled></select></label></div>
+        <p id="rf-detail"></p>
+        <div class="scroll-table" id="rf-paths" hidden><table>
+          <thead><tr><th>Path</th><th>Reply SNR (dB)</th><th>Estimated carrier (Hz)</th><th>Fit SE (Hz)</th><th>Coherence</th></tr></thead>
+          <tbody id="rf-path-rows"></tbody>
+        </table></div>
+        <div id="rf-window" hidden>
+          <div class="scroll-table"><table>
+            <caption id="rf-interval"></caption>
+            <thead><tr><th>Path</th><th>Mean SNR (dB)</th><th>SNR SD (dB)</th><th>SNR n</th><th>Mean carrier (Hz)</th><th>Carrier SD (Hz)</th><th>Carrier n</th><th>High-confidence fits</th></tr></thead>
+            <tbody id="rf-stats"></tbody>
+          </table></div>
+          <p>Carrier estimates use the nominal 1,090,000,000 Hz center and include receiver oscillator error and Doppler. Fit SE is the per-reply standard error.
+            Means and sample SD use all available measurements per path. High-confidence fits have coherence ≥ 0.9 and fit SE ≤ 300 Hz. A dash marks an unavailable estimate.</p>
+        </div>
         <details><summary>Additional replies by time and payload</summary>
           <pre id="events"></pre></details>
       </div>

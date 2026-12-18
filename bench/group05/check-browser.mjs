@@ -84,6 +84,21 @@ try {
     await demo.check();
     await page.waitForFunction(() => document.querySelector('#collisionBox').textContent.includes('DEMO 101'));
     assert.match(await page.locator('#collisionBox').innerText(), /0\.00 NM/);
+    const selectionErrors = await page.evaluate(() => {
+      const plane = aircraftEntities.get('demo-1'), cone = coneEntities.get('demo-1_cone');
+      const time = viewer.clock.currentTime;
+      const target = Cesium.SceneTransforms.worldToWindowCoordinates(viewer.scene, plane.position.getValue(time));
+      const boundsCenter = cone.position.getValue(time);
+      const indicator = viewer.selectionIndicator.viewModel;
+      const errors = [plane, cone].map(entity => {
+        viewer.selectedEntity = entity;
+        const pixel = indicator.computeScreenSpacePosition(boundsCenter, new Cesium.Cartesian2());
+        return Cesium.Cartesian2.distance(pixel, target);
+      });
+      viewer.selectedEntity = undefined;
+      return errors;
+    });
+    assert.deepEqual(selectionErrors, [0, 0], 'aircraft and cone selections should project the aircraft position');
     await demo.uncheck();
     await page.waitForFunction(() => !aircraftEntities.has('demo-1') && !aircraftEntities.has('demo-2'));
   }

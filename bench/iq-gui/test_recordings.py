@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from threading import Event, Thread
+from unittest.mock import patch
 
 from recordings import receiver_position, validate_pair
 from server import App, MAX_IQ_BYTES
@@ -74,3 +76,54 @@ class RecordingTest(unittest.TestCase):
             app.active = True
             with self.assertRaisesRegex(ValueError, "in progress"):
                 app.import_recording(raw, BytesIO(bytes(8)), 8, {})
+
+    def test_beam_import_discards_both_channels_on_truncated_upload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tools").mkdir()
+            for name in ("adsb-demod", "adsb-beast-import", "adsb-decode", "adsb-carrier"):
+                (root / "tools" / name).touch()
+            output = root / "runs"
+            output.mkdir()
+            app = App(root, output, readsb=None)
+            spec = {"channels": [{"meta": 0, "data": 16, "name": "file.dat"}] * 2,
+                    "format": "sc16q11", "rate": 2400000}
+            with self.assertRaisesRegex(ValueError, "ended early"):
+                app.import_beam(spec, BytesIO(bytes(24)), 32)
+            self.assertFalse(app.active)
+            self.assertEqual(app.runs, {})
+            self.assertEqual(list(output.iterdir()), [])
+
+    def test_replay_is_ready_while_rf_is_running_and_survives_rf_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = App(root, root, readsb=None)
+            run, directory = app.reserve_run()
+            app.runs[run] = dict(status="running", mapStatus="running", beamStatus="running", files=[])
+            allow_failure, map_ready = Event(), Event()
+
+            def measure(*args):
+                allow_failure.wait(3)
+                app.update(run, beamStatus="error", beamError="Unstable RX2 clock")
+
+            update = app.update
+            def observe(run_id, **changes):
+                update(run_id, **changes)
+                if changes.get("mapStatus") == "ready":
+                    map_ready.set()
+
+            with patch.object(app, "measure_beam", side_effect=measure), patch.object(app, "update", side_effect=observe), \
+                    patch("server.run_tool"), patch("server.export_replay", return_value="scenario.adsbrec"):
+                worker = Thread(target=app.execute_import, args=(run, directory, directory / "iq", [], [], None))
+                worker.start()
+                try:
+                    self.assertTrue(map_ready.wait(2))
+                    self.assertEqual(app.runs[run]["files"], ["scenario.adsbrec"])
+                    self.assertEqual(app.runs[run]["beamStatus"], "running")
+                    self.assertTrue(app.active)
+                finally:
+                    allow_failure.set()
+                    worker.join()
+            self.assertEqual(app.runs[run]["mapStatus"], "ready")
+            self.assertEqual(app.runs[run]["beamStatus"], "error")
+            self.assertFalse(app.active)

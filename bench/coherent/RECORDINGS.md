@@ -6,6 +6,31 @@ DF17 union for every aircraft, including arrivals after the beginning of the
 file. Quiet single-channel recordings produce an empty track map. Site data
 is optional for SNR and relative phase.
 
+## Import a recording in the browser
+
+Open **Analyze your recording** in Beamforming Lab, or **Analyze IQ with
+beamforming** in the local IQ Workbench. For a standalone workbench, build
+`adsb-demod`, `adsb-carrier`, `adsb-beast-import`, and `adsb-decode` from this
+checkout and run `python3 bench/iq-gui/server.py --build core/build/release`.
+Open [the recording importer](http://127.0.0.1:8765/beam.html). The analyzer
+requires NumPy in the Python environment that runs the workbench.
+
+Choose one raw IQ file or one matched SigMF metadata/data pair per channel
+(up to 1 GiB of samples per channel). Raw files need their sample format and
+rate. Enter the recorded tuning center for absolute received-frequency
+estimates, or clear it to get offsets only. For paired IQ, select overlapping
+recordings from synchronized channels and leave delay blank to estimate it
+from shared messages. Choose **Analyze recording**, then an aircraft and reply.
+The steered SNR uses prior shared replies from that aircraft. The report covers
+the individual-channel decode union. The bundled pass comparisons additionally
+scan for beam-only decodes. Decoded Beast/ADSBREC feeds support track replay
+and lack the complex samples required for these RF measurements.
+
+The workbench discards its input copies after analysis. The JSON download
+retains the measured results. The CLI below also handles larger recordings.
+Pass `--carrier` for carrier fits and, for raw IQ, `--center-hz` to record the
+tuned frequency.
+
 ## Measure individual channels and a steered sum
 
 Build the receiver tools once. Use Python 3 with NumPy. Orientation fitting

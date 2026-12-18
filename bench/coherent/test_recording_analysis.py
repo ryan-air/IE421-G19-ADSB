@@ -97,11 +97,12 @@ class RecordingAnalysisTest(unittest.TestCase):
             meta = prefix.with_suffix(".sigmf-meta")
             output = Path(tmp) / "report.json"
             subprocess.run([sys.executable, Path(__file__).with_name("analyze_recording.py"),
-                            meta, "--tools", tools, "--output", output], check=True)
+                            meta, "--tools", tools, "--carrier", "--output", output], check=True)
             r = json.loads(output.read_text())
             truth = {row["adsb:hex"] for row in json.loads(meta.read_text())["annotations"]}
             events = [e for track in r["tracks"].values() for e in track["events"]]
             self.assertTrue(events)
+            self.assertTrue(any(e["carriers"][0] is not None for e in events))
             self.assertTrue(any(e["channelSnrDb"][0] is not None for e in events))
             self.assertTrue(all(e["payload"] in truth and e["decodedChannels"] == [1] and
                                 e["beamSnrDb"] is None for e in events))

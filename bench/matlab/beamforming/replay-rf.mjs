@@ -9,7 +9,7 @@ export function parseMeasurements(text, report) {
   const tracks = new Map(Object.keys(report.tracks).map(key => [key, []]));
   for (const event of events) tracks.get(event.payload.slice(2, 8)).push(event);
   const calibration = report.site && fitReference(report.site, report, events);
-  return {tracks, calibration};
+  return {tracks, calibration, centerHz: header.nominalCenterHz};
 }
 
 const fmt = value => Number.isFinite(value) ? value.toFixed(1) : '—';
@@ -29,9 +29,63 @@ export function windowSnr(events, row) {
     ' dB · ' + matched.length + '/' + values.length + ' matched replies';
 }
 
-export function describeReply(e) {
-  return (e.tick / 12e6).toFixed(3) + ' s · ' + e.payload + ' · ' + e.source +
-    ' · SNR (RX1 / RX2 / beam) ' + e.snrDb.map(fmt).join(' / ') + ' dB';
+export function reception(event) {
+  const channels = ['RX1', 'RX2'].filter(ch => event.source.split('+').includes(ch));
+  return channels.length ? channels.length + '/2 independent decodes · ' + channels.join(' + ') :
+    '0/2 independent decodes · steered beam addition';
+}
+
+// Count replies at or before the replay cursor. Each aircraft's events are in radio-tick order.
+export function repliesThrough(events, seconds, clockHz) {
+  let lo = 0, hi = events.length;
+  while (lo < hi) {
+    const mid = lo + Math.floor((hi - lo) / 2);
+    if (events[mid].tick / clockHz <= seconds) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+export function sampleStats(values) {
+  const valid = values.filter(Number.isFinite);
+  const n = valid.length;
+  if (!n) return {n, mean: null, sd: null};
+  const mean = valid.reduce((sum, value) => sum + value, 0) / n;
+  const sd = n > 1 ? Math.sqrt(valid.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (n - 1)) : null;
+  return {n, mean, sd};
+}
+
+const hz = value => Number.isFinite(value) ? value.toLocaleString('en-US', {maximumFractionDigits: 0}) : '—';
+export const receivedHz = (center, fit) => Number.isFinite(center) && Number.isFinite(fit?.offsetHz) ?
+  center + fit.offsetHz : null;
+
+export const strongFit = fit => fit?.coherence >= .9 && fit.fitErrorHz <= 300;
+
+export function describeReply(e, centerHz) {
+  return (e.tick / 12e6).toFixed(6) + ' s · ' + e.payload + ' · ' + reception(e) +
+    ' · SNR (RX1 / RX2 / beam) ' + e.snrDb.map(fmt).join(' / ') + ' dB' +
+    ' · Estimated carrier (Hz, ± fit SE) ' + ['RX1', 'RX2'].map((name, i) => {
+      const fit = e.carriers?.[i], value = receivedHz(centerHz, fit);
+      return name + ' ' + (value === null ? '—' : hz(value) + ' ± ' + fmt(fit.fitErrorHz) +
+        (strongFit(fit) ? '' : ' (low confidence)'));
+    }).join(' / ');
+}
+
+export function windowStats(events, row, centerHz) {
+  const replies = events.filter(e => row.start <= e.tick / 12e6 && e.tick / 12e6 < row.end);
+  return ['RX1', 'RX2', 'beam'].map((path, i) => ({
+    path, strong: replies.filter(e => strongFit(e.carriers?.[i])).length,
+    carrier: sampleStats(replies.map(e => receivedHz(centerHz, e.carriers?.[i]))),
+    snr: sampleStats(replies.map(e => e.snrDb[i]))
+  }));
+}
+
+export function describeWindow(stats) {
+  return stats.map(({path, carrier, snr, strong}) => {
+    const items = [path + ' · SNR ' + fmt(snr.mean) + ' dB (SD ' + fmt(snr.sd) + ', n=' + snr.n + ')'];
+    if (path !== 'beam') items.push('carrier ' + hz(carrier.mean) + ' Hz (SD ' + hz(carrier.sd) + ', n=' + carrier.n + ', high confidence ' + strong + ')');
+    return items.join(' · ');
+  }).join('\n');
 }
 
 export function describeSite(site, calibration, track, pass, event) {

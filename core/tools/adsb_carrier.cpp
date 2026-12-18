@@ -48,6 +48,7 @@ void usage() {
                "  --rate HZ             sample rate (raw input; default 2.4e6)\n"
                "  --center HZ           tuned frequency (default: SigMF core:frequency, else 1090e6)\n"
                "  --receiver LAT,LON[,ALT_M]  receiver antenna (default: the SigMF adsb:receiver)\n"
+               "  --payload             include the decoded payload as the first CSV column\n"
                "  --out FILE|-          CSV output (default -)\n"
                "  --max-age S           newest position may be this old (default 10 s)\n"
                "  --min-cover F         use samples at least this much covered by pulses (default 0.5)\n"
@@ -140,6 +141,7 @@ int main(int argc, char** argv) {
   adsb::demod::DemodConfig dcfg;
   adsb::demod::CarrierConfig ccfg;
   std::string format_arg, out_path = "-";
+  bool include_payload = false;
   bool rate_given = false, quiet = false, dc = true, have_rx = false, center_given = false;
   double center_hz = 1090e6, max_age_s = 10.0;
   double rx[3] = {0, 0, 0};
@@ -162,6 +164,7 @@ int main(int argc, char** argv) {
       return d;
     };
     if (a == "--format") format_arg = next();
+    else if (a == "--payload") include_payload = true;
     else if (a == "--rate") { dcfg.sample_rate_hz = num(); rate_given = true; }
     else if (a == "--center") { center_hz = num(); center_given = true; }
     else if (a == "--receiver") {
@@ -296,6 +299,7 @@ int main(int argc, char** argv) {
   std::vector<float> cplx(2 * block);
   std::size_t carry = 0;
 
+  if (include_payload) std::fputs("payload,", out);
   std::fprintf(out,
                "time_s,sample_pos,icao,df,len,snr_db,freq_hz,sigma_hz,coherence,phase_rms_rad,samples,clipped,"
                "doppler_hz,range_km,range_rate_mps,pos_age_s,alt_ft,gs_kt,category,callsign\n");
@@ -319,6 +323,10 @@ int main(int argc, char** argv) {
       const adsb::demod::CarrierEstimate e = est.estimate(hist.data(), hist_base, hist_n, f);
       if (!e.ok) continue;
       ++n_est;
+      if (include_payload) {
+        for (int j = 0; j < f.len; ++j) std::fprintf(out, "%02X", static_cast<unsigned>(f.bytes[j]));
+        std::fputc(',', out);
+      }
       if (e.coherence < 0.8) ++n_lowcoh;
       std::fprintf(out, "%.7f,%.3f,%06X,%d,%d,%.2f,%.2f,%.3f,%.5f,%.4f,%d,%d,", t_s, f.sample_pos, f.icao, f.df, f.len,
                    static_cast<double>(f.snr_db), e.freq_hz, e.sigma_hz, e.coherence, e.phase_rms_rad, e.samples,

@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager, ExitStack
 import hashlib
+from http.client import HTTPConnection
 import json
 from pathlib import Path, PurePosixPath
 import re
@@ -11,6 +12,7 @@ import sys
 import tarfile
 from tempfile import TemporaryFile
 import zipfile
+from urllib.parse import urlsplit
 
 from recordings import MAX_META_BYTES, receiver_position, validate_pair
 
@@ -161,6 +163,50 @@ def copy_capture(stream, output, size, checksum=None):
         raise ValueError("SigMF checksum mismatch. Check the selected pair.")
 
 
+def import_for_dashboard(path, plan, options, origin, companion=None):
+    """Stream the selected local archive members to one workbench job."""
+    target = urlsplit(origin)
+    if target.scheme != "http" or target.hostname not in ("127.0.0.1", "localhost") or not target.port:
+        raise ValueError("A local workbench is required.")
+    plans = [plan, companion] if companion else [plan]
+    spec = {"channels": []}
+    if plan["kind"] == "iq":
+        spec.update(format=plan.get("format") or options.get("format"), rate=plan.get("rate") or options.get("rate"))
+        if BOX_RX.fullmatch(PurePosixPath(plan["name"]).name):
+            spec["center"] = 1090000000
+    length = 0
+    for item in plans:
+        if item["kind"] not in ("iq", "sigmf") or not 0 < item["size"] <= 1024**3:
+            raise ValueError("RF analysis requires up to 1 GiB of IQ per channel.")
+        meta = item.get("metaSize", 0)
+        length += meta + item["size"]
+        spec["channels"].append(dict(name=PurePosixPath(item["name"]).name, meta=meta, data=item["size"]))
+    conn = HTTPConnection(target.hostname, target.port, timeout=300)
+    try:
+        conn.putrequest("POST", "/api/beam")
+        for k, v in {"Content-Type":"application/octet-stream", "X-IQ-Workbench":"1",
+                     "X-IQ-Options":json.dumps(spec), "Content-Length":str(length)}.items():
+            conn.putheader(k, v)
+        conn.endheaders()
+        for item in plans:
+            for key, size in (("meta", item.get("metaSize", 0)), ("name", item["size"])):
+                if size:
+                    with member(path, item, key) as src:
+                        while size:
+                            chunk = src.read(min(size, 1024**2))
+                            if not chunk:
+                                raise ValueError("The selected channel ended early.")
+                            conn.send(chunk)
+                            size -= len(chunk)
+        response = conn.getresponse()
+        result = json.load(response)
+        if response.status != 202:
+            raise ValueError(result.get("error", "Workbench import failed."))
+        return result
+    finally:
+        conn.close()
+
+
 def convert(path, plan, options, tools, output):
     if plan["kind"] == "recording":
         if plan["container"] == "file":
@@ -223,6 +269,9 @@ if __name__ == "__main__":
         request = json.load(sys.stdin)
         if action == "inspect":
             print(json.dumps(inspect(Path(input_file), request["name"], request.get("offset", 0))))
+        elif action == "import":
+            print(json.dumps(import_for_dashboard(Path(input_file), request["plan"], request["options"],
+                                                  request["origin"], request.get("companion"))))
         elif action == "convert":
             convert(Path(input_file), request["plan"], request["options"], Path(sys.argv[3]), Path(sys.argv[4]))
     except (OSError, ValueError, KeyError, RuntimeError, EOFError, tarfile.TarError, zipfile.BadZipFile) as error:

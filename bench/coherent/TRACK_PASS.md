@@ -150,14 +150,36 @@ SNR under an additive-noise assumption and cannot isolate a colliding aircraft.
 
 Regenerate the sidecar from the two uncompressed IQ members and the decoder
 identified by SHA-256 in the report. The program repeats both individual decodes
-with repair disabled and verifies every window's baseline union count.
+with repair disabled and verifies every window's baseline union count. Build the current
+`adsb-carrier` target alongside the decoder, or supply its path with `--carrier`.
+Repeat with each recording's checked report and matching IQ pair to regenerate
+its sibling `-rf.jsonl` file.
 
 ```sh
 python3 bench/coherent/measure_pass.py "$RX1" "$RX2" \
   bench/matlab/beamforming/dec09-later.json core/build/release/tools/adsb-demod \
   /tmp/dec09-later-rf.jsonl
-cmp /tmp/dec09-later-rf.jsonl bench/matlab/beamforming/dec09-later-rf.jsonl
+# The header identifies the local carrier executable. Compare measurements
+# independently of build-specific executable hashes.
+diff <(tail -n +2 /tmp/dec09-later-rf.jsonl) <(tail -n +2 bench/matlab/beamforming/dec09-later-rf.jsonl)
 ```
+
+In **Recorded aircraft passes**, select a reply to see which channels independently
+decoded its payload, the burst SNR on each path, and the received carrier on
+each channel with a matched fit. One Pluto+ recorded both IQ streams. The beam
+and magnitude paths are derived from those streams. Carrier fitting uses
+`adsb-carrier --payload` on each channel. A fit requires the same DF17 payload
+and a unique fit within 20 ticks of the expected channel time (1.67 µs).
+The nominal tuning center, 1,090,000,000 Hz, plus the signed fitted offset gives
+the displayed carrier estimate. These recordings have no verified oscillator
+correction. Doppler also contributes to the estimate.
+
+Each six-second track window reports per-path means, sample standard deviations
+(n − 1) and counts for SNR in dB and received frequency in Hz. The standard
+error of one burst fit is a separate measurement. All finite matched fits
+contribute to the window statistics. The high-confidence count uses the carrier
+study's coherence ≥ 0.9 and fit SE ≤ 300 Hz thresholds. An unavailable SNR or
+carrier fit leaves the independent decode attribution intact.
 
 At 2.4 MS/s the estimator averages complex power over all 288 samples of the
 120 µs DF17, starting at the sample nearest the timestamp. For each path it

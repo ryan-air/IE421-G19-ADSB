@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 from generators import CPP_ONLY, FORMATS, SAMPLE_BYTES, SEEDED_FIELDS, cpp_args, matlab_command, read_recording, write_schedule
 
-from recordings import MAX_META_BYTES, numeric, receiver_position, save_pair, validate_pair
+from recordings import MAX_META_BYTES, numeric, receiver_position, save_pair, save_samples, validate_pair
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -217,13 +217,13 @@ def validate_schedule(schedule):
         transmitters[address] = (rf, tx_ns)
 
 
-def run_tool(command, directory, log, output=None, *, env=None):
+def run_tool(command, directory, log, output=None, *, env=None, timeout=180):
     with (directory / log).open("wb") as stderr:
         if output:
             with (directory / output).open("wb") as stdout:
-                result = subprocess.run(command, cwd=directory, stdout=stdout, stderr=stderr, timeout=180, env=env)
+                result = subprocess.run(command, cwd=directory, stdout=stdout, stderr=stderr, timeout=timeout, env=env)
         else:
-            result = subprocess.run(command, cwd=directory, stdout=stderr, stderr=stderr, timeout=180, env=env)
+            result = subprocess.run(command, cwd=directory, stdout=stderr, stderr=stderr, timeout=timeout, env=env)
     if result.returncode:
         with (directory / log).open("rb") as report:
             report.seek(max(0, report.seek(0, 2) - 1800))
@@ -310,6 +310,124 @@ class App:
         options.update(generator="import", truth=truth)
         return self.launch(options, (raw, stream, size, meta))
 
+    def reserve_run(self):
+        run_id = secrets.token_hex(8)
+        with self.lock:
+            if self.active:
+                raise ValueError("A run is in progress. Wait for it to finish.")
+            directory = self.output / run_id
+            directory.mkdir()
+            self.active = True
+        return run_id, directory
+
+    def import_beam(self, spec, stream, size):
+        if not isinstance(spec, dict):
+            raise ValueError("Missing recording settings.")
+        channels = spec.get("channels")
+        if not isinstance(channels, list) or len(channels) not in (1, 2):
+            raise ValueError("Choose one or two IQ channels.")
+        total = 0
+        for channel in channels:
+            if not isinstance(channel, dict):
+                raise ValueError("Invalid channel description.")
+            meta, data = channel.get("meta"), channel.get("data")
+            if type(meta) is not int or type(data) is not int or not 0 <= meta <= MAX_META_BYTES or not 0 < data <= MAX_IQ_BYTES:
+                raise ValueError("Each channel supports up to 1 GiB of IQ and 32 MiB of metadata.")
+            if not isinstance(channel.get("name"), str) or not 0 < len(channel["name"]) <= 255:
+                raise ValueError("Missing channel filename.")
+            total += meta + data
+        if size != total or len({bool(c["meta"]) for c in channels}) != 1:
+            raise ValueError("Choose a matching input type and complete files for each channel.")
+        args = []
+        if not channels[0]["meta"]:
+            fmt, rate, center = (spec.get(k) for k in ("format", "rate", "center"))
+            if fmt not in (*FORMATS, "sc16q11") or not numeric(rate) or not 1.9e6 <= rate <= 100e6:
+                raise ValueError("Specify the raw sample format and rate (1.9–100 MS/s).")
+            args += ["--format", fmt, "--rate", str(rate)]
+            if center is not None:
+                if not numeric(center) or center <= 0:
+                    raise ValueError("The tuning frequency must be positive.")
+                args += ["--center-hz", str(center)]
+        delay = spec.get("delay")
+        if delay is not None:
+            if type(delay) is not int or len(channels) != 2:
+                raise ValueError("A known RX2 delay must be a whole number of samples for a paired recording.")
+            args += ["--rx2-delay-samples", str(delay)]
+        for tool in ("adsb-demod", "adsb-beast-import", "adsb-decode", "adsb-carrier"):
+            if not (self.tools / tool).is_file():
+                raise ValueError(f"Build {tool} in the workbench build directory first.")
+        run_id, directory = self.reserve_run()
+        try:
+            inputs = directory / "inputs"
+            inputs.mkdir()
+            paths = []
+            receiver = None
+            raw_args = [] if channels[0]["meta"] else ["--format", fmt, "--rate", str(rate)]
+            for index, channel in enumerate(channels, 1):
+                sub = inputs / str(index)
+                sub.mkdir()
+                if channel["meta"]:
+                    raw = stream.read(channel["meta"])
+                    meta, _ = validate_pair(raw, channel["data"], MAX_IQ_BYTES)
+                    center = (meta.get("captures") or [{}])[0].get("core:frequency")
+                    if center is not None and (not numeric(center) or center <= 0):
+                        raise ValueError("Invalid SigMF tuning frequency.")
+                    if index == 1:
+                        receiver = receiver_position(meta["global"])
+                    save_pair(sub, raw, stream, channel["data"], meta["global"].get("core:sha512"))
+                    paths.append(sub / "scenario.sigmf-meta")
+                else:
+                    path = sub / "samples.iq"
+                    save_samples(path, stream, channel["data"])
+                    paths.append(path)
+            if len(paths) == 2:
+                args += ["--rx2", str(paths[1])]
+            with self.lock:
+                self.runs[run_id] = dict(status="running", stage="Decoding IQ and measuring replies", files=[], beamStatus="running", mapStatus="running",
+                                         channels=[c["name"] for c in channels], truth=False)
+            Thread(target=self.execute_import, args=(run_id, directory, paths[0], args, raw_args, receiver),
+                   daemon=True).start()
+        except Exception:
+            shutil.rmtree(directory, ignore_errors=True)
+            with self.lock:
+                self.runs.pop(run_id, None)
+                self.active = False
+            raise
+        return run_id
+
+    def measure_beam(self, run_id, directory, first, args):
+        try:
+            run_tool([sys.executable, HERE.parent / "coherent/analyze_recording.py", first, *args,
+                      "--tools", self.tools, "--carrier", "--output", directory / "beam.json"],
+                     directory, "beam.log", timeout=None)
+            self.update(run_id, beamStatus="ready")
+        except (ValueError, OSError) as error:
+            self.update(run_id, beamStatus="error", beamError=str(error))
+
+    def execute_import(self, run_id, directory, first, args, raw_args, receiver):
+        beam = Thread(target=self.measure_beam, args=(run_id, directory, first, args))
+        beam.start()
+        try:
+            run_tool([self.tools / "adsb-demod", first, *raw_args, "--beast", "cpp.beast"],
+                     directory, "cpp.log", timeout=None)
+            replay = export_replay(self.tools, directory, receiver, "imported-iq")
+            if replay:
+                self.update(run_id, mapStatus="ready", files=[replay])
+            else:
+                self.update(run_id, mapStatus="error", mapError="No decoded frames for map replay.")
+        except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+            self.update(run_id, mapStatus="error", mapError=str(error))
+        finally:
+            beam.join()
+            (directory / "cpp.beast").unlink(missing_ok=True)
+            shutil.rmtree(directory / "inputs", ignore_errors=True)
+            with self.lock:
+                state = self.runs[run_id]
+                if state["beamStatus"] == "ready":
+                    state["files"].append("beam.json")
+                state.update(status=state["beamStatus"], stage=state.get("beamError", "Analysis complete"))
+                self.active = False
+
     def launch(self, options, upload=None):
         required = ["adsb-demod"]
         if options["generator"] == "cpp":
@@ -319,13 +437,7 @@ class App:
         for name in required:
             if not (self.tools / name).is_file():
                 raise ValueError(f"Build {name} first or point the GUI at your CMake build directory.")
-        run_id = secrets.token_hex(8)
-        with self.lock:
-            if self.active:
-                raise ValueError("A run is in progress. Wait for it to finish.")
-            directory = self.output / run_id
-            directory.mkdir()
-            self.active = True
+        run_id, directory = self.reserve_run()
         try:
             # Finish reading the HTTP body before returning control to the request handler.
             meta = None
@@ -336,6 +448,8 @@ class App:
                 self.runs[run_id] = {"status": "running", "stage": "Reading IQ" if upload else "Generating IQ",
                                      "generator": options["generator"], "scores": {}, "files": [], "notes": [],
                                      "truth": options.get("truth", True)}
+            if upload:
+                self.update(run_id, channels=["RX1"], beamStatus="running", mapStatus="running")
             Thread(target=self.execute, args=(run_id, directory, options, meta), daemon=True).start()
         except Exception:
             with self.lock:
@@ -378,6 +492,10 @@ class App:
         notes = []
         status, stage = "error", "Run failed"
         truth = options.get("truth", True)
+        beam = None
+        if options["generator"] == "import":
+            beam = Thread(target=self.measure_beam, args=(run_id, directory, directory / "scenario.sigmf-meta", []))
+            beam.start()
         try:
             if metadata is None:
                 metadata, receiver, size = self.generate(directory, options, files)
@@ -418,8 +536,14 @@ class App:
                                        "imported-iq" if options["generator"] == "import" else "synthetic-iq")
                 if replay:
                     files.append(replay)
+                    if beam:
+                        self.update(run_id, mapStatus="ready", files=list(files))
+                elif beam:
+                    self.update(run_id, mapStatus="error", mapError="No decoded frames for map replay.")
             except (OSError, ValueError, subprocess.TimeoutExpired) as error:
                 notes.append(f"Replay export: {error}")
+                if beam:
+                    self.update(run_id, mapStatus="error", mapError=str(error))
             if options["readsb"]:
                 self.update(run_id, stage="Comparing readsb")
                 try:
@@ -461,6 +585,12 @@ class App:
                          if name not in files and (directory / name).is_file())
             status, stage = "error", str(error)
         finally:
+            if beam:
+                if self.runs[run_id]["mapStatus"] == "running":
+                    self.update(run_id, mapStatus="error", mapError=stage)
+                beam.join()
+                if self.runs[run_id]["beamStatus"] == "ready":
+                    files.append("beam.json")
             with self.lock:
                 self.runs[run_id].update(status=status, stage=stage, scores=scores, files=files, notes=notes)
                 self.active = False
@@ -497,12 +627,14 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         return self.headers.get("Host") in hosts and (origin is None or origin in {f"http://{host}" for host in hosts})
 
-    def headers_for(self, status, media, size):
+    def headers_for(self, status, media, size, beam_page=False):
         self.send_response(status)
         self.send_header("Content-Type", media)
         self.send_header("Content-Length", str(size))
         self.send_header("Cache-Control", "no-store")
         parent = self.app.dashboard_origin or "'none'"
+        if beam_page:
+            parent = " ".join(filter(None, ("'self'", self.app.dashboard_origin)))
         self.send_header("Content-Security-Policy",
                          f"default-src 'self'; object-src 'none'; frame-ancestors {parent}; base-uri 'none'")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -516,7 +648,7 @@ class Handler(BaseHTTPRequestHandler):
     def send_file(self, path, attachment=False):
         with path.open("rb") as file:
             media = "application/octet-stream" if attachment else (mimetypes.guess_type(path.name)[0] or "text/plain")
-            self.headers_for(HTTPStatus.OK, media, path.stat().st_size)
+            self.headers_for(HTTPStatus.OK, media, path.stat().st_size, beam_page=path == HERE / "beam.html")
             if attachment:
                 self.send_header("Content-Disposition", f'attachment; filename="{path.name}"')
             self.end_headers()
@@ -527,10 +659,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond({"error": "Open this application on localhost."}, HTTPStatus.FORBIDDEN)
         path = urlsplit(self.path).path
         assets = {"/": "index.html", "/app.css": "app.css", "/app.js": "app.js"}
+        if path in ("/replay-rf.mjs", "/site-trace.mjs"):
+            return self.send_file(HERE.parent / "matlab/beamforming" / path[1:])
+        if path in ("/beam.html", "/beam.js"):
+            return self.send_file(HERE / path[1:])
         if path in assets:
             return self.send_file(HERE / assets[path])
+        if path == "/api/dashboard":
+            origins = (self.app.dashboard_origin or "").split()
+            return self.respond({"origin": origins[0] if origins else None})
         if path == "/api/schema":
             return self.respond({"maxIQ": MAX_IQ_BYTES, "maxMeta": MAX_META_BYTES,
+                                 "dashboardOrigin": (self.app.dashboard_origin or "").split(" ")[0],
                                  "groups": FIELDS, "schedule": ROW_FIELDS, "reflector": REFLECTOR_FIELDS,
                                  "fixture": fixture(), "presets": PRESETS, "readsb": bool(self.app.readsb),
                                  "matlab": bool(self.app.matlab), "matlabProfile": bool(self.app.capture_profile),
@@ -546,7 +686,7 @@ class Handler(BaseHTTPRequestHandler):
             if state is not None:
                 if filename is None:
                     return self.respond(snapshot)
-                if filename in snapshot["files"]:
+                if filename in snapshot["files"] or (filename == "beam.json" and snapshot.get("beamStatus") == "ready"):
                     return self.send_file(self.app.output / run_id / filename, attachment=True)
         self.respond({"error": "This run or file was not found."}, HTTPStatus.NOT_FOUND)
 
@@ -555,10 +695,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond({"error": "Use the local application to submit a run."}, HTTPStatus.FORBIDDEN)
         path = urlsplit(self.path).path
         matlab = re.fullmatch(r"/api/runs/([0-9a-f]{16})/matlab", path)
-        if path not in ("/api/runs", "/api/import") and not matlab:
+        if path not in ("/api/runs", "/api/import", "/api/beam") and not matlab:
             return self.respond({"error": "This operation was not found."}, HTTPStatus.NOT_FOUND)
         try:
             size = int(self.headers.get("Content-Length", "0"))
+            if path == "/api/beam":
+                if self.headers.get_content_type() != "application/octet-stream":
+                    raise ValueError("Expected channel IQ samples.")
+                self.connection.settimeout(60)
+                spec = json.loads(self.headers.get("X-IQ-Options", "{}"))
+                return self.respond({"id": self.app.import_beam(spec, self.rfile, size)}, HTTPStatus.ACCEPTED)
             if path == "/api/import":
                 if self.headers.get_content_type() != "application/octet-stream":
                     raise ValueError("Expected a SigMF file pair.")

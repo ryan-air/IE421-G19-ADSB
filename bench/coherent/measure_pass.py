@@ -1,5 +1,8 @@
-"""Measure frame-average SNR on the individual-channel union and saved beam additions."""
+"""Measure channel carrier fits and frame-average SNR on the individual-channel union and saved beam additions."""
 import argparse
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
+import csv
 import json
 import math
 from pathlib import Path
@@ -44,7 +47,35 @@ def measure_event(raw, sample, delay, floors, phase, beam_floor):
     return snr, round(math.degrees(measured[0]), 2) if measured else None
 
 
-def measure(paths, report, demod, work):
+def carrier_fits(carrier, path, output, fmt="sc16q11", rate=RATE):
+    """Index finite independent DF17 fits by exact payload and channel-clock tick."""
+    run(carrier, path, "--format", fmt, "--rate", str(rate), "--payload", "--out", output)
+    fits = defaultdict(list)
+    with output.open() as stream:
+        for row in csv.DictReader(stream):
+            if row["df"] != "17":
+                continue
+            offset, error, coherence = (float(row[k]) for k in ("freq_hz", "sigma_hz", "coherence"))
+            if all(map(math.isfinite, (offset, error, coherence))) and error >= 0:
+                tick = round(float(row["sample_pos"]) * CLOCK / rate)
+                fits[row["payload"]].append((tick, offset, error, coherence))
+    for values in fits.values():
+        values.sort()
+    return fits
+
+
+def matched_fit(fits, payload, tick):
+    # Same 20-tick neighborhood as the independent decode controls.
+    values = fits.get(payload, ())
+    first = bisect_left(values, (tick - 20,))
+    last = bisect_right(values, (tick + 20, math.inf))
+    if last == first + 1:
+        _, offset, error, coherence = values[first]
+        return dict(offsetHz=offset, fitErrorHz=error, coherence=coherence)
+    return None
+
+
+def measure(paths, report, demod, work, carrier):
     if report["rate"] != RATE or [sha(p) for p in paths] != report["inputs"]:
         raise ValueError("sample rate or IQ hashes differ from the pass report")
     if sha(demod) != report["decoderSha256"]:
@@ -52,10 +83,12 @@ def measure(paths, report, demod, work):
     delay = report["rx2DelaySamples"]
     raw = [np.memmap(path, dtype="<i2", mode="r").reshape(-1, 2) for path in paths]
     singles = []
+    fits = []
     for i, path in enumerate(paths):
         file = work / f"rx{i + 1}.beast"
         run(demod, path, "--format", "sc16q11", "--rate", str(RATE), "--weak-bits", "0", "--beast", file)
         singles.append(frames(file))
+        fits.append(carrier_fits(carrier, path, work / f"rx{i + 1}.csv"))
     # track_pass scores unshifted individual decode timestamps. Align an RX2-only
     # reply to RX1 sample zero before extracting its IQ and recording the event.
     indices = [indexed(stream) for stream in singles]
@@ -83,7 +116,9 @@ def measure(paths, report, demod, work):
                 beam_floor = noise_power(coherent(*prior, *floors, phase))
             for tick, payload, source in labeled:
                 snr, angle = measure_event(raw, round(tick * RATE / CLOCK), delay, floors, phase, beam_floor)
-                observations.append(dict(tick=tick, payload=payload, source=source, snrDb=snr,
+                carriers = [matched_fit(fit, payload, tick + shift) if name in source else None
+                            for fit, name, shift in zip(fits, ("RX1", "RX2"), (0, delay * (CLOCK // RATE)))]
+                observations.append(dict(carriers=carriers, tick=tick, payload=payload, source=source, snrDb=snr,
                                          rx2MinusRx1Deg=angle))
     return sorted(observations, key=lambda event: (event["tick"], event["payload"]))
 
@@ -92,11 +127,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("rx1", "rx2", "report", "demod", "output"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--carrier", type=Path, help="adsb-carrier binary (default alongside demod)")
     args = parser.parse_args()
+    carrier = (args.carrier or args.demod.with_name("adsb-carrier")).resolve()
     report = json.loads(args.report.read_text())
     with tempfile.TemporaryDirectory() as tmp:
-        events = measure((args.rx1, args.rx2), report, args.demod.resolve(), Path(tmp))
+        events = measure((args.rx1, args.rx2), report, args.demod.resolve(), Path(tmp), carrier)
     header = dict(inputs=report["inputs"], decoderSha256=report["decoderSha256"],
-                  reportSha256=sha(args.report), clockHz=CLOCK, snrOrder=["RX1", "RX2", "beam"])
+                  reportSha256=sha(args.report), carrierSha256=sha(carrier), nominalCenterHz=1_090_000_000,
+                  clockHz=CLOCK, snrOrder=["RX1", "RX2", "beam"])
     args.output.write_text("".join(json.dumps(r, allow_nan=False, separators=(",", ":")) + "\n"
                                    for r in (header, *events)))

@@ -535,6 +535,7 @@ function updateReplayControls() {
   const rawReady = choice?.kind !== "iq" || ((choice.format || captureFormat.value) &&
     (choice.rate || (captureRate.value && captureRate.validity.valid)));
   get("replay-run").disabled = startingReplay || !replayRun;
+  get("replay-save").textContent = ["iq", "sigmf"].includes(choice?.kind) ? "Load map and RF analysis" : "Replay file on map";
   get("replay-save").disabled = startingReplay || !choice || !rawReady;
   for (const input of [captureFile, captureMember, captureFormat, captureRate]) input.disabled = startingReplay;
 }
@@ -628,7 +629,7 @@ get("replay-run").addEventListener("click", () =>
 get("replay-save").addEventListener("click", () => {
   const choice = selectedCapture();
   sendReplayMessage("group05-replay-start", {id: capture.id, index: Number(captureMember.value),
-    format: captureFormat.value, rate: captureRate.value},
+    format: captureFormat.value, rate: captureRate.value, kind: choice.kind},
     choice.kind === "recording" ? "Starting dashboard replay…" : "Converting " + choice.name + " for the map…");
 });
 
@@ -703,6 +704,7 @@ form.addEventListener("submit", async (event) => {
   }
   const settings = source.value === "import" ? null : config();
   busy = true;
+  get("workbench-beam").hidden = true;
   updateRun();
   replayRun = undefined;
   updateReplayControls();
@@ -722,6 +724,16 @@ form.addEventListener("submit", async (event) => {
       body: JSON.stringify(settings),
     }) : await uploadPair();
     runId = run.id;
+    if (!settings) {
+      const rf = get("workbench-beam");
+      if (!dashboardOrigin && !schema.dashboardOrigin) rf.src = "/beam.html?view=results&run=" + runId;
+      rf.hidden = Boolean(dashboardOrigin || schema.dashboardOrigin);
+      if (dashboardOrigin) window.parent.postMessage({type:"group05-import-start", run:runId}, dashboardOrigin);
+      else if (window === parent && schema.dashboardOrigin) {
+        location.assign(schema.dashboardOrigin + '/?run=' + runId);
+        return;
+      }
+    }
     while (true) {
       const state = await api("/api/runs/" + runId);
       showRun(state);

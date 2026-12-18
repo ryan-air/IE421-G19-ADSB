@@ -102,10 +102,14 @@ def validate_pair(raw, size, limit):
 
 
 def save_pair(directory, raw, stream, size, checksum=None):
-    digest = hashlib.sha512() if checksum else None
     # Never use a filename or dataset path from the browser or the metadata.
     (directory / "scenario.sigmf-meta").write_bytes(raw)
-    with (directory / "scenario.sigmf-data").open("wb") as output:
+    save_samples(directory / "scenario.sigmf-data", stream, size, checksum)
+
+
+def save_samples(path, stream, size, checksum=None):
+    digest = hashlib.sha512() if checksum else None
+    with path.open("wb") as output:
         while size:
             chunk = stream.read(min(size, 1024**2))
             if not chunk:

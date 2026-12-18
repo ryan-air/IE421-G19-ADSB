@@ -153,7 +153,11 @@
 }
 #beam-replay-demo { border: 1px solid #aaa; border-radius: 4px; cursor: pointer; }
 #beam-demo-error { bottom: 195px; }
-#group05-playback:has(#beam-replay-panel:not([hidden])) { width: min(300px, calc(100vw - 20px)); }
+#group05-playback:has(#beam-replay-panel:not([hidden])) {
+  width: min(330px, calc(100vw - 20px));
+  max-height: calc(100dvh - 165px);
+  overflow: auto;
+}
 #beam-replay-panel { border-top: 1px solid #666; padding: 8px 0; }
 #beam-replay-panel label { display: block; }
 #beam-replay-details select, #beam-replay-details button { margin-top: 6px; padding: 4px; }
@@ -161,5 +165,12 @@
 @media (max-width: 768px), (any-pointer: coarse) {
   #beam-replay-demo { bottom: 230px; }
   #beam-demo-error { bottom: 275px; }
-  #group05-playback { max-height: 40dvh; overflow-y: auto; }
+  #group05-playback:has(#beam-replay-panel:not([hidden])), #group05-playback { max-height: 40dvh; overflow-y: auto; }
 }
+
+#import-rf { position:absolute; right:10px; bottom:48px; width:min(400px, calc(100vw - 20px)); z-index:3;
+  color:white; background:#201937; border-radius:8px; overflow:hidden; font:14px system-ui,sans-serif; }
+#import-rf > summary { cursor:pointer; padding:8px 12px; font-weight:600; }
+#import-map-status { margin:0; padding:0 12px 8px; }
+#import-rf iframe { display:block; width:100%; height:min(56dvh, 560px); border:0; }
+@media (max-width:700px) { #import-rf { bottom:4px; } #import-rf iframe { height:32dvh; } }

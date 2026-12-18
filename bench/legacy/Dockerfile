@@ -14,13 +14,21 @@ FROM ubuntu:24.04
 ARG READSB_TAG=v3.16.21
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+# A mirror can replace packages between index refresh and download.
+# Refresh the indexes on each attempt, bypassing stale HTTP cache entries.
+RUN attempt=1; \
+    until apt-get -o Acquire::http::No-Cache=true -o APT::Update::Error-Mode=any update -qq \
+      && apt-get install -y -qq --no-install-recommends \
       build-essential pkg-config git ca-certificates \
       libncurses-dev zlib1g-dev libzstd-dev \
       cmake ninja-build g++ \
       python3 python3-venv \
       nodejs npm \
-      procps netcat-openbsd \
+      procps netcat-openbsd; do \
+      if [ "$attempt" -ge 3 ]; then exit 1; fi; \
+      sleep "$((attempt * 10))"; \
+      attempt=$((attempt + 1)); \
+    done \
   && rm -rf /var/lib/apt/lists/*
 
 # readsb, pinned to a release tag, network-only build (no SDR libraries).

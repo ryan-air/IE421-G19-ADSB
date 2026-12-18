@@ -67,7 +67,7 @@ export function decodeFrame(data) {
   return { kind, flags, asOfSeq, messages };
 }
 
-// The browser's copy of the track table: icao -> Uint8Array(72) TrackUpdate.
+// The browser's copy of the track table: icao -> TrackUpdate with optional map observation extension.
 export class TrackTable {
   constructor() {
     this.tracks = new Map();
@@ -90,7 +90,7 @@ export class TrackTable {
       const v = new DataView(m.buffer, m.byteOffset, m.byteLength);
       if (m[0] === kUpdate && m.length >= kTrackUpdateSize) {
         const icao = v.getUint32(4, true);
-        this.tracks.set(icao, m.slice(0, kTrackUpdateSize));
+        this.tracks.set(icao, m.slice());
         touched?.push(icao);
       } else if (m[0] === kDelete && m.length >= kTrackDeleteSize) {
         const icao = v.getUint32(4, true);

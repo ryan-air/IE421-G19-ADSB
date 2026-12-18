@@ -90,7 +90,7 @@ def load_records(path):
     return recs, corrupt, cpr
 
 
-def load_sbs_positions(path, meta):
+def load_sbs_positions(path, meta, *, keep_namespace=False):
     """{hex: [(recording-time ns, lat, lon, msg type)]} for SBS MSG,2 and MSG,3 lines with a position."""
     out = collections.defaultdict(list)
     with open(path) as f:
@@ -101,8 +101,10 @@ def load_sbs_positions(path, meta):
             if len(p) < 18 or p[0] != "MSG" or p[1] not in ("2", "3") or not p[14] or not p[15]:
                 continue
             t = meta["first_rx_ns"] + int((int(t_s) - meta["t0_wall_ns"]) * meta.get("speed", 1.0))
-            # readsb marks non-ICAO addresses (TIS-B, anonymous DF18) with '~'; the feed has no such flag
-            out[p[4].strip().upper().lstrip("~")].append((t, float(p[14]), float(p[15]), p[1]))
+            # Preserve historical numeric matching unless the caller also
+            # distinguishes non-ICAO addresses using bit 2 of the v1 flags.
+            address = p[4].strip().upper()
+            out[address if keep_namespace else address.lstrip("~")].append((t, float(p[14]), float(p[15]), p[1]))
     return out
 
 

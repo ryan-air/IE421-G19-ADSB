@@ -2,7 +2,7 @@
 import collections
 import math
 
-MATCH_DEG = 2e-5
+from compare_positions import MATCH_DEG
 
 
 class Reports:
@@ -19,6 +19,10 @@ class Reports:
         return math.floor(lat / MATCH_DEG), math.floor(lon / MATCH_DEG)
 
     def consume(self, time, lat, lon, limit):
+        return self.pop_index(time, lat, lon, limit) is not None
+
+    def pop_index(self, time, lat, lon, limit):
+        """Return the consumed input ordinal, keeping equal reports distinct."""
         x, y = self.cell(lat, lon)
         best = None
         for i in range(x - 1, x + 2):
@@ -36,8 +40,8 @@ class Reports:
                     if limit is None:
                         break
         if best is None:
-            return False
+            return None
         _, key = best
         _, a, b, _ = self.live.pop(key)
         del self.cells[self.cell(a, b)][key]
-        return True
+        return key

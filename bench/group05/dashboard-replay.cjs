@@ -65,7 +65,7 @@ function startPublisher(replay, publisher) {
     replay.path, '--feed', loopback + ':' + port, '--bind', loopback,
     '--retransmit-port', '0', '--snapshot-port', '0',
     '--speed', '1', '--no-flush'
-  ], {stdio: ['ignore', 'pipe', 'pipe']});
+  ], {stdio: ['ignore', 'pipe', 'pipe'], env: {...process.env, ADSB_FORECAST_OBSERVATIONS: '1'}});
   replay.child = child;
   let errorOutput = '';
   child.stderr.setEncoding('utf8').on('data', (chunk) => {
@@ -86,6 +86,7 @@ function startPublisher(replay, publisher) {
     });
     const lines = createInterface({input: child.stdout});
     lines.on('line', (line) => {
+      if (line.startsWith('forecast ')) { replay.gateway.forecastObservations.accept(line); return; }
       const duration = /^recording duration_ns (\d+)$/.exec(line);
       if (duration) replay.durationMs = Number(duration[1]) / 1e6;
       const match = /^session\s+\S+\s+feed\s+\S+\s+retransmit\s+127\.0\.0\.1:(\d+)\s+snapshot\s+127\.0\.0\.1:(\d+)/.exec(line);
@@ -226,7 +227,7 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
       });
       const dir = await mkdtemp(join(tmpdir(), 'spring-feed-replay-'));
       pending = {dir, path: join(dir, 'recording.adsbrec')};
-      await getRecording(pending.path);
+      const captureDay = await getRecording(pending.path);
       const beamPass = await matchBeamSample(pending.path);
       const iqStartSeconds = importedIQ ? await firstSampleSeconds(pending.path) : null;
       const {Gateway} = await import(pathToFileURL(gatewayModule).href);
@@ -247,6 +248,8 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
       };
       await pending.gateway.start();
       await startPublisher(pending, publisher);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(captureDay) && pending.durationMs <= 86400000)
+        pending.gateway.forecastObservations.captureDay = captureDay;
       const previous = active;
       active = pending;
       pending = undefined;
@@ -320,8 +323,9 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
     if (!Number.isSafeInteger(index) || !capture.choices[index]) throw new Error('Choose a listed capture.');
     expireCapture();
     const options = {format: req.get('X-IQ-Format'), rate: Number(req.get('X-IQ-Rate'))};
-    await captureTool([captureScript, 'convert', capture.path, dirname(publisher), path],
+    const day = await captureTool([captureScript, 'convert', capture.path, dirname(publisher), path],
       {plan: capture.choices[index], options});
+    return day.trim();
   }));
   app.post('/api/workbench/replay', (req, res) => start(req, res, async (path) => {
     if (!req.is('application/octet-stream')) throw new Error('Choose an .adsbrec file.');

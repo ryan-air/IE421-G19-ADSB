@@ -37,3 +37,10 @@ The FAA STARDP layout supplies main-body geometry. Assign a geometric candidate 
 For each eligible descent segment use the first history with a 60-second target. Estimate the retrospective MDW endpoint label or an ENDEE8 geometric match among MDW segments using 15 nearest training histories and a one-count prior on each outcome. ENDEE8 is exploratory, selected after inspecting the route distribution. Inputs can already cover part of a route. These are conditional label probabilities, not clearance or touchdown forecasts. intent.json reports Brier scores, five reliability bins and counts at 0.5, 0.7 and 0.9 confidence. Actual clearance confirmation requires independent records. It is not a prerequisite for evaluating geometric trajectory prediction.
 
 Codex assisted with study design, code, analysis and tests. The original gateway, replay and protocol authors retain credit for the shared infrastructure.
+
+Forecast windows select the cone point at its reported time in seconds.
+A missing horizon stops the export. The address bootstrap in holdout.py
+and aircraft_pairs.py now omits bootstrap95_m below ten addresses, matching
+precision.py. Keep point estimates and address counts. In particular the
+historical ORD descent result at 120 seconds has only three addresses.
+Treat its previously tabulated interval as descriptive only.

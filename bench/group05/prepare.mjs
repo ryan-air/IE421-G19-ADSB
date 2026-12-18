@@ -86,7 +86,7 @@ import('./kalman-panel.mjs').then(({ setupGroup05Kalman }) => {
 }).catch(error => console.error('Could not initialize Kalman forecasts', error));
 typeFilterSelect.addEventListener('change', updateKalmanTracks);
 function updateKalmanTracks() {
-  kalman?.update(receivedTracks.filter(a => selectedTypes.has('Show All') || selectedTypes.has(classOf(a))));
+  kalman?.update(receivedTracks, a => selectedTypes.has('Show All') || selectedTypes.has(classOf(a)), classOf);
 }
 window.group05Tracks.connect(tracks => {
   receivedTracks = tracks;
@@ -295,7 +295,7 @@ if (bundled) {
     ...['beast_frames.py', 'iq-score.py', 'compare-iq.py', 'carrier-study.py', 'coherent_iq.py']
       .map(file => 'core/scripts/' + file),
     ...['analyze_recording.py', 'measure_pass.py', 'track_pass.py'].map(file => 'bench/coherent/' + file),
-    ...['clock', 'feed', 'feed_client', 'gateway', 'prediction', 'websocket']
+    ...['clock', 'feed', 'feed_client', 'forecast_observations', 'gateway', 'prediction', 'turn_forecast', 'websocket']
       .map(file => 'gateway/src/' + file + '.mjs'),
     'gateway/public/gateway_protocol.mjs',
     'protocol/generated/feed_messages.mjs',
@@ -330,8 +330,10 @@ for (const page of ['recorded.html', 'beamforming.html']) {
     workbenchOrigin ? link.replace('http://127.0.0.1:8765', workbenchOrigin) : ''));
 }
 if (siteReport) await writeFile(join(stage, 'public/beamforming/dec09-later.json'), JSON.stringify(siteReport));
-await cp(new URL('./kalman-panel.mjs', import.meta.url), join(stage, 'public/kalman-panel.mjs'));
-for (const model of ['prediction.mjs', 'turn_forecast.mjs']) {
+for (const asset of ['kalman-panel.mjs', 'kalman-worker.mjs']) {
+  await cp(new URL('./' + asset, import.meta.url), join(stage, 'public', asset));
+}
+for (const model of ['prediction.mjs', 'turn_forecast.mjs', 'flight_models.mjs', 'chicago_routes.mjs', 'chicago_navdata.mjs', 'six_second_forecast.mjs']) {
   await cp(new URL('../../gateway/src/' + model, import.meta.url), join(stage, 'public/gateway', model));
 }
 await cp(new URL('../../gateway/public/gateway_protocol.mjs', import.meta.url),

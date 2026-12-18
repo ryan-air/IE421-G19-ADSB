@@ -1,5 +1,6 @@
 """Identify local map replay inputs and stream a selected capture to the native tools."""
 
+from datetime import datetime, timezone
 from contextlib import contextmanager, ExitStack
 import hashlib
 from http.client import HTTPConnection
@@ -20,6 +21,22 @@ MAX_BYTES = 32 * 1024**3
 MAX_ENTRIES = 4096
 WIDTHS = {"cu8": 2, "cs8": 2, "cs16": 4, "sc16q11": 4, "cf32": 8}
 BOX_RX = re.compile(r"\d{8}T\d{6}\.\d+(?:_\d{8}T\d{6}\.\d+)*_rx[12]\.dat", re.I)
+
+
+def named_capture_day(name):
+    """Calendar day for the dated receiver filenames used in the team's archives."""
+    name = PurePosixPath(name).name
+    if BOX_RX.fullmatch(name):
+        days = set(re.findall(r"(\d{8})T", name))
+    else:
+        archived = re.fullmatch(r"(\d{8})(?:_rx[12]-clean\.beast|\d{6}_beast_binary\.dat)", name, re.I)
+        days = {archived[1]} if archived else set()
+    if len(days) == 1:
+        try:
+            return datetime.strptime(days.pop(), "%Y%m%d").date()
+        except ValueError:
+            pass
+    return None
 
 
 def beast_prefix(data):
@@ -215,11 +232,20 @@ def convert(path, plan, options, tools, output):
         with member(path, plan) as stream, output.open("xb") as dest:
             copy_capture(stream, dest, plan["size"])
         return
+    capture_day = named_capture_day(plan["name"])
     receiver = checksum = None
     demod = None
     if plan["kind"] == "sigmf":
         with member(path, plan, "meta") as stream:
             metadata, _ = validate_pair(stream.read(plan["metaSize"]), plan["size"], MAX_BYTES)
+        captures = metadata.get("captures", [])
+        if captures and captures[0].get("core:sample_start", 0) == 0:
+            try:
+                start = datetime.fromisoformat(captures[0]["core:datetime"].replace("Z", "+00:00"))
+                if start.tzinfo:
+                    capture_day = start.astimezone(timezone.utc).date()
+            except (KeyError, ValueError, AttributeError):
+                pass
         info = metadata["global"]
         fmt, rate = info["core:datatype"], info["core:sample_rate"]
         receiver, checksum = receiver_position(info), info.get("core:sha512")
@@ -262,6 +288,8 @@ def convert(path, plan, options, tools, output):
                     proc.kill()
                 proc.wait()
 
+    return capture_day.isoformat() if capture_day else None
+
 
 if __name__ == "__main__":
     try:
@@ -273,6 +301,6 @@ if __name__ == "__main__":
             print(json.dumps(import_for_dashboard(Path(input_file), request["plan"], request["options"],
                                                   request["origin"], request.get("companion"))))
         elif action == "convert":
-            convert(Path(input_file), request["plan"], request["options"], Path(sys.argv[3]), Path(sys.argv[4]))
+            print(convert(Path(input_file), request["plan"], request["options"], Path(sys.argv[3]), Path(sys.argv[4])) or "")
     except (OSError, ValueError, KeyError, RuntimeError, EOFError, tarfile.TarError, zipfile.BadZipFile) as error:
         sys.exit(str(error))

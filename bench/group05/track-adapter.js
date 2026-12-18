@@ -75,10 +75,7 @@
 
   function connect(renderer, focusReplay) {
     const recorded = new URLSearchParams(location.search).get('replay') === '1';
-    const status = document.createElement('output');
-    status.setAttribute('aria-live', 'polite');
-    status.style.cssText = 'position:absolute;left:10px;bottom:32px;background:#151515;color:white;padding:6px;z-index:2';
-    document.body.append(status);
+    const status = document.getElementById('group05-feed-status');
     let link;
     let generation = 0;
     switchFeed = () => {

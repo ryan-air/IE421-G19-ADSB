@@ -9,8 +9,8 @@
     #comparison-rows td:nth-child(2) { text-align:left; }
     #comparison-rows tr.selected { background:#24382f; }
     #comparison-rows button { white-space:nowrap; }
-    .pass-controls label { min-width:12rem; } .pass-controls button { margin-bottom:1px; }
-    .scroll-table { overflow:auto; }
+    .pass-controls label { min-width:0; max-width:100%; flex:0 1 20rem; } .pass-controls button { margin-bottom:1px; }
+    .scroll-table, #events { max-width:100%; overflow:auto; }
     table { width:100%; border-collapse:collapse; margin:.6rem 0; font-variant-numeric:tabular-nums; }
     th, td { padding:.45rem; text-align:right; border-bottom:1px solid var(--line); }
     th:first-child, td:first-child { text-align:left; white-space:nowrap; }
@@ -24,7 +24,7 @@
 </head><body>
   <main>
     <div class="intro"><div><h1>Recorded aircraft passes</h1><p id="capture">Loading paired IQ results…</p></div>
-      <a href="http://127.0.0.1:8765/beam.html" target="_blank" rel="noopener">Analyze your recording</a> <a href="beamforming.html">Array simulator</a></div>
+      <div class="lab-actions"><a href="http://127.0.0.1:8765/beam.html" target="_blank" rel="noopener">Analyze your recording</a> <a href="beamforming.html">Array simulator</a></div></div>
     <section class="comparison">
       <h2>Pass comparison</h2>
       <p id="repeat-summary" aria-live="polite"></p>

@@ -37,7 +37,7 @@ Retain a coherent report and its source Beast alongside the archive for
 candidate provenance.
 
 
-Use **Import recording** on the Spring map to select raw IQ or SigMF from RX1
+Open **Replay and labs** on the Spring map and choose **Import recording** to select raw IQ or SigMF from RX1
 and optionally a synchronized RX2. One submission starts RX1 map decoding
 and RF analysis in parallel. The map starts once its replay is available.
 The **Recording analysis** panel shows reply measurements from that same run.
@@ -72,7 +72,7 @@ dashboard-only stage.
 
 ## Beamforming Lab
 
-Choose **Beamforming Lab** above the map controls or open
+Choose **Beamforming Lab** in **Replay and labs** or open
 [the lab on the local dashboard](http://127.0.0.1:8001/?lab=beamforming).
 Adjust array geometry, receive phases and two simulated signal bearings at
 1090 MHz. **Return to map** closes the lab and preserves its settings for the

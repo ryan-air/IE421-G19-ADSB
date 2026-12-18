@@ -197,16 +197,32 @@ renderer = renderer.slice(0, loop) + renderer.slice(loopEnd + '}, 2000);'.length
 let index = await load('public/index.html');
 index = replaceOnce(index, '<meta charset="UTF-8">',
   '<meta charset="UTF-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1">');
-index = replaceOnce(index, '</style>', '</style>\n  <link rel="stylesheet" href="touch-controls.css?v=3">');
-index = replaceOnce(index, '    <div id="controlPanel">',
-  `    <div id="group05-map-dock">
+index = replaceOnce(index, '</style>', '</style>\n  <link rel="stylesheet" href="touch-controls.css?v=4">');
+index = replaceOnce(index, '    <div id="collisionBox">', `    <div id="group05-map-ui">
+    <div id="group05-traffic">
+    <div id="collisionBox">`);
+index = replaceOnce(index, '    <div id="controlPanel">', `
+    <output id="group05-feed-status" aria-live="polite"></output>
+    <div id="group05-activity">
+      <details id="group05-tools" open>
+        <summary>Replay and labs</summary>
+        <div class="group05-actions">
+          ${workbenchOrigin ? '<button type="button" id="group05-iq-open" aria-haspopup="dialog">IQ Workbench</button>' : ''}
+          ${managed ? '<button type="button" id="dashboard-import" aria-haspopup="dialog">Import recording</button>' : ''}
+          <button type="button" id="beamforming-open" aria-haspopup="dialog">Beamforming Lab</button>
+          ${managed ? '<button type="button" id="beam-replay-demo" disabled>Replay beamforming pass</button>' : ''}
+        </div>
+        <label class="group05-conflict-toggle"><input id="group05-controlled-conflict" type="checkbox"> Show controlled conflict (synthetic aircraft)</label>
+      </details>
+      <button type="button" id="beamforming-clear" hidden>Clear recorded pass</button>
+      ${panel}
+    </div>
+    </div>
+    <div id="group05-map-dock">
     <div id="controlPanel" hidden>`);
 index = replaceOnce(index, '        </select>\n    </div>',
   `        </select>
     </div>
-    ${managed ? '<button type="button" id="dashboard-import" aria-haspopup="dialog">Import recording</button>' : ''}
-    <button type="button" id="beamforming-clear" hidden>Clear recorded pass</button>
-    <button type="button" id="beamforming-open" aria-haspopup="dialog">Beamforming Lab</button>
     <div id="group05-touch-controls" role="group" aria-label="Map controls">
       <button type="button" data-camera="zoomIn" aria-label="Zoom in">+</button>
       <button type="button" data-camera="zoomOut" aria-label="Zoom out">−</button>
@@ -216,18 +232,16 @@ index = replaceOnce(index, '        </select>\n    </div>',
       <button type="button" data-camera="rotateRight" aria-label="Rotate right">⟳</button>
       <button type="button" aria-controls="controlPanel" aria-expanded="false">Settings</button>
     </div>
+    </div>
     </div>`);
 index = replaceOnce(index, '<option value="Military">Military</option>',
   '<option value="Military">Military</option>\n            <option>Unknown</option>');
 index = replaceOnce(index, '<script src="config-fetch.js"></script>',
-  `<label class="group05-conflict-toggle" style="position:absolute;bottom:65px;left:10px;background:#151515;color:white;padding:6px;z-index:2">
-      <input id="group05-controlled-conflict" type="checkbox"> Show controlled conflict (synthetic aircraft)
-    </label>
-    ${panel}
-    <dialog id="beamforming-panel" aria-label="Beamforming Lab">
-      <form method="dialog"><button type="submit">Return to map</button></form>
+  `<dialog id="beamforming-panel" class="dashboard-dialog" aria-labelledby="beamforming-title">
+      <form method="dialog" class="dialog-bar"><strong id="beamforming-title">Beamforming Lab</strong><button>Return to map</button></form>
       <iframe title="Beamforming Lab"></iframe>
     </dialog>
+    <script>if (matchMedia('(max-width: 600px)').matches) document.getElementById('group05-tools').open = false;</script>
     <script src="beamforming-panel.js"></script>
     <script src="recorded-beam-map.js"></script>
     <script src="touch-controls.js?v=2"></script>

@@ -1,6 +1,8 @@
 (function () {
   const panel = document.getElementById('group05-iq-panel');
   const frame = panel.querySelector('iframe');
+  const importPanel = document.getElementById('group05-import-panel');
+  const importFrame = importPanel.querySelector('iframe');
   const origin = new URL(frame.dataset.src).origin;
   const stop = document.getElementById('group05-stop-replay');
   const api = '/api/workbench/replay';
@@ -40,6 +42,7 @@
     mapStatus.textContent = 'Preparing map replay…';
     rf.hidden = false;
     if (panel.open) panel.close();
+    if (importPanel.open) importPanel.close();
   }
   let timer;
   let pending = false;
@@ -114,21 +117,19 @@
     }
   });
 
-  function notify(type, message) {
-    frame.contentWindow.postMessage({type, message}, origin);
-  }
-
   function openImport() {
-    if (frame.getAttribute('src') !== origin + '/beam.html') frame.src = origin + '/beam.html';
-    panel.showModal();
+    if (!importFrame.hasAttribute('src')) importFrame.src = importFrame.dataset.src;
+    importPanel.showModal();
   }
   document.getElementById('dashboard-import').onclick = openImport;
+  for (const child of [frame, importFrame]) {
+    child.addEventListener('load', () => {
+      if (child.hasAttribute('src')) child.contentWindow.postMessage({type:'group05-replay-ready'}, origin);
+    });
+  }
   if (new URLSearchParams(location.search).get('import') === '1') openImport();
-  frame.addEventListener('load', () => {
-    if (frame.hasAttribute('src')) notify('group05-replay-ready');
-  });
 
-  function inspectFile({file, name, offset}) {
+  function inspectFile({file, name, offset}, notify) {
     return new Promise((resolve, reject) => {
       const upload = new XMLHttpRequest();
       upload.open('POST', '/api/workbench/capture');
@@ -151,7 +152,8 @@
     });
   }
 
-  async function handleRequest(data) {
+  async function handleRequest(data, source = frame.contentWindow) {
+    const notify = (type, message) => source.postMessage({type, message}, origin);
     const {type, id, index, format, rate, kind} = data || {};
     let run = data?.run;
     if (!['group05-import-start', 'group05-replay-start', 'group05-capture-inspect'].includes(type)) return;
@@ -163,7 +165,7 @@
     stop.disabled = true;
     try {
       if (type === 'group05-capture-inspect') {
-        notify('group05-capture-choices', await inspectFile(data));
+        notify('group05-capture-choices', await inspectFile(data, notify));
         return;
       }
       let path;
@@ -198,7 +200,8 @@
       else hideRF();
       if (mapOnly) { demoError.textContent = mapOnly; demoError.hidden = false; }
       notify('group05-replay-result');
-      panel.close();
+      if (panel.open) panel.close();
+      if (importPanel.open) importPanel.close();
     } catch (error) {
       if (!rf.hidden) mapStatus.textContent = 'Map replay unavailable. ' + error.message;
       notify('group05-replay-result', error.message);
@@ -209,7 +212,9 @@
   }
 
   window.addEventListener('message', event => {
-    if (event.origin === origin && event.source === frame.contentWindow) handleRequest(event.data);
+    if (event.origin === origin && [frame.contentWindow, importFrame.contentWindow].includes(event.source)) {
+      handleRequest(event.data, event.source);
+    }
   });
   const existing = new URLSearchParams(location.search).get('run');
   if (/^[a-f0-9]{16}$/.test(existing || '')) handleRequest({type:'group05-import-start', run:existing});

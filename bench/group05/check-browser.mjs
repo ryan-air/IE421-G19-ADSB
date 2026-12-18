@@ -25,11 +25,39 @@ try {
     const aircraft = panel.frameLocator('iframe').locator('input[name="aircraft"]');
     await aircraft.fill('17');
     await panel.locator('#group05-iq-close').click();
+    const importButton = page.locator('#dashboard-import');
+    if (await importButton.count()) {
+      await importButton.click();
+      const importer = page.locator('#group05-import-panel');
+      await importer.frameLocator('iframe').locator('#kind').selectOption('sigmf');
+      await importer.getByRole('button', {name: 'Close'}).click();
+    }
     await workbench.click();
     assert.equal(await aircraft.inputValue(), '17');
     await panel.locator('#group05-iq-close').click();
     assert.ok(await page.evaluate(() => window.__gateway?.synced));
   }
+  const settings = page.getByRole('button', {name: 'Settings'});
+  await settings.click();
+  await page.locator('.kalman-comparison summary').click();
+  for (const viewport of [{width: 320, height: 568}, {width: 844, height: 390}, {width: 1450, height: 920}]) {
+    await page.setViewportSize(viewport);
+    const regions = ['#collisionBox', '#group05-feed-status', '#group05-activity',
+      '#controlPanel', '#group05-touch-controls', '.cesium-viewer-toolbar'];
+    const bounds = await Promise.all(regions.map(id => page.locator(id).boundingBox()));
+    for (const [i, box] of bounds.entries()) {
+      assert.ok(box && box.width > 0 && box.height > 0, regions[i] + ' must remain visible');
+      assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width + 1 &&
+        box.y + box.height <= viewport.height + 1, regions[i] + ' must fit the viewport');
+      for (const [j, other] of bounds.slice(0, i).entries()) {
+        assert.ok(box.x >= other.x + other.width || other.x >= box.x + box.width ||
+          box.y >= other.y + other.height || other.y >= box.y + box.height,
+          regions[i] + ' overlaps ' + regions[j] + ' at ' + viewport.width + 'px');
+      }
+    }
+  }
+  await page.locator('.kalman-comparison summary').click();
+  await settings.click();
   publisher = spawn(tools + (mode === 'live' ? '/adsb-live' : '/adsb-publish'), mode === 'live'
     ? ['--iq', file, '--publish', '127.0.0.1:41900', '--receiver', '41.88,-87.63']
     : [file, '--feed', '127.0.0.1:41900', '--bind', '127.0.0.1', '--speed', mode === 'coherent' ? '0.2' : '0.7'], {stdio: 'inherit'});

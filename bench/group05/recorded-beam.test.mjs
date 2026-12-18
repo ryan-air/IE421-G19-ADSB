@@ -48,12 +48,16 @@ test('a delayed recording cannot replace a newer selection or undo Clear', async
     recordings: [{id: 'first'}, {id: 'second'}],
     loadRecording: id => new Promise(resolve => waiting.set(id, resolve))
   };
-  const viewer = {entities: {add: e => e, remove() {}}, camera: {flyToBoundingSphere() {}}};
+  const viewer = {
+    selectionIndicator: {viewModel: {computeScreenSpacePosition: position => position}},
+    selectedEntityChanged: {addEventListener() {}},
+    entities: {add: e => e, remove() {}}, camera: {flyToBoundingSphere() {}}
+  };
   const context = {
     document: {getElementById: id => elements[id]}, location: {origin: 'local'},
     window: {addEventListener(type, fn) { if (type === 'message') receive = fn; }},
     loader, URLSearchParams,
-    Cesium: {Cartesian3: {fromDegrees: () => 1}, Cartesian2: class {}, Color: {},
+    Cesium: {Cartesian3: class {static fromDegrees() { return 1; }}, Cartesian2: class {}, Color: {},
       BoundingSphere: {fromPoints: () => ({radius: 1})}, HeadingPitchRange: class {}}
   };
   const script = source.replace("await import('./beamforming/recordings.mjs')", 'loader');

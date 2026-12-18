@@ -99,7 +99,9 @@ ADS-B uses Mode S Extended Squitter format with various message types (DF17):
 - Vertical rate (feet per minute)
 - Source: GPS or inertial
 
-**Type Code 20-22:** Surface position (for taxiing aircraft)
+**Type Codes 5–8:** Surface position and movement
+
+**Type Codes 20–22:** Airborne position with GNSS height
 
 ### SBS-1 BaseStation Protocol
 

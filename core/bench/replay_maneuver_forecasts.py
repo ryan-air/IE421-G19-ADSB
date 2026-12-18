@@ -36,26 +36,30 @@ def advance(bank, rates, switching, start, end):
 
 
 def windows(path):
+    with path.open() as stream:
+        yield from forecast_windows(stream)
+
+
+def forecast_windows(stream):
     events = defaultdict(list)
     last_tick = 0
-    with path.open() as stream:
-        for line in stream:
-            row = json.loads(line)
-            t = round(row["t"] * NS)
-            last_tick = max(last_tick, t)
-            if row.get("df") != 17 or row.get("st") != "ok" or row.get("ground"):
-                continue
-            pos = row.get("pos")
-            tc = row.get("tc", -1)
-            if pos and pos[2] == "global" and (9 <= tc <= 18 or 20 <= tc <= 22):
-                item = (t, "pos", tuple(pos[:2]))
-            elif tc == 19 and row.get("sub") in (1, 2) and "gs" in row and "trk" in row:
-                speed = row["gs"] * 1852 / 3600
-                track = math.radians(row["trk"])
-                item = (t, "vel", (speed * math.sin(track), speed * math.cos(track)))
-            else:
-                continue
-            events[t // (32 * NS), row["icao"]].append(item)
+    for line in stream:
+        row = json.loads(line)
+        t = round(row["t"] * NS)
+        last_tick = max(last_tick, t)
+        if row.get("df") != 17 or row.get("st") != "ok" or row.get("ground"):
+            continue
+        pos = row.get("pos")
+        tc = row.get("tc", -1)
+        if pos and pos[2] == "global" and (9 <= tc <= 18 or 20 <= tc <= 22):
+            item = (t, "pos", tuple(pos[:2]))
+        elif tc == 19 and row.get("sub") in (1, 2) and "gs" in row and "trk" in row:
+            speed = row["gs"] * 1852 / 3600
+            track = math.radians(row["trk"])
+            item = (t, "vel", (speed * math.sin(track), speed * math.cos(track)))
+        else:
+            continue
+        events[t // (32 * NS), row["icao"]].append(item)
     for (window, address), rows in sorted(events.items()):
         if (window + 1) * 32 * NS > last_tick:
             continue

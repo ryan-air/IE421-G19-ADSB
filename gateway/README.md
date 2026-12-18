@@ -142,3 +142,28 @@ An independent review found two flow-control bugs, both fixed with regression te
 - an ack did not re-send a pending change of flags only, such as ENDED.
 
 Mutation testing planted 31 bugs across the subscriber, fan-out, flow control, WebSocket framing and static serving. The tests catch 30. The survivor removes the directory-containment check, which is a second layer: any escape needs a `..` segment, and the dotfile rule already refuses those.
+
+### Forecast observations for the map
+
+Workbench replays negotiate supplemental observations with the locally built
+publisher. For a live receiver, pipe publisher output into the matching gateway
+and use the existing UDP feed for sequenced track updates. Supply the actual
+antenna latitude, longitude and ellipsoid height in metres to enable Doppler.
+
+```sh
+ADSB_FORECAST_OBSERVATIONS=1 core/build/release/tools/adsb-live --iq "$iq" \
+  --receiver "$lat,$lon" --receiver-height-m "$height_m" --publish 127.0.0.1:41900 | \
+  node gateway/bin/adsb-gateway.mjs --feed 127.0.0.1:41900 --forecast-stdin
+```
+
+The gateway joins observations on publisher session, ICAO address and event
+time. Only the map WebSocket adds an optional `F1` UTF-8 JSON tail to the
+72-byte track record. The sequenced UDP feed, recovery digest and raw
+WebSocket retain their original bytes. Missing, expired and future metadata
+are excluded. [Observation handling](src/forecast_observations.mjs)
+
+### Short-horizon turn-aware forecasts
+
+The REST gateway can evaluate the fixed-noise three-mode horizontal tracker from the original replay with `--map-forecast shadow`. It computes a six-second forecast alongside the current predictor. `/gateway/stats` exposes the eligible and invalid counts, timings and largest endpoint difference from the last enriched request. Each enriched request with cones enabled triggers a comparison. The Spring dashboard runs its adaptive filter in a browser worker and can share the same gateway.
+
+For an isolated display test, start with `--map-forecast turn-aware` and request `/api/aircraft/enriched?prediction_time=6`. The turn-aware model uses recent position and actual speed/track change events. Sparse or stale observations use the existing forecast. Horizontal uncertainty determines the candidate radius, and the gateway supplies the baseline altitude. The experimental model applies to explicit requests from one to six seconds. The enriched endpoint defaults to 300-second forecasts. Use `--map-forecast constant-velocity` to select the standard mode. [Validation results](../bench/results/kalman-forecast-pilots/turn-default/README.md)

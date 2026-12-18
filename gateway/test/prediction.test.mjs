@@ -445,3 +445,39 @@ test('gateway: cones=false omits cones; no history and no speed/track -> null co
     await cleanup();
   }
 });
+
+test('gateway: turn-aware map forecasts respect shadow mode, stale velocity, and horizon', async () => {
+  const { pub, gw, port, cleanup } = await gatewayWith({ mapForecast: 'shadow' });
+  try {
+    const now = 1_797_297_677_000;
+    const eligible = 0xc10001;
+    const stale = 0xc10002;
+    const updates = [];
+    for (let i = 0; i < 10; i++) {
+      const point = { eventTs: BigInt(now - (9 - i) * 1000) * 1_000_000n,
+        lat: 41 + i * .001, lon: -88 + i * .0004, alt: 4000, gsDkt: 1800, trackCdeg: 1200 + i * 200 };
+      updates.push(trackUpdate({ ...point, icao: eligible, mask: 1 | 4 | 8 }));
+      updates.push(trackUpdate({ ...point, icao: stale, lat: point.lat + .1, mask: i < 2 ? 1 | 12 : 1 }));
+    }
+    pub.publish(updates);
+    await waitFor(() => gw.core.expected === updates.length + 1, 3000, 'updates applied');
+    const short = '/api/aircraft/enriched?prediction_time=6';
+    const shadow = await get(port, short);
+    assert.equal(gw.turnStats.eligible, 1);
+    for (const aircraft of shadow.aircraft) {
+      const history = aircraft.trail.map((point) => ({ ...point, timestamp: point.event_ms }));
+      assert.deepEqual(aircraft.probabilityCone, new ProbabilityCone(aircraft, history, 6, .95, now).getPredictionPoints());
+    }
+    const longShadow = await get(port, '/api/aircraft/enriched');
+    gw.opts.mapForecast = 'turn-aware';
+    const candidate = await get(port, short);
+    const point = (response, address) => response.aircraft.find((a) => parseInt(a.hex, 16) === address).probabilityCone;
+    assert.notDeepEqual(point(candidate, eligible), point(shadow, eligible));
+    assert.deepEqual(point(candidate, stale), point(shadow, stale));
+    assert.ok(point(candidate, eligible).every((p) => Number.isFinite(p.radius) && p.radius > 0));
+    const long = await get(port, '/api/aircraft/enriched');
+    assert.deepEqual(point(long, eligible), point(longShadow, eligible));
+  } finally {
+    await cleanup();
+  }
+});

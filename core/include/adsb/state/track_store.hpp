@@ -80,7 +80,7 @@ struct ColdTrack {
   std::uint64_t squawk_ts_ns = 0;
   std::uint64_t ground_ts_ns = 0;
   std::uint64_t radio_ts = 0;     // of the newest frame that produced an update; line id in the top bits
-  // Airborne velocity subtypes 3/4 (share HotTrack::vel_ts_ns).
+  // Airborne velocity subtypes 3/4.
   std::uint16_t heading_cdeg = 0;
   std::uint16_t airspeed_kt = 0;
   // Integrity: operational status (TC 31) and the current position's NIC.
@@ -101,6 +101,7 @@ struct ColdTrack {
   // replies (the register is inferred, so one reply could be another one's).
   std::uint64_t adsb_airdata_ts_ns = 0;  // newest subtype 3/4 heading or airspeed
   std::uint64_t commb_ts_ns = 0;         // newest BDS 6,0 candidate
+  std::uint64_t confirmed_airdata_ns = 0;  // last accepted BDS 6,0, excluding tentative replies
   float commb_heading_deg = 0.0f;
   float commb_ias_kt = 0.0f;
   CprSlot cpr_even;
@@ -117,6 +118,7 @@ struct ColdTrack {
   std::uint8_t alt_source = 0;
   std::uint8_t ground_source = 0;  // of the air/ground state: 0 none, 1 Address/Parity reply, 2 CRC-checked frame
   std::uint64_t vrate_ts_ns = 0;  // newest vertical rate (HotTrack::vel_ts_ns also moves on surface movement etc.)
+  std::uint64_t track_ts_ns = 0;  // newest direct track, independent of ground speed
   std::uint64_t gs_ts_ns = 0;     // newest ground speed (readsb gs_valid: the CPR pair window's speed)
   // Duplicate filter: the last few frames' payload hashes.
   static constexpr std::size_t kDedupEntries = 4;

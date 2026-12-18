@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <map>
@@ -162,6 +163,53 @@ TEST(TrackEngine, DuplicatesAreDropped) {
   EXPECT_EQ(e->stats().duplicates, 1u);
   feed(*e, f, 15 * kSec, sink);  // legitimately repeated 5 s later: not a duplicate
   EXPECT_EQ(e->stats().duplicates, 1u);
+}
+
+TEST(TrackEngine, PartialMotionAcceptsOnlyTheFreshComponentOfALateVector) {
+  for (bool speed_first : {false, true}) {
+    auto engine = std::make_unique<TrackEngine>();
+    CollectSink sink;
+    modes::DecodedMsg m{};
+    m.df = 17;
+    m.icao = kIcao;
+    m.fields = speed_first ? modes::kFieldGroundSpeed : modes::kFieldTrack;
+    m.ground_speed_kt = 45;
+    m.track_deg = 350;
+    FrameMeta meta{};
+    meta.rx_ns = 10 * kSec;
+    engine->on_decoded(modes::DecodeStatus::kOk, m, meta, sink);
+    m.fields = modes::kFieldGroundSpeed | modes::kFieldTrack;
+    m.ground_speed_kt = 35;
+    m.track_deg = 12;
+    meta.rx_ns = 9 * kSec;
+    engine->on_decoded(modes::DecodeStatus::kOk, m, meta, sink);
+    ASSERT_FALSE(sink.updates.empty());
+    EXPECT_EQ(sink.updates.back().gs_dkt, speed_first ? 450 : 350);
+    EXPECT_EQ(sink.updates.back().track_cdeg, speed_first ? 1200 : 35000);
+  }
+}
+
+TEST(TrackEngine, PartialMotionOrderDoesNotChangeFinalVector) {
+  std::array<int, 3> order{0, 1, 2};
+  do {
+    auto engine = std::make_unique<TrackEngine>();
+    CollectSink sink;
+    for (int i : order) {
+      modes::DecodedMsg m{};
+      m.df = 17;
+      m.icao = kIcao;
+      m.fields = i == 1 ? modes::kFieldGroundSpeed : i == 2 ? modes::kFieldTrack
+                                                            : modes::kFieldGroundSpeed | modes::kFieldTrack;
+      m.ground_speed_kt = i == 1 ? 0 : 20;
+      m.track_deg = i == 2 ? 359 : 12;
+      FrameMeta meta{};
+      meta.rx_ns = static_cast<unsigned>(i + 1) * kSec;
+      engine->on_decoded(modes::DecodeStatus::kOk, m, meta, sink);
+    }
+    ASSERT_FALSE(sink.updates.empty());
+    EXPECT_EQ(sink.updates.back().gs_dkt, 0);
+    EXPECT_EQ(sink.updates.back().track_cdeg, 35900);
+  } while (std::next_permutation(order.begin(), order.end()));
 }
 
 TEST(TrackEngine, OutOfOrderFieldUpdatesAreIgnored) {
@@ -1446,6 +1494,65 @@ TEST(TrackEngine, CommBAirDataNeedsTwoAgreeingRepliesAndNoAdsbAirData) {
 // Found by review: ADS-B air data with only one of the two fields used to
 // relabel the other (still Comm-B's magnetic heading) as ADS-B, and a TC 31
 // then marked it true north.
+TEST(TrackEngine, LateAirDataCannotRewindConfirmedFallback) {
+  auto e = std::make_unique<TrackEngine>();
+  CollectSink sink;
+  feed(*e, modes::encode_df11(kIcao), kSec, sink);
+  feed(*e, bds60(120, 250), 10 * kSec, sink);
+  feed(*e, bds60(121, 251), 11 * kSec, sink);
+  ASSERT_TRUE(sink.updates.back().flags & protocol::track_flags::kAirDataCommB);
+  const auto confirmed_heading = sink.updates.back().heading_cdeg;
+  feed(*e, modes::encode_airspeed_heading(kIcao, 45, 410, true, 640), 9 * kSec, sink);
+  EXPECT_EQ(sink.updates.back().airspeed_kt, 251);
+  EXPECT_EQ(sink.updates.back().heading_cdeg, confirmed_heading);
+  EXPECT_TRUE(sink.updates.back().flags & protocol::track_flags::kAirDataCommB);
+  EXPECT_EQ(sink.updates.back().vrate_fpm, 640);
+  feed(*e, modes::encode_airspeed_heading(kIcao, 45, 411, true, 0), 11 * kSec, sink);
+  EXPECT_EQ(sink.updates.back().airspeed_kt, 411);
+  EXPECT_FALSE(sink.updates.back().flags & protocol::track_flags::kAirDataCommB);
+}
+
+TEST(TrackEngine, AirDataCannotSuppressDelayedGroundVectorOrViceVersa) {
+  for (bool air_first : {false, true}) {
+    auto e = std::make_unique<TrackEngine>();
+    CollectSink sink;
+    const auto air = modes::encode_airspeed_heading(kIcao, 45, 410, true, 640);
+    const auto ground = modes::encode_velocity(kIcao, 100, 0, -640);
+    feed(*e, air_first ? air : ground, 3 * kSec, sink);
+    feed(*e, air_first ? ground : air, 2 * kSec, sink);
+    const auto& u = sink.updates.back();
+    EXPECT_EQ(u.gs_dkt, 1000);
+    EXPECT_EQ(u.track_cdeg, 9000);
+    EXPECT_EQ(u.airspeed_kt, 410);
+    EXPECT_EQ(u.vrate_fpm, air_first ? 640 : -640);
+  }
+}
+
+TEST(TrackEngine, CommBSameTimestampCannotConfirmOrReplaceACandidate) {
+  auto e = std::make_unique<TrackEngine>();
+  CollectSink sink;
+  feed(*e, modes::encode_df11(kIcao), kSec, sink);
+  const auto reply = bds60(120.0, 250);
+  feed(*e, reply, 2 * kSec, sink);
+  feed(*e, bds60(121.0, 251), 2 * kSec, sink);
+  EXPECT_EQ(sink.updates.back().heading_cdeg, TrackUpdate::kHeadingCdegNull);
+  feed(*e, bds60(200.0, 250), 2 * kSec, sink);
+  feed(*e, bds60(121.0, 251), 32 * kSec, sink);
+  EXPECT_NEAR(sink.updates.back().heading_cdeg, 12100, 20);
+}
+
+TEST(TrackEngine, CommBRequiresTwoEligibleReportsAfterDirectAirData) {
+  auto e = std::make_unique<TrackEngine>();
+  CollectSink sink;
+  feed(*e, modes::encode_df11(kIcao), kSec, sink);
+  feed(*e, modes::encode_airspeed_heading(kIcao, 45.0, 410, true, 0), 2 * kSec, sink);
+  feed(*e, bds60(91.0, 300), 32 * kSec, sink);
+  feed(*e, bds60(92.0, 300), 32 * kSec + 1, sink);
+  EXPECT_NEAR(sink.updates.back().heading_cdeg, 4500, 20);
+  feed(*e, bds60(93.0, 301), 33 * kSec, sink);
+  EXPECT_NEAR(sink.updates.back().heading_cdeg, 9300, 20);
+}
+
 TEST(TrackEngine, PartialAdsbAirDataDropsTheCommBFieldItDoesNotReplace) {
   namespace tf = protocol::track_flags;
   auto e = std::make_unique<TrackEngine>();
@@ -1856,6 +1963,22 @@ TEST(TrackEngine, LocalDecodeAgainstTheTrackUpToTenMinutesAndOneHundredMiles) {
 // readsb keeps the aircraft and decodes its next lone frame against the old
 // position (up to 10 minutes, 100 NM); here the expired track's position is
 // remembered for that, under the same limits plus the speed limit since it.
+TEST(TrackEngine, LateExpiredTrackCannotRewindTheLocalReference) {
+  auto engine = std::make_unique<TrackEngine>();
+  CollectSink sink;
+  feed(*engine, airborne(40.5, -88.0, false), 100 * kSec, sink);
+  feed(*engine, airborne(40.5, -88.0, true), 101 * kSec, sink);
+  engine->advance(170 * kSec, sink);
+  // A delayed pair creates a short-lived track after its own timeout.
+  feed(*engine, airborne(42.0, -88.0, false), kSec, sink);
+  feed(*engine, airborne(42.0, -88.0, true), 2 * kSec, sink);
+  ASSERT_EQ(engine->stats().cpr_global, 2u);
+  engine->advance(171 * kSec, sink);
+  ASSERT_EQ(engine->stats().tracks_expired, 2u);
+  feed(*engine, airborne(40.51, -88.0, false), 180 * kSec, sink);
+  EXPECT_EQ(engine->stats().cpr_local_expired, 1u);
+}
+
 TEST(TrackEngine, ANewTrackDecodesAgainstTheExpiredTracksPosition) {
   struct Case {
     std::uint64_t silence_s;  // from the last position to the lone frame

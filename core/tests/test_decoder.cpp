@@ -35,6 +35,23 @@ void fix_parity(std::vector<std::uint8_t>& f) {
   f[f.size() - 1] = static_cast<std::uint8_t>(p);
 }
 
+TEST(Decoder, ForecastVelocityAccuracyAndResolutionAdvisory) {
+  const auto velocity = decode_ok("8DAA63ED999488AA708084DB5C85");
+  EXPECT_EQ(velocity.velocity_accuracy, 2u);
+  auto f = hex("8DAA63ED999488AA708084DB5C85");
+  f[4] = (28u << 3) | 2u;
+  f[5] = 0x80;  // active advisory
+  f[7] &= 0xdf; // clear RA terminated (ME bit 27)
+  fix_parity(f);
+  DecodedMsg m;
+  ASSERT_EQ(decode(f.data(), f.size(), m), DecodeStatus::kOk);
+  EXPECT_TRUE(m.active_ra);
+  f[7] |= 0x20;
+  fix_parity(f);
+  ASSERT_EQ(decode(f.data(), f.size(), m), DecodeStatus::kOk);
+  EXPECT_FALSE(m.active_ra);
+}
+
 // ---------------------------------------------------------------------------
 // Published vectors ("The 1090 MHz Riddle", pyModeS documentation)
 // ---------------------------------------------------------------------------

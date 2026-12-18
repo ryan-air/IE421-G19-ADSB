@@ -35,3 +35,18 @@ python3 bench/aircraft/gnss.py "$RUN" --control-reference "$CONTROL_RUN"
 Only the DF17 GNSS type code and required parity/checksum change. In the test, 861 Q-bit frames produced 849 positions from 11 addresses with no corresponding SBS positions. The control recovered all 849. This isolates a reference output effect in this configuration. It neither verifies physical heights nor explains every real mismatch. Never score the control as the original.
 
 Codex assisted with code, tests, analysis and writing. The existing recording parser, field utilities, legacy scorer, generated codecs and C++ tools are project contributions.
+
+### Address namespaces and replay eligibility
+
+Run both commands on the same fully delivered 1× comparison.
+
+    python3 bench/aircraft/assignment.py "$RUN" --unrestricted
+    python3 bench/aircraft/assignment.py "$RUN" --unrestricted --namespace-aware
+
+The first preserves historical numeric-address matching. The second
+pairs a tilde-prefixed SBS address only with a non-ICAO update (flag 4).
+Both retain every position in the denominators. This diagnostic separates
+address classes, not individual aircraft reusing the same address. The
+Chicago prefix gave 184970 maximum matches in both modes on 185258
+tracker and 188785 SBS positions. Neither meets 99.9% in both directions.
+The accepted-fix trace remains historical and requires a fully sent 1× run.

@@ -199,6 +199,9 @@ int main(int argc, char** argv) {
                      m.cpr_surface ? 1 : 0, m.nic_supplement_b ? 1 : 0);
       if (m.has(adsb::modes::kFieldCpr) || (m.df >= 17 && m.df <= 18 && m.tc >= 5 && m.tc <= 22 && m.tc != 19))
         std::fprintf(out, ",\"nuc\":%u", static_cast<unsigned>(adsb::modes::position_nuc(m.tc)));
+      if (m.tc == 19 && m.subtype >= 1 && m.subtype <= 4)
+        std::fprintf(out, ",\"velocity_accuracy\":%u", static_cast<unsigned>(m.velocity_accuracy));
+      if (m.tc == 28 && m.subtype == 2) std::fprintf(out, ",\"active_ra\":%d", m.active_ra);
       if (m.has(adsb::modes::kFieldGroundSpeed)) std::fprintf(out, ",\"gs\":%.4f", static_cast<double>(m.ground_speed_kt));
       if (m.has(adsb::modes::kFieldTrack)) std::fprintf(out, ",\"trk\":%.4f", static_cast<double>(m.track_deg));
       if (m.has(adsb::modes::kFieldAirspeed))
@@ -233,6 +236,7 @@ int main(int argc, char** argv) {
     if (global || engine->stats().cpr_local != local0) {
       const auto t = engine->store().find(m.icao);
       if (t) {
+        std::fprintf(out, ",\"nic\":%u", static_cast<unsigned>(t.cold->nic));
         std::fprintf(out, ",\"pos\":[%.7f,%.7f,\"%s\"]", t.hot->lat_e7 / 1e7, t.hot->lon_e7 / 1e7,
                      global ? "global" : "local");
       }

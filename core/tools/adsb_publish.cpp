@@ -13,6 +13,7 @@
 // The last line printed is the digest of the publisher's final book, which a
 // subscriber that recovered correctly reproduces exactly (adsb-feed-cli).
 
+#include "adsb/feed/forecast_observations.hpp"
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -104,6 +105,7 @@ struct PublishSink {
   Pub* pub;
   ConflatedFeed* conf = nullptr;
   std::uint64_t updates = 0, deletes = 0;
+  adsb::feed::ForecastObservations forecast{};
   void on_update(const protocol::TrackUpdate& u) {
     ++updates;
     pub->on_update(u);
@@ -245,6 +247,7 @@ int main(int argc, char** argv) {
   Out dual(shm_out.get(), &out);
   Publisher<Out> pub(pcfg, dual, log.get());
   PublishSink<Publisher<Out>> sink{&pub};
+  sink.forecast.configure(session_id, ecfg.has_receiver, ecfg.receiver_lat, ecfg.receiver_lon, rd.info().receiver_alt_m);
   ConflatedFeed conflated;
   if (!conflate_to.empty()) {
     if (!parse_endpoint(conflate_to, ccfg.group)) usage(1);
@@ -278,7 +281,10 @@ int main(int argc, char** argv) {
   std::uint64_t first_rx = 0, last_rx = 0, records = 0;
   const std::uint64_t wall0 = mono_ns();
   while (!g_stop.load(std::memory_order_relaxed) && rd.next(r)) {
-    if (records == 0) first_rx = r.rx_ns;
+    if (records == 0) {
+      first_rx = r.rx_ns;
+      sink.forecast.clock_anchor(first_rx, rd.info().start_wall_ns);
+    }
     if (speed > 0.0) {
       const std::uint64_t target =
           wall0 + static_cast<std::uint64_t>(static_cast<double>(r.rx_ns - first_rx) / speed);

@@ -24,7 +24,7 @@ const panel = workbenchPanel(workbenchOrigin, managed);
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const build = resolve(values['iq-build'] || join(root, 'core/build/release'));
 const tools = join(build, 'tools');
-const binaries = ['adsb-iqsynth', 'adsb-demod', 'adsb-carrier', 'adsb-beast-import', 'adsb-publish'];
+const binaries = ['adsb-iqsynth', 'adsb-demod', 'adsb-carrier', 'adsb-beast-import', 'adsb-decode', 'adsb-publish'];
 if (bundled) {
   for (const binary of binaries) {
     const executable = join(tools, binary);
@@ -204,6 +204,7 @@ index = replaceOnce(index, '    <div id="controlPanel">',
 index = replaceOnce(index, '        </select>\n    </div>',
   `        </select>
     </div>
+    ${managed ? '<button type="button" id="dashboard-import" aria-haspopup="dialog">Import recording</button>' : ''}
     <button type="button" id="beamforming-clear" hidden>Clear recorded pass</button>
     <button type="button" id="beamforming-open" aria-haspopup="dialog">Beamforming Lab</button>
     <div id="group05-touch-controls" role="group" aria-label="Map controls">
@@ -289,10 +290,11 @@ if (bundled) {
   await cp(modelDir, join(stage, 'public/models'), {recursive: true, dereference: true});
   const workbench = join(stage, 'workbench');
   const files = [
-    ...['server.py', 'generators.py', 'recordings.py', 'map_capture.py', 'index.html', 'app.css', 'app.js']
+    ...['server.py', 'generators.py', 'recordings.py', 'map_capture.py', 'beam.html', 'beam.js', 'index.html', 'app.css', 'app.js']
       .map(file => 'bench/iq-gui/' + file),
-    ...['beast_frames.py', 'iq-score.py', 'compare-iq.py', 'carrier-study.py']
+    ...['beast_frames.py', 'iq-score.py', 'compare-iq.py', 'carrier-study.py', 'coherent_iq.py']
       .map(file => 'core/scripts/' + file),
+    ...['analyze_recording.py', 'measure_pass.py', 'track_pass.py'].map(file => 'bench/coherent/' + file),
     ...['clock', 'feed', 'feed_client', 'forecast_observations', 'gateway', 'prediction', 'turn_forecast', 'websocket']
       .map(file => 'gateway/src/' + file + '.mjs'),
     'gateway/public/gateway_protocol.mjs',
@@ -320,6 +322,13 @@ for (const asset of ['touch-controls.css', 'touch-controls.js', 'conflict-notice
   await cp(new URL('./' + asset, import.meta.url), join(stage, 'public', asset));
 }
 await cp(join(root, 'bench/matlab/beamforming'), join(stage, 'public/beamforming'), {recursive: true});
+for (const page of ['recorded.html', 'beamforming.html']) {
+  const file = join(stage, 'public/beamforming', page);
+  const html = await readFile(file, 'utf8');
+  const link = '<a href="http://127.0.0.1:8765/beam.html" target="_blank" rel="noopener">Analyze your recording</a>';
+  await writeFile(file, html.replace(link, managed ? '<a href="/?import=1" target="_top">Analyze your recording</a>' :
+    workbenchOrigin ? link.replace('http://127.0.0.1:8765', workbenchOrigin) : ''));
+}
 if (siteReport) await writeFile(join(stage, 'public/beamforming/dec09-later.json'), JSON.stringify(siteReport));
 for (const asset of ['kalman-panel.mjs', 'kalman-worker.mjs']) {
   await cp(new URL('./' + asset, import.meta.url), join(stage, 'public', asset));

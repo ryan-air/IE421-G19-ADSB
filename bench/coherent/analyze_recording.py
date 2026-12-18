@@ -9,7 +9,7 @@ import tempfile
 
 import numpy as np
 
-from measure_pass import burst_snr
+from measure_pass import burst_snr, carrier_fits, matched_fit
 from track_pass import CLOCK, coherent, frames, indexed, near, noise_power, phase_measurement
 from track_pass import run, sha, tracks_from_union, union
 from coherent_iq import FORMATS
@@ -136,7 +136,7 @@ def observe(channels, streams, delay, tracks, names):
     return report
 
 
-def analyze(channels, tools, work, supplied=None):
+def analyze(channels, tools, work, supplied=None, measure_carrier=False):
     rate = channels[0].rate
     if any(ch.rate != rate for ch in channels):
         raise ValueError("paired channels require the same sample rate")
@@ -167,10 +167,19 @@ def analyze(channels, tools, work, supplied=None):
         timing = dict(rx2DelaySamples=delay, anchors=count, source=source, commonSamples=[first, stop])
     ab = union(*streams)
     tracks, names = tracks_from_union(tools, work, ab, math.inf) if ab else ({},{})
+    observations = observe(channels, streams, delay, tracks, names)
+    if measure_carrier:
+        for i, ch in enumerate(channels):
+            fits = carrier_fits(tools / "adsb-carrier", ch.path, work / f"rx{i+1}-carrier.csv", ch.format, rate)
+            shift = round(i * delay * CLOCK / rate)
+            for track in observations.values():
+                for event in track["events"]:
+                    fit = matched_fit(fits, event["payload"], event["tick"] + shift) if i+1 in event["decodedChannels"] else None
+                    event.setdefault("carriers", []).append(fit)
     return dict(schema="adsb-recording-rf-v1", rate=rate, clockHz=CLOCK,
                 centerHz=[ch.frequency for ch in channels], inputs=inputs, formats=[ch.format for ch in channels],
                 samples=[len(ch.raw) for ch in channels], decoderSha256=sha(demod), timing=timing,
-                tracks=observe(channels, streams, delay, tracks, names))
+                tracks=observations)
 
 
 def save_report(path, result, sources):
@@ -195,14 +204,21 @@ if __name__ == "__main__":
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--format", choices=FORMATS, help="raw inputs only")
     p.add_argument("--rate", type=float, help="raw input sample rate in Hz")
+    p.add_argument("--carrier", action="store_true", help="measure per-channel carrier offsets and fit errors")
+    p.add_argument("--center-hz", type=float, help="tuned center for raw IQ in Hz")
     p.add_argument("--rx2-delay-samples", type=int, help="known RX2 sample index minus RX1 index")
     args = p.parse_args()
     if args.rx2 is None and args.rx2_delay_samples is not None:
         p.error("an RX2 delay requires --rx2")
     try:
         channels = [Channel(q,args.format,args.rate) for q in (args.rx1,args.rx2) if q is not None]
+        if args.center_hz is not None:
+            if not args.format or not math.isfinite(args.center_hz) or args.center_hz <= 0:
+                raise ValueError("supply a positive tuning frequency with raw IQ only")
+            for channel in channels:
+                channel.frequency = args.center_hz
         with tempfile.TemporaryDirectory() as temp:
-            result = analyze(channels,args.tools.resolve(),Path(temp),args.rx2_delay_samples)
+            result = analyze(channels,args.tools.resolve(),Path(temp),args.rx2_delay_samples,args.carrier)
         save_report(args.output, result, [f for ch in channels for f in ch.files])
     except ValueError as error:
         p.error(str(error))

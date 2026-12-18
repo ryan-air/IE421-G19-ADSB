@@ -10,7 +10,7 @@
 <body>
   <header class="top"><div class="top-inner">
     <div class="brand"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span>ADS-B <strong>IQ Workbench</strong></span></div>
-    <span class="frequency">1090 MHz</span>
+    <a class="frequency" href="/beam.html">Analyze IQ with beamforming</a>
   </div></header>
   <main>
     <section class="heading">
@@ -39,6 +39,7 @@
           <button type="button" class="secondary" id="cancel-load">Cancel</button>
         </div>
         <section id="import-panel" hidden>
+          <p><a href="/beam.html">Import raw IQ or a synchronized RX1/RX2 pair</a></p>
           <input type="file" id="iq-files" multiple hidden>
           <button type="button" id="drop-zone">
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -67,6 +68,7 @@
         <div class="run-footer"><span id="form-status" role="status">Loading scenario controls…</span><button class="primary" id="run" disabled><span aria-hidden="true">▶</span> <b id="run-label">Run scenario</b></button></div>
       </form>
       <aside class="results" aria-label="Scenario results">
+        <iframe id="workbench-beam" hidden title="Imported recording RF measurements"></iframe>
         <section class="card report" id="feed-replay" hidden>
           <div class="section-title"><h2>Dashboard replay</h2></div>
           <label class="import">Open a map capture<input type="file" id="replay-file" multiple></label>

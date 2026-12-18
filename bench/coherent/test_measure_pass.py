@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from measure_pass import BURST, GAP, GUARD, burst_snr
+from measure_pass import BURST, GAP, GUARD, burst_snr, matched_fit
 from track_pass import coherent
 
 
@@ -35,3 +35,10 @@ class BurstSnrTest(unittest.TestCase):
         self.assertAlmostEqual(rx1, 10 * math.log10(16), delta=.3)
         self.assertAlmostEqual(rx2, rx1, delta=.3)
         self.assertAlmostEqual(beam - rx1, 3.01, delta=.3)
+
+    def test_carrier_pairing_requires_one_matching_payload_and_tick(self):
+        fits = {"A": [(100, -2, 3, .8), (140, 6, 4, 1)]}
+        self.assertIsNone(matched_fit(fits, "B", 100))
+        self.assertIsNone(matched_fit(fits, "A", 79))
+        self.assertIsNone(matched_fit(fits, "A", 120))
+        self.assertEqual(matched_fit(fits, "A", 119), dict(offsetHz=-2, fitErrorHz=3, coherence=.8))

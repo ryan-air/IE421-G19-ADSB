@@ -1,6 +1,6 @@
 import {loadRecording} from './recordings.mjs';
 
-import {parseMeasurements, describeReply, windowSnr, describeSite, drawPaths} from './replay-rf.mjs';
+import {parseMeasurements, describeReply, windowSnr, windowStats, describeWindow, describeSite, drawPaths} from './replay-rf.mjs';
 
 const radioHz = 12_000_000;
 
@@ -18,6 +18,7 @@ export function bindPassReplay(viewer) {
   const el = name => document.getElementById('beam-replay-' + name);
   const panel = el('panel'), toggle = el('toggle'), details = el('details'), tracks = el('track');
   let report, measurements, rfError, entity, rayEvent, rays = [], seconds = 0, generation = 0;
+  let selectedAircraft;
   const position = ([,lat,lon,feet]) => Cesium.Cartesian3.fromDegrees(lon, lat, feet * .3048);
 
   function removeEntity() {
@@ -36,6 +37,14 @@ export function bindPassReplay(viewer) {
       return;
     }
     const pass = report.tracks[tracks.value];
+    el('measured').hidden = !pass;
+    el('missing').hidden = Boolean(pass);
+    if (!pass) {
+      el('missing').textContent = 'No measured replies for ' + tracks.value + ' in this pass.';
+      removeEntity();
+      viewer.scene.requestRender();
+      return;
+    }
     const {row, fixes, last, total, windowNew} = passAtTime(pass, seconds);
     const scored = row?.status === 'scored';
     const phase = scored ? 'RX2 phase ' + row.rx2AppliedDeg + '°' : 'Insufficient phase calibration';
@@ -46,9 +55,14 @@ export function bindPassReplay(viewer) {
     el('extra').textContent = total + ' additional ' + (total === 1 ? 'reply' : 'replies') + ' so far' +
       (last ? ' · latest at ' + (last.tick / radioHz).toFixed(2) + ' s' : '');
     const events = measurements?.tracks.get(tracks.value) || [];
-    const event = row && events.findLast(e => e.tick <= seconds * radioHz && e.tick >= row.start * radioHz);
+    const event = events.findLast(e => e.tick / radioHz <= seconds);
+    const recent = events.filter(e => e.tick / radioHz > seconds - 6 && e.tick / radioHz <= seconds);
+    el('live-stats').textContent = measurements ? 'Last 6 seconds · ' + recent.length + ' replies\n' +
+      describeWindow(windowStats(recent, {start:-Infinity, end:Infinity}, measurements.centerHz)) : '';
     el('snr').textContent = rfError || (row && measurements ? windowSnr(events, row) : '');
-    el('reply').textContent = event ? describeReply(event) : '';
+    el('reply').textContent = event ? describeReply(event, measurements.centerHz) : 'Waiting for a measured reply.';
+    el('stats').textContent = row && measurements ?
+      describeWindow(windowStats(events, row, measurements.centerHz)) : '';
     const site = describeSite(report.site, measurements?.calibration, tracks.value, pass, event);
     el('site').textContent = site.text;
     if (rayEvent !== event) {
@@ -58,7 +72,7 @@ export function bindPassReplay(viewer) {
     }
     if (!entity) {
       entity = viewer.entities.add({
-        name: pass.callsign + ' · measured RX1/RX2 replay',
+        id: 'rf-track-' + tracks.value, name: pass.callsign + ' · measured RX1/RX2 replay',
         point: {pixelSize: 13, outlineColor: Cesium.Color.BLACK, outlineWidth: 2,
           disableDepthTestDistance: Number.POSITIVE_INFINITY},
         label: {font: '14px sans-serif', showBackground: true, pixelOffset: new Cesium.Cartesian2(0, -25),
@@ -79,7 +93,7 @@ export function bindPassReplay(viewer) {
   }
 
   function locate() {
-    if (!report || !toggle.checked) return;
+    if (!report?.tracks[tracks.value] || !toggle.checked) return;
     const points = report.tracks[tracks.value].fixes.map(position);
     if (!points.length) return;
     const sphere = Cesium.BoundingSphere.fromPoints(points);
@@ -90,7 +104,7 @@ export function bindPassReplay(viewer) {
   window.addEventListener('beam-replay-source', async ({detail: {beamPass, enableBeam}}) => {
     const current = ++generation;
     removeEntity();
-    report = measurements = undefined;
+    report = measurements = selectedAircraft = undefined;
     viewer.scene.requestRender();
     rfError = '';
     panel.hidden = true;
@@ -107,7 +121,7 @@ export function bindPassReplay(viewer) {
         evidence = parseMeasurements(await response.text(), data);
       } catch (error) {
         if (generation !== current) return;
-        rfError = 'SNR unavailable. ' + error.message;
+        rfError = 'RF measurements unavailable. ' + error.message;
       }
       if (generation !== current) return;
       measurements = evidence;
@@ -120,8 +134,8 @@ export function bindPassReplay(viewer) {
       tracks.value = Object.keys(data.tracks).sort((a,b) => eligible(data.tracks[b]) - eligible(data.tracks[a]))[0];
       panel.hidden = false;
       toggle.checked = Boolean(enableBeam);
-      draw();
-      locate();
+      if (selectedAircraft) followAircraft(selectedAircraft);
+      else { draw(); locate(); }
     } catch (error) {
       if (current !== generation) return;
       const output = document.getElementById('beam-demo-error');
@@ -132,6 +146,22 @@ export function bindPassReplay(viewer) {
   window.addEventListener('beam-replay-time', ({detail}) => {
     seconds = detail;
     if (report && toggle.checked) draw();
+  });
+  function followAircraft(key) {
+    if (tracks.value !== key) removeEntity();
+    tracks.querySelector('[data-missing]')?.remove();
+    if (!Object.hasOwn(report.tracks, key)) {
+      const missing = new Option(key, key);
+      missing.dataset.missing = 'true';
+      tracks.add(missing);
+    }
+    tracks.value = key;
+    toggle.checked = true;
+    draw();
+  }
+  window.addEventListener('beam-map-aircraft', ({detail}) => {
+    selectedAircraft = detail;
+    if (detail && report) followAircraft(detail);
   });
   toggle.onchange = () => { draw(); locate(); };
   tracks.onchange = () => { removeEntity(); draw(); locate(); };

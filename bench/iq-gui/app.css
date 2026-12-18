@@ -109,3 +109,14 @@ canvas { background: #f7f4ff; border: 1px solid #e9e0fb; border-radius: 10px; wi
   #import-panel { padding: 15px; }
   .run-footer { flex-wrap: wrap; }
 }
+
+#beam-inputs { margin: 0; padding: 0; border: 0; min-width: 0; }
+#beam-inputs legend { font-weight: 650; }
+#beam-inputs label, #tracks label { display: grid; gap: 4px; margin: 12px 0; }
+#beam-inputs .primary { margin-top: 14px; }
+#decoded, #status { overflow-wrap: anywhere; }
+
+.beam-results-only .top, .beam-results-only .heading, .beam-results-only #beam-form { display:none; }
+.beam-results-only main { padding:0; }
+.beam-results-only .layout { display:block; }
+#workbench-beam { width:100%; height:32rem; border:0; }

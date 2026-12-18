@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Analyze a recording · Beamforming Lab</title>
+  <link rel="stylesheet" href="/app.css"><script type="module" src="/beam.js"></script>
+</head><body>
+  <header class="top"><div class="top-inner"><strong>Beamforming Lab</strong><a class="frequency" href="/">IQ Workbench</a></div></header>
+  <main>
+    <div class="heading"><div><h1>Analyze a recording</h1><p>Choose simultaneous complex IQ from two channels to measure a steered beam. One channel gives individual reply measurements.</p></div></div>
+    <div class="layout">
+      <form id="beam-form" class="card report"><fieldset id="beam-inputs">
+        <legend>Recording inputs</legend>
+        <label>File type<select id="kind"><option value="raw">Raw complex IQ</option><option value="sigmf">SigMF</option></select></label>
+        <p id="file-help" class="caption"></p>
+        <label>RX1<input id="rx1" type="file" required></label>
+        <label>RX2 (optional)<input id="rx2" type="file"></label>
+        <div id="raw-settings">
+          <label>Sample format<select id="format"><option>sc16q11</option><option>cu8</option><option>cs8</option><option>cs16</option><option>cf32</option></select></label>
+          <label>Sample rate (Hz)<input id="rate" type="number" min="1900000" max="100000000" step="any" value="2400000" required></label>
+          <label>Tuning center (Hz)<input id="center" type="number" min="1" step="any" value="1090000000" placeholder="Leave blank for offset only"></label>
+        </div>
+        <label>Known RX2 delay (samples, optional)<input id="delay" type="number" step="1" placeholder="Auto from shared replies"></label>
+        <p class="caption">Supply 0 only for known synchronous starts. Positive values mean later arrival in RX2.</p>
+        <button type="submit" class="primary">Analyze recording</button>
+      </fieldset></form>
+      <section class="card report" aria-label="Analysis results">
+        <h2 id="result-title">Recording results</h2><p id="status" role="status">Choose a recording to begin.</p>
+        <div id="result" hidden>
+          <p id="coverage"></p>
+          <a id="download" download="beam.json">Download measurement report</a>
+          <div id="tracks" hidden>
+            <label>Aircraft<select id="aircraft"></select></label>
+            <label id="follow-control" hidden><span><input type="checkbox" id="follow" checked> Follow replay</span></label>
+            <p id="follow-status" hidden></p>
+            <div id="reply-detail">
+            <label>Reply by IQ time<select id="reply"></select></label>
+            <p id="decoded"></p><p id="steering"></p>
+            <div class="table-wrap"><table><thead><tr><th>Path</th><th>SNR (dB)</th><th>Carrier (Hz)</th><th>Offset (Hz)</th><th>Fit SE (Hz)</th></tr></thead><tbody id="paths"></tbody></table></div>
+            <h3 id="interval"></h3>
+            <div class="table-wrap"><table><thead><tr><th>Path</th><th>Mean SNR (dB)</th><th>SNR SD (dB)</th><th>SNR n</th><th>Mean carrier (Hz)</th><th>Mean offset (Hz)</th><th>Carrier SD (Hz)</th><th>Fit n</th></tr></thead><tbody id="stats"></tbody></table></div>
+            <p class="caption">SD is the sample standard deviation across measured replies. Carrier estimates include receiver oscillator error and Doppler. Beam measurements cover replies independently decoded on at least one channel. A dash means unavailable.</p>
+            </div>
+          </div>
+          <details id="recording-summary" hidden><summary>Recording details</summary></details>
+        </div>
+      </section>
+    </div>
+  </main>
+</body></html>

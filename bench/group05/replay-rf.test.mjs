@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import {bearings, pathAt, fitReference, validateSite} from '../matlab/beamforming/site-trace.mjs';
-import {parseMeasurements, describeSite, windowSnr} from '../matlab/beamforming/replay-rf.mjs';
+import {parseMeasurements, describeSite, describeReply, sampleStats, windowStats, windowSnr} from '../matlab/beamforming/replay-rf.mjs';
 
 import {directPaths} from '../coherent/export_pass_paths.mjs';
 
@@ -92,4 +92,44 @@ test('recording export covers all aircraft and emits bounded modeled bounces wit
   assert.ok(Math.abs(height-90)<1e-6 && Math.abs(lon-7)<1e-8 && Math.abs(lat-45)<1e-8);
   assert.ok(Math.abs(bounce.properties.distanceM-120)<1e-6);
   assert.throws(() => directPaths(recording, {...installation,inputs:['other']}, '*'), /IQ inputs/);
+});
+
+test('carrier and SNR statistics use independent finite samples and sample SD', () => {
+  assert.deepEqual(sampleStats([null]), {n: 0, mean: null, sd: null});
+  assert.deepEqual(sampleStats([0, null]), {n: 1, mean: 0, sd: null});
+  const first = {tick: 0, payload: '8DAA46CB', source: 'RX1', snrDb: [0, 9, null],
+    carriers: [{offsetHz: -10, fitErrorHz: 2, coherence: .8}, null]};
+  const second = {...first, tick: 12e6, snrDb: [4, null, 2],
+    carriers: [{offsetHz: 10, fitErrorHz: 1, coherence: 1}, null]};
+  const [rx1, rx2, beam] = windowStats([first, second, {...first, tick: 24e6}], {start: 0, end: 2}, 1090e6);
+  assert.deepEqual(rx1.carrier, {n: 2, mean: 1090e6, sd: Math.sqrt(200)});
+  assert.equal(rx1.strong, 1);
+  assert.equal(rx1.snr.sd, Math.sqrt(8));
+  assert.equal(rx2.carrier.n, 0);
+  assert.equal(beam.snr.n, 1);
+  assert.match(describeReply(first, 1090e6), /1\/2 independent decodes · RX1.*1,089,999,990.*low confidence/);
+  assert.match(describeReply({...first, source: 'beam addition', carriers: []}, 1090e6), /0\/2 independent decodes/);
+});
+
+test('every recording has matched RF evidence for every track window', async () => {
+  const {recordings} = await import('../matlab/beamforming/recordings.mjs');
+  for (const {file} of recordings) {
+    const url = new URL('../matlab/beamforming/' + file, import.meta.url);
+    const report = JSON.parse(await readFile(url));
+    const raw = await readFile(new URL(file.replace('.json', '-rf.jsonl'), url), 'utf8');
+    const {tracks, centerHz} = parseMeasurements(raw, report);
+    assert.equal(centerHz, 1090000000);
+    for (const [key, events] of tracks) {
+      assert.ok(events.some(e => e.carriers.some(Boolean)));
+      for (const row of report.tracks[key].trials) {
+        const replies = events.filter(e => row.start <= e.tick / 12e6 && e.tick / 12e6 < row.end);
+        assert.equal(replies.length, row.union + (row.additions?.length || 0));
+        for (const e of replies) e.carriers.forEach((fit, i) => {
+          if (!fit) return;
+          assert.ok(e.source.includes('RX' + (i + 1)));
+          assert.ok([fit.coherence, fit.offsetHz, fit.fitErrorHz].every(Number.isFinite));
+        });
+      }
+    }
+  }
 });

@@ -1,4 +1,5 @@
 import {loadRecording, originalRecording, recordings, summarizePass} from './recordings.mjs';
+import {parseMeasurements, reception, receivedHz, strongFit, windowStats} from './replay-rf.mjs';
 
 {
   const el = id => document.getElementById(id);
@@ -14,11 +15,74 @@ import {loadRecording, originalRecording, recordings, summarizePass} from './rec
       row.classList.toggle('selected', row.dataset.recording === capture.value && row.dataset.track === key);
     }
     const track = report.tracks[key];
+    selection++;
     el('results').hidden = true;
     const total = track.trials.reduce((sum, r) => sum + r.union, 0);
     el('pass-baseline').textContent = total + ' distinct replies decoded by RX1 or RX2 across ' +
       track.trials.length + ' test windows. The simulated array controls are separate from this recorded comparison.';
     el('steer-pass').disabled = false;
+  }
+
+  const evidence = new Map();
+  let selection = 0;
+  async function showMeasurements() {
+    const version = ++selection;
+    const id = capture.value, key = selector.value;
+    const picker = el('rf-reply');
+    el('rf-window').hidden = el('rf-paths').hidden = true;
+    el('rf-detail').textContent = 'Loading reply measurements…';
+    picker.disabled = true;
+    picker.replaceChildren();
+    try {
+      if (!evidence.has(id)) {
+        const file = recordings.find(r => r.id === id).file.replace('.json', '-rf.jsonl');
+        const response = await fetch(new URL(file, import.meta.url));
+        if (!response.ok) throw Error('Could not load reply measurements.');
+        const raw = await response.text();
+        evidence.set(id, parseMeasurements(raw, reports.get(id)));
+      }
+      if (version !== selection) return;
+      const {tracks, centerHz} = evidence.get(id);
+      const events = tracks.get(key);
+      if (!events.length) {
+        el('rf-detail').textContent = 'No measured replies for this track.';
+        return;
+      }
+      events.forEach((event, i) => picker.add(new Option((event.tick / 12e6).toFixed(6) +
+        ' s · ' + event.source, i)));
+      picker.disabled = false;
+      picker.onchange = () => {
+        const event = events[Number(picker.value)];
+        const format = (v, digits) => Number.isFinite(v) ? v.toLocaleString('en-US',
+          {minimumFractionDigits: digits, maximumFractionDigits: digits}) : '—';
+        const pathRows = el('rf-path-rows');
+        pathRows.replaceChildren();
+        ['RX1', 'RX2', 'Beam'].forEach((path, i) => {
+          const fit = event.carriers?.[i], tr = pathRows.insertRow();
+          for (const v of [path, format(event.snrDb[i], 1), format(receivedHz(centerHz, fit), 0),
+            format(fit?.fitErrorHz, 1), fit ? format(fit.coherence, 3) + (strongFit(fit) ? '' : ' · low confidence') : '—'])
+            tr.insertCell().textContent = v;
+        });
+        el('rf-paths').hidden = false;
+        el('rf-detail').textContent = event.payload + ' · ' + reception(event);
+        const row = reports.get(id).tracks[key].trials.find(r => r.start <= event.tick / 12e6 && event.tick / 12e6 < r.end);
+        el('rf-window').hidden = !row;
+        if (!row) return;
+        const addition = row.additions?.find(e => e.tick === event.tick && e.payload === event.payload);
+        if (addition?.alsoMagnitude) el('rf-detail').textContent += ' · also recovered by magnitude combining';
+        el('rf-interval').textContent = 'Window statistics · IQ time ' + row.start + '–' + row.end + ' s · ' + key;
+        const body = el('rf-stats');
+        body.replaceChildren();
+        for (const {path, carrier, snr, strong} of windowStats(events, row, centerHz)) {
+          const tr = body.insertRow();
+          for (const v of [path, format(snr.mean, 1), format(snr.sd, 1), snr.n,
+            format(carrier.mean, 0), format(carrier.sd, 0), path === 'beam' ? '—' : carrier.n, path === 'beam' ? '—' : strong]) tr.insertCell().textContent = v;
+        }
+      };
+      picker.onchange();
+    } catch (error) {
+      if (version === selection) el('rf-detail').textContent = 'Reply measurements unavailable. ' + error.message;
+    }
   }
 
   function showResults() {
@@ -52,6 +116,7 @@ import {loadRecording, originalRecording, recordings, summarizePass} from './rec
       el('pass-check').textContent = 'The individual-channel and magnitude counts are available below.';
     }
     el('results').hidden = false;
+    showMeasurements();
   }
 
   function selectRecording(id, requestedTrack) {

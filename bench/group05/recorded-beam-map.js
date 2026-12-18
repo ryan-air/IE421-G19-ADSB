@@ -1,6 +1,22 @@
 // Group 05 owns its live track entities. Keep this historical overlay distinct.
 function bindRecordedBeamMap(viewer) {
   let generation = 0;
+  const indicator = viewer.selectionIndicator.viewModel;
+  const project = indicator.computeScreenSpacePosition;
+  const scratch = new Cesium.Cartesian3();
+  let aircraftAnchor;
+  // Cesium's default center includes the velocity line. Project the same position
+  // used to draw the aircraft on this tick, even if its cone was picked.
+  indicator.computeScreenSpacePosition = (boundsCenter, result) => {
+    const position = aircraftAnchor?.position?.getValue(viewer.clock.currentTime, scratch);
+    return project(position ?? boundsCenter, result);
+  };
+  viewer.selectedEntityChanged.addEventListener(entity => {
+    const match = /^(?:rf-track-)?([0-9a-f]{6,8})(?:_cone)?$/i.exec(entity?.id || '');
+    aircraftAnchor = entity?.model || match ? entity : undefined;
+    if (entity?.id.endsWith('_cone')) aircraftAnchor = viewer.entities.getById(entity.id.slice(0, -5));
+    window.dispatchEvent(new CustomEvent('beam-map-aircraft', {detail: match?.[1].toUpperCase() || null}));
+  });
   const panel = document.getElementById('beamforming-panel');
   const frame = panel.querySelector('iframe');
   const clear = document.getElementById('beamforming-clear');

@@ -568,15 +568,21 @@ class BasicTrackEngine {
     // A later observation in one group must not discard a fresh field in another.
     const bool speed = m.has(modes::kFieldGroundSpeed);
     const bool track = m.has(modes::kFieldTrack);
-    if ((speed || track) && fresh(c.motion_ts_ns, rx)) {
+    // Surface reports can omit either component. Count a delayed vector
+    // once even when both fields are stale, retaining any fresh half.
+    const bool accept_speed = speed && rx >= c.gs_ts_ns;
+    const bool accept_track = track && rx >= c.track_ts_ns;
+    if ((speed && !accept_speed) || (track && !accept_track)) ++stats_.out_of_order;
+    if (accept_speed || accept_track) {
       h.vel_ts_ns = std::max(h.vel_ts_ns, rx);
-      if (speed) {
+      if (accept_speed) {
         const auto gs = static_cast<std::uint16_t>(
             std::min<long>(65534, std::lround(static_cast<double>(m.ground_speed_kt) * 10.0)));
         set_field(h.gs_dkt, gs, h.valid, kHasGroundSpeed, mask, um::kGroundSpeed);
         c.gs_ts_ns = rx;
       }
-      if (track) {
+      if (accept_track) {
+        c.track_ts_ns = rx;
         auto t = static_cast<std::uint16_t>(std::lround(static_cast<double>(m.track_deg) * 100.0));
         if (t >= 36000) t = 0;
         set_field(h.track_cdeg, t, h.valid, kHasTrack, mask, um::kTrack);

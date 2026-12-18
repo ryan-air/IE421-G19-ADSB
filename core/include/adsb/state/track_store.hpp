@@ -118,7 +118,7 @@ struct ColdTrack {
   std::uint8_t alt_source = 0;
   std::uint8_t ground_source = 0;  // of the air/ground state: 0 none, 1 Address/Parity reply, 2 CRC-checked frame
   std::uint64_t vrate_ts_ns = 0;  // newest vertical rate (HotTrack::vel_ts_ns also moves on surface movement etc.)
-  std::uint64_t motion_ts_ns = 0;  // newest accepted horizontal observation
+  std::uint64_t track_ts_ns = 0;  // newest direct track, independent of ground speed
   std::uint64_t gs_ts_ns = 0;     // newest ground speed (readsb gs_valid: the CPR pair window's speed)
   // Duplicate filter: the last few frames' payload hashes.
   static constexpr std::size_t kDedupEntries = 4;

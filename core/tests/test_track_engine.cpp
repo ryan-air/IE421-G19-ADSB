@@ -1501,8 +1501,11 @@ TEST(TrackEngine, LateAirDataCannotRewindConfirmedFallback) {
   feed(*e, bds60(120, 250), 10 * kSec, sink);
   feed(*e, bds60(121, 251), 11 * kSec, sink);
   ASSERT_TRUE(sink.updates.back().flags & protocol::track_flags::kAirDataCommB);
+  const auto confirmed_heading = sink.updates.back().heading_cdeg;
   feed(*e, modes::encode_airspeed_heading(kIcao, 45, 410, true, 640), 9 * kSec, sink);
   EXPECT_EQ(sink.updates.back().airspeed_kt, 251);
+  EXPECT_EQ(sink.updates.back().heading_cdeg, confirmed_heading);
+  EXPECT_TRUE(sink.updates.back().flags & protocol::track_flags::kAirDataCommB);
   EXPECT_EQ(sink.updates.back().vrate_fpm, 640);
   feed(*e, modes::encode_airspeed_heading(kIcao, 45, 411, true, 0), 11 * kSec, sink);
   EXPECT_EQ(sink.updates.back().airspeed_kt, 411);

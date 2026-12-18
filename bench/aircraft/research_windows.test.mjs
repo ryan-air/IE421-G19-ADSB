@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { runway, sequence } from './research_windows.mjs';
+import { forecastAt, runway, sequence } from './research_windows.mjs';
 import { windows, matches } from './forecast_geometry.mjs';
 
 const points = Array.from({length:32},(_,i)=>({
@@ -29,4 +29,10 @@ test('only consecutive ordered observed fixes count and multiple matches remain 
   assert.deepEqual(matches(points,{one:[path],two:[path]}),['one','two']);
   assert.deepEqual(matches(points,{one:[[...path].reverse()]}),[]);
   assert.deepEqual(matches(points.slice(0,12),{one:[path]}),[]);
+});
+
+test('select the reported forecast time even if the cadence changes', () => {
+  const cone = {predictions: [{time: 15}, {time: 30}, {time: 45}]};
+  assert.equal(forecastAt(cone, 30), cone.predictions[1]);
+  assert.throws(() => forecastAt(cone, 60), /missing forecast/);
 });

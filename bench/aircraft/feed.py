@@ -37,7 +37,10 @@ def events(path, verify=False):
             if len(prefix) != 2 or len(raw) != size or raw[:2] not in (b'U\x01', b'D\x01'):
                 raise ValueError(f'bad record ending at {f.tell()}')
             if raw[0] == ord('D') and size == 16:
-                yield wire.decode_track_delete(raw)
+                deletion = wire.decode_track_delete(raw)
+                if verify and wire.encode_track_delete(deletion) != raw:
+                    raise ValueError('Python delete round trip')
+                yield deletion
             elif raw[0] == ord('U') and size == 72:
                 u = wire.decode_track_update(raw)
                 if verify:

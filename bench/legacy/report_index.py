@@ -2,7 +2,7 @@
 import collections
 import math
 
-MATCH_DEG = 2e-5
+from compare_positions import MATCH_DEG
 
 
 class Reports:

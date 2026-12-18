@@ -44,6 +44,12 @@ export function sequence(history) {
   return out;
 }
 
+export function forecastAt(cone, horizon) {
+  const prediction = cone.predictions.find(p => p.time === horizon);
+  if (!prediction) throw Error('missing forecast at ' + horizon + ' seconds');
+  return prediction;
+}
+
 async function run(origin,geometry,summary) {
   const routes = JSON.parse(readFileSync(geometry));
   const cutoff=Number(BigInt(origin)/1000000n)+4*day;
@@ -89,7 +95,7 @@ async function run(origin,geometry,summary) {
         features=sequence(history);
         previous=now;
       }
-      const pred=cone.predictions[horizon/6-1];
+      const pred=forecastAt(cone, horizon);
       const bin=cell(history,horizon);
       if (!cells.has(bin)) cells.set(bin,cells.size);
       output.push(split,id,address,group,star,horizon,p.nac,p.lat,p.lon,p.altitude,

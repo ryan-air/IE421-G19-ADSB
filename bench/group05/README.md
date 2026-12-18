@@ -79,6 +79,37 @@ shows the phases used and per-window decode counts. The [offline experiment
 and reproduction steps](../coherent/TRACK_PASS.md) describe the controls and
 sample-based cross-checks. [Open recorded passes](http://127.0.0.1:8001/?lab=recorded)
 
+### Beamforming replay
+
+On the managed Spring map, choose **Replay beamforming pass**. The standard replay
+publisher plays the three study aircraft from the December 9 08:25:43 RX1 recording at 1×. Toggle **Show
+measured beamforming** during playback, select a track, or choose **Locate track**.
+The marker follows the latest recorded position. Gray means unscored, blue means
+the current window has a steering phase, and green means at least one extra reply
+has arrived in that window. The panel gives full-window counts and separately
+counts additional replies as their recorded times pass. **Return to usual feed**
+ends the replay. Importing the identical three-track file or the full reference RX1 decode in the Workbench also
+offers the toggle. Other recordings need a corresponding measured report and time
+alignment before the overlay can be enabled.
+
+The default track ENY3429 has six additional replies across 12 scored windows.
+The other two tracks demonstrate insufficient calibration. The overlay reads the
+paired-IQ analysis from the [stored report](../matlab/beamforming/dec09-later.json).
+The publisher uses the [RX1 recording](../coherent/dec09-later-rx1.adsbrec), created
+from the RX1 member identified in the [experiment notes](../coherent/TRACK_PASS.md)
+using `adsb-demod --format sc16q11 --rate 2400000 --weak-bits 0` and filtering DF17s to the report's three aircraft with
+[`pass_replay_fixture.py`](../coherent/pass_replay_fixture.py) before Beast import.
+A SHA-256 match identifies the replay. Its first 12 MHz
+radio tick aligns the publisher clock with the excerpt's sample time.
+
+For a reply in the current six-second window, the panel shows its payload,
+aligned radio time, decoding channel(s) or beam addition, and RX1 / RX2 / beam
+SNR. A dash means the local estimator or steering reference was unavailable.
+Full-window medians use the same replies on all displayed paths. Both IQ
+channels belong to one Pluto+. The optional `--beam-site SURVEY.json` argument
+to `prepare.mjs` enables geometry for a documented installation.
+[Measurement method, results and survey fields](../coherent/TRACK_PASS.md#per-reply-rf-evidence)
+
 ## Kalman forecast comparison
 
 Kalman forecasts run by default, including while the panel is collapsed.
@@ -271,8 +302,7 @@ frequency estimates. Add the mean frequency, sample standard deviation,
 observation count and interval for the pass. Show missing measurements as
 unavailable.
 
-The viewer already replays decoded tracks. The RF evidence overlay still
-needs per-channel analysis joined by aircraft, payload and aligned event time.
+The December 9 replay includes joined channel and beam SNR. Field verification of absolute bearing and reflections, and pass-level carrier statistics, remain open.
 [Demo measurements](../../REPRODUCING.md#rf-evidence-for-the-skyline-demo)
 
 ## Existing work reused

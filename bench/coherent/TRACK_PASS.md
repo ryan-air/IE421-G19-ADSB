@@ -124,3 +124,148 @@ candidate list. The second receiver only sees IQ. These checks reuse the
 recorded samples. Independent RF ground truth and surveyed array geometry
 are unavailable. The applied phase follows each track's received signal and
 can include multipath and hardware phase. Absolute beam azimuth is uncalibrated.
+
+## Per-reply RF evidence
+
+The December 9 08:25:43 replay includes 1,131 DF17 events across the three
+aircraft during seconds 24–96. Each event carries the full payload, 12 MHz
+RX1-aligned radio tick, individual decoding channels or beam-addition label,
+three SNR estimates in dB, and the quality-gated RX2-minus-RX1 phase.
+Both channels recorded IQ on one physical Pluto+. The decoding label refers
+to the C++ full-stream controls. A beam addition has its separate MATLAB checks
+in the pass report. [Event data](../matlab/beamforming/dec09-later-rf.jsonl)
+
+| ENY3429 comparison over 12 windows | Result |
+|---|---:|
+| Baseline union plus beam additions | 373 + 6 |
+| Replies with usable SNR on RX1 / RX2 / beam individually | 188 / 235 / 183 |
+| Replies with all three estimates | 143 / 379 |
+| Median RX1 / RX2 / beam on those same 143 replies | 30.55 / 23.73 / 31.41 dB |
+| Median of beam minus the stronger channel on each matched reply | +1.61 dB |
+
+The matched set excludes all six additions because each had an unreliable beam
+noise window. The gain describes this quality-selected subset. The estimator
+includes any overlapping traffic during the burst. It estimates receiver-output
+SNR under an additive-noise assumption and cannot isolate a colliding aircraft.
+
+Regenerate the sidecar from the two uncompressed IQ members and the decoder
+identified by SHA-256 in the report. The program repeats both individual decodes
+with repair disabled and verifies every window's baseline union count.
+
+```sh
+python3 bench/coherent/measure_pass.py "$RX1" "$RX2" \
+  bench/matlab/beamforming/dec09-later.json core/build/release/tools/adsb-demod \
+  /tmp/dec09-later-rf.jsonl
+cmp /tmp/dec09-later-rf.jsonl bench/matlab/beamforming/dec09-later-rf.jsonl
+```
+
+At 2.4 MS/s the estimator averages complex power over all 288 samples of the
+120 µs DF17, starting at the sample nearest the timestamp. For each path it
+estimates local mean noise as median squared magnitude divided by ln(2) in
+the 320 samples preceding a 19-sample pre-burst gap. Each of four 80-sample
+guard blocks must have a floor within a factor of two of the preceding
+second's reference on that path (every eighth sample). It reports
+`10 log10((burst power − noise power) / noise power)` for positive excess.
+The beam uses the stored RX2 phase rounded to 0.01°, the trial's frozen
+noise scaling and aligned IQ. Its guard and reference are measured after
+combining, including channel noise correlation. Unscored windows have
+individual-channel measurements only.
+
+### Survey input for bearings and paths
+
+Pass `--beam-site SURVEY.json` when staging the managed dashboard. The staged
+dashboard serves the supplied survey with the pass report. The repository
+has no verified December 9 survey. Omitting the survey leaves bearings and paths
+unavailable. The JSON object accepts these fields.
+
+| Field | Meaning |
+|---|---|
+| `inputs` | Both December 9 raw IQ SHA-256 strings from the report, in RX1, RX2 order. |
+| `source` | Survey identifier and date, channel identities, and source of the aircraft altitude correction. |
+| `rx1` | RX1 antenna phase center as [latitude °, longitude °, WGS84 ellipsoid height m]. |
+| `baroToEllipsoidOffsetM` | Documented local correction added to aircraft barometric altitude in meters. Aircraft heights and the resulting paths remain approximate. |
+| `baselineEnuM` | Vector from RX1 to RX2 as [east, true north, up] in meters. Required for calibration. |
+| `calibration` | Optional object with reference aircraft `icao` and `interval` [start, end) in excerpt seconds. Select a known clear reference pass with reliable ADS-B fixes and an unchanged array. |
+| `reflector` | Optional horizontal plane with a survey `source`, height `upM` relative to RX1 (negative), and finite `eastM` and `northM` [min, max] bounds in local meters. |
+
+For calibration, reference directions come from the surveyed site to the
+reference aircraft's interpolated fixes. The fit uses shared decodes with
+usable individual SNRs and coherent burst phases. At 1090 MHz it subtracts
+the predicted geometric phase (2π times the baseline projection in wavelengths)
+from the measured RX2-minus-RX1 phase and averages the residual on the unit
+circle. At least three pilots and a resultant length of 0.9 are required.
+Only a different aircraft after that interval can display calibrated candidates.
+The solution uses ADS-B elevation and retains front/back and phase-wrap
+alternatives. Compare these with the separately displayed ADS-B azimuth.
+Concentration measures pilot consistency. A stable reflection can bias the fit.
+[Array geometry](https://www.analog.com/en/resources/analog-dialogue/articles/phased-array-antenna-patterns-part1.html)
+
+At each measured reply the viewer brackets the aircraft position with fixes
+at most five seconds apart. The direct ray runs from RX1 to that position.
+The optional single-bounce model mirrors RX1 through the surveyed horizontal
+plane and accepts a specular point inside the specified footprint. It reports
+the geometric lengths and excess travel time at the speed of light. The white
+direct line and orange reflected line assume clear straight segments. They
+omit obstruction, material loss, diffraction, and refraction. Confirming a
+field echo requires independent delay or phase evidence.
+
+### Inferring the RX1-to-RX2 direction from aircraft
+
+We tested the approximate ten-foot antenna spacing on the December 9 08:25:43
+excerpt. Both original channels and the decoder matched the saved hashes. We
+used the supplied receiver-site point, treated its altitude as an ellipsoid
+height, and applied zero correction to aircraft barometric altitude. The
+vertical datum and antenna phase-center offsets remain unverified.
+
+Start with exact-payload DF17s shared within 20 Beast ticks during seconds
+24–96. Require a valid burst phase, at least 10 dB with clean local noise on
+each channel, an airborne track bracketed by fixes within five seconds, and
+at least eight eligible replies per aircraft. All eligible aircraft took part.
+Reserve ENY3429 and every ICAO divisible by four before fitting. The training
+set had 1,883 bursts from 25 aircraft. The holdout had 904 bursts from ten
+different aircraft in the same recording.
+
+Each model predicts RX2-minus-RX1 phase from the projection of the directed
+baseline onto the WGS84 sightline at 1090 MHz, plus one hardware offset.
+Maximize the circular concentration of residual phase, giving each training
+aircraft equal total weight. Search azimuth in 3° steps. The flexible search
+also covers elevation from −90° through +90° in 4° steps and seven lengths
+from 90% to 110% of the reported spacing. Refine 24 separated grid peaks by
+bounded numerical optimization. Freeze the vector and phase offset before
+scoring. The control is one constant circular-mean phase learned with the
+same training weights. An independent synthetic control recovers an injected
+vector and predicts phases on unseen directions.
+
+| Training fit | RX1→RX2 azimuth | Tilt | Length | Train concentration | ENY3429 phase error | Ten-aircraft phase error |
+|---|---:|---:|---:|---:|---:|---:|
+| Constant phase | — | — | — | — | 46.6° | **77.8°** |
+| Level, exact nominal length | 195.4° | 0° | 3.048 m | 0.336 | **44.0°** | 110.5° |
+| Free tilt and length | 168.8° | +29.8° | 3.270 m | 0.413 | 86.6° | 88.0° |
+
+Errors are median absolute wrapped **phase** differences. The last column
+is the median of the ten aircraft medians. ENY3429 contributed 154 replies
+with phase inside the selection gates. For the level fit, a competing
+166.1° orientation attained training concentration 0.307. Repeating the
+search on a 2° angular grid retained the winning fits. Moving the aircraft
+altitude correction by ±100 m gave ten-aircraft errors of 110.1–110.4° for
+the level fit and 83.9–91.4° for the flexible fit. Neither model established
+a transferable absolute orientation. The replay retains the measured
+track-steering phases. These fitted vectors remain experimental.
+
+For the same six ENY3429 beam additions, straight geometric rays from the
+reported site point ranged from 20.49 to 15.17 km, corresponding to modeled
+one-way times of 68.34 to 50.61 µs. ADS-B look azimuths ranged from 271.3°
+to 271.6° true. These times are computed from distance. No synchronized
+transmit-time measurement or surveyed reflection surface was available.
+Use the local site JSON described above without a calibration or reflector
+entry to display the direct ray during playback. The direct-path export
+contains the exact site coordinates and aircraft endpoints.
+
+Reproduce with NumPy, SciPy, the release tools, and the private site JSON:
+
+```sh
+report=bench/matlab/beamforming/dec09-later.json
+python3 bench/coherent/fit_pass_array.py "$RX1" "$RX2" core/build/release/tools \
+  "$report" "$SITE" /tmp/baseline-fit.json
+node bench/coherent/export_pass_paths.mjs "$report" "$SITE" AA46CB /tmp/direct-paths.geojson
+```

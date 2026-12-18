@@ -8,6 +8,8 @@
   const playback = document.getElementById('group05-playback');
   const progress = document.getElementById('group05-replay-progress');
   const time = document.getElementById('group05-replay-time');
+  const demo = document.getElementById('beam-replay-demo');
+  const demoError = document.getElementById('beam-demo-error');
   let timer;
   let pending = false;
 
@@ -19,9 +21,12 @@
       Math.floor(minutes / 60) + ':' + String(minutes % 60).padStart(2, '0') + ':' + ss;
   }
 
-  function showProgress({startedAtMs, durationMs}) {
+  function showProgress({startedAtMs, durationMs, beamPass}, enableBeam) {
     clearInterval(timer);
     playback.hidden = false;
+    demo.hidden = true;
+    demoError.hidden = true;
+    window.dispatchEvent(new CustomEvent('beam-replay-source', {detail: {beamPass, enableBeam}}));
     const start = performance.now() - Math.max(0, Date.now() - (startedAtMs ?? Date.now()));
     const known = Number.isFinite(durationMs);
     function draw(ended) {
@@ -33,6 +38,8 @@
       } else {
         progress.removeAttribute('value');
       }
+      if (beamPass) window.dispatchEvent(new CustomEvent('beam-replay-time',
+        {detail: beamPass.firstSampleSeconds + elapsed / 1000}));
       time.textContent = clock(elapsed) + (known ? ' / ' + clock(durationMs) : '');
       progress.setAttribute('aria-valuetext', ended ? 'Replay complete' : time.textContent);
     }
@@ -40,6 +47,31 @@
     timer = setInterval(() => draw(false), 250);
     return () => { clearInterval(timer); draw(true); };
   }
+
+  function playResult(result, enableBeam = false) {
+    window.group05Tracks.useReplay(result.websocketUrl, showProgress(result, enableBeam));
+    stop.hidden = false;
+    stop.textContent = 'Return to usual feed';
+  }
+
+  demo.addEventListener('click', async () => {
+    if (pending) return;
+    pending = true;
+    demo.disabled = true;
+    demoError.hidden = true;
+    try {
+      const response = await fetch(api + '/beamforming', {method: 'POST', headers});
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      playResult(result, true);
+    } catch (error) {
+      demoError.textContent = 'Replay could not start. ' + error.message;
+      demoError.hidden = false;
+    } finally {
+      pending = false;
+      demo.disabled = false;
+    }
+  });
 
   function notify(type, message) {
     frame.contentWindow.postMessage({type, message}, origin);
@@ -102,9 +134,7 @@
       const response = await fetch(path, {method: 'POST', headers: replayHeaders});
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
-      window.group05Tracks.useReplay(result.websocketUrl, showProgress(result));
-      stop.hidden = false;
-      stop.textContent = 'Return to usual feed';
+      playResult(result);
       notify('group05-replay-result');
       panel.close();
     } catch (error) {
@@ -124,6 +154,8 @@
       window.group05Tracks.useReplay(null);
       clearInterval(timer);
       playback.hidden = true;
+      demo.hidden = false;
+      window.dispatchEvent(new CustomEvent('beam-replay-source', {detail: {}}));
       stop.hidden = true;
     } catch (error) {
       stop.textContent = error.message + ' Try again';

@@ -958,6 +958,11 @@ checking the time, pose and array calibration.
    measurements explicitly. The displayed digits should reflect calibration
    and estimator precision.
 
+For the December 9 replay, [the field measurements and survey format](bench/coherent/TRACK_PASS.md#per-reply-rf-evidence)
+cover per-reply channel and beam SNR, a known-bearing reference fit, and a
+finite horizontal reflector model. The supplied recording has measured SNR;
+absolute azimuth and modeled site paths require the installation survey.
+
 The [coherent comparison](bench/coherent/README.md) has tested synthetic
 controls. The [carrier study](#transponder-carrier-frequency-study-method)
 provides frequency estimation methods. Joining their output with the track

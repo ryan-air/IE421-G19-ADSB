@@ -6,14 +6,15 @@ import {createHash} from 'node:crypto';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
+import {validateSite} from '../matlab/beamforming/site-trace.mjs';
 import {workbenchPanel} from './workbench-panel.mjs';
 
 const {values, positionals: [source, destination, socket = 'ws://127.0.0.1:8080/gateway/ws', extra]} = parseArgs({
-  options: {'with-workbench': {type: 'boolean'}, 'without-workbench': {type: 'boolean'}, 'iq-build': {type: 'string'}},
+  options: {'with-workbench': {type: 'boolean'}, 'without-workbench': {type: 'boolean'}, 'iq-build': {type: 'string'}, 'beam-site': {type: 'string'}},
   allowPositionals: true
 });
 if (!source || !destination || extra) {
-  throw new Error('usage: prepare.mjs GROUP05_SOURCE NEW_STAGE [GATEWAY_WS_URL] [--iq-build BUILD_DIR] [--with-workbench | --without-workbench]');
+  throw new Error('usage: prepare.mjs GROUP05_SOURCE NEW_STAGE [GATEWAY_WS_URL] [--iq-build BUILD_DIR] [--beam-site SURVEY.json] [--with-workbench | --without-workbench]');
 }
 const bundled = values['with-workbench'];
 const managed = !values['without-workbench'];
@@ -273,6 +274,13 @@ ${staticFiles}`);
 }
 const modelDir = await realpath(join(source, 'public/models'));
 const dependencies = await realpath(join(source, 'node_modules'));
+let siteReport;
+if (values['beam-site']) {
+  if (!managed) throw Error('--beam-site requires the replay controls.');
+  siteReport = JSON.parse(await readFile(join(root, 'bench/matlab/beamforming/dec09-later.json'), 'utf8'));
+  siteReport.site = JSON.parse(await readFile(values['beam-site'], 'utf8'));
+  validateSite(siteReport.site, siteReport);
+}
 const stage = resolve(destination);
 await mkdir(stage);
 await mkdir(join(stage, 'public', 'gateway'), {recursive: true});
@@ -299,6 +307,7 @@ if (bundled) {
   await symlink(modelDir, join(stage, 'public/models'), 'dir');
 }
 if (managed) {
+  await cp(join(root, 'bench/coherent/dec09-later-rx1.adsbrec'), join(stage, 'dec09-later-rx1.adsbrec'));
   for (const file of ['workbench-launch.cjs', 'dashboard-replay.cjs']) {
     await cp(new URL('./' + file, import.meta.url), join(stage, file));
   }
@@ -311,6 +320,7 @@ for (const asset of ['touch-controls.css', 'touch-controls.js', 'conflict-notice
   await cp(new URL('./' + asset, import.meta.url), join(stage, 'public', asset));
 }
 await cp(join(root, 'bench/matlab/beamforming'), join(stage, 'public/beamforming'), {recursive: true});
+if (siteReport) await writeFile(join(stage, 'public/beamforming/dec09-later.json'), JSON.stringify(siteReport));
 for (const asset of ['kalman-panel.mjs', 'kalman-worker.mjs']) {
   await cp(new URL('./' + asset, import.meta.url), join(stage, 'public', asset));
 }

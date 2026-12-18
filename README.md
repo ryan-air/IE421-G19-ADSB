@@ -33,11 +33,17 @@ The December 9 skyline pilot produced 115 RF tracks with position fixes from one
 
 For the skyline demo, the professor asked to see **calibrated beamforming, a
 geometry-based RF ray trace, and the evidence behind each displayed aircraft**.
-The planned overlay will identify the receiver units and channels that decoded
-each reply and show per-channel SNR, estimated carrier frequency in Hz, and its
-standard deviation over a stated interval. The current viewer shows tracks.
-The real-array comparison, site ray trace and RF overlay are still to be
-completed. [Demo measurements](REPRODUCING.md#rf-evidence-for-the-skyline-demo)
+The Spring replay shows which channels decoded each reply, the track-steered
+additions, and frame-average SNR from the recorded IQ. Across 143 matched
+ENY3429 replies the median beam gain over the stronger channel was 1.61 dB.
+A fit on 25 aircraft failed to validate absolute bearing on ten held-out aircraft.
+The supplied site point supports modeled direct paths to all six beam additions.
+The local reflector geometry remains unknown. Carrier statistics for this pass remain open.
+[Beamforming replay](bench/group05/README.md#beamforming-replay) · [Demo measurements](REPRODUCING.md#rf-evidence-for-the-skyline-demo)
+
+For other captures, the [offline RF analysis workflow](bench/coherent/RECORDINGS.md)
+measures every decoded DF17 aircraft from one or two channels. One recording
+report supplies the SNR observations, held-out baseline checks and site paths.
 
 ## Get started
 

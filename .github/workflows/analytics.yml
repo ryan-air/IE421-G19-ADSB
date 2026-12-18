@@ -48,11 +48,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install numpy==2.2.4
+      - run: python -m pip install numpy==2.2.4 scipy==1.15.2
       - name: Build the offline receiver and generator
         run: |
           cmake -S core -B "$ADSB_BUILD" -DADSB_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$ADSB_BUILD" --parallel 4 --target adsb-iqsynth adsb-demod adsb-beast-import adsb-replay
+          cmake --build "$ADSB_BUILD" --parallel 4 --target adsb-iqsynth adsb-demod adsb-beast-import adsb-replay adsb-decode
       - name: Workbench settings, generation, scoring and replay
         run: python -m unittest discover -s bench/iq-gui -v
       - name: Paired IQ, calibration and noise controls

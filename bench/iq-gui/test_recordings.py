@@ -23,6 +23,21 @@ def metadata(info=None, **fields):
 
 
 class RecordingTest(unittest.TestCase):
+    def test_prepared_pair_is_visible_only_with_both_replays_and_rf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = App(root, root, readsb=None)
+            run_id = "0123456789abcdef"
+            run = root / run_id
+            run.mkdir()
+            (run / "prepared.json").write_text(json.dumps(dict(label="Pair", channels=["A", "B"])))
+            for name in ("scenario.adsbrec", "beam.json"):
+                (run / name).touch()
+            self.assertIsNone(app.prepared_run(run_id))
+            (run / "rx2.adsbrec").touch()
+            self.assertEqual(app.prepared_run(run_id)["channels"], ["A", "B"])
+            self.assertIsNone(app.prepared_run("../" + run_id))
+
     def test_packet_and_fleet(self):
         for datatype, width in (("cu8", 2), ("ci8", 2), ("ci16_le", 4), ("cf32_le", 8)):
             raw = metadata({"core:datatype": datatype, "adsb:stats": {"samples": 300}}, annotations=[FRAME])

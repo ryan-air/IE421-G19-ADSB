@@ -47,6 +47,10 @@ archive members use this flow up to 1 GiB per channel. Selecting a named
 `_rx1.dat` member also includes its matching `_rx2.dat` sibling when available.
 Beast and ADSBREC imports continue to replay decoded frames.
 
+For the full December 14 capture, choose **Import recording → Prepared recordings**
+and select the paired RX1/RX2 or independent RTL-SDR recording. The paired
+replay includes both rotorcraft N4174L and N145MC. [Capture results and preparation](../coherent/DEC14.md)
+
 ## IQ Workbench and feed replay
 
 The normal launch below starts the dashboard and the local IQ Workbench
@@ -60,10 +64,12 @@ Runs are saved in `workbench-runs/` inside the staged dashboard by default.
 The Workbench uses port 8765. To use a different local port, set
 `GROUP05_IQ_WORKBENCH` to that origin when preparing the dashboard.
 
+The dashboard opens on the usual feed. A saved recording link displays **Play saved recording** and waits for a click, including after a reload. The helicopter demo opens in overview and waits for **Play**.
+
 In the Workbench, use **Replay this run** after a completed experiment or
 choose **Open a map capture** under **Dashboard replay**. Select a recording,
 Beast capture, receiver IQ, SigMF pair, or ZIP/tar archive and click **Replay file on map**. The dashboard plays the recording in real time on a separate local
-feed and holds the last frame. Click **Return to usual feed** to restore the
+feed and holds the last frame. Preset beamforming passes, imported captures and completed runs share the playback controls. Use **Pause** or **Play**, drag the recording slider to seek, or check **Loop** to repeat. **Playback speed** ranges from 0.25× to 8× and carries through pause, seek, and loop. Seeking rebuilds the aircraft state up to the selected time and keeps the RF and beam overlays on the recording clock. Click **Return to usual feed** to restore the
 dashboard’s configured gateway. [Experiment walkthrough](../iq-gui/USER_GUIDE.md#open-the-workbench-in-group-05)
 
 Use `--with-workbench` only when making a portable copy of the dashboard and
@@ -80,7 +86,7 @@ next visit. In MATLAB, run `addpath('bench/matlab')` and `beamformingLab` from
 the repository root to open the same controls with MATLAB computing the response.
 
 Choose **Recorded aircraft passes** in the lab to compare the original December 9
-experiment with three further paired excerpts from December 8 and 9. The table
+experiment with paired excerpts from December 8, 9 and 14. The table
 compares each selected aircraft, including passes with no qualifying window.
 The dashboard serves saved results and runs the simulator in the browser.
 Regenerating the MATLAB cross-checks and opening the standalone MATLAB window
@@ -108,6 +114,14 @@ recovered-window choices start a few seconds before the first newly scored
 window in each paired excerpt. Each has its own RX1 recording, radio clock,
 map fixes, candidate checks and RF measurements. The recorded lab also offers
 the per-window counts and exact added payloads for each choice.
+
+Open **Replay and labs → Helicopter demo map** to show both recorded tracks, six-second RX1 forecast paths and the locations of extra beam replies. Adjust **Playback speed** while the helicopter clock runs or while paused. Use **Next event** to zoom to an individual forecast or reply, and **Fit both tracks** for the overview. [Launch the two-helicopter demo](http://127.0.0.1:8001/?demo=helicopters).
+
+Choose **Dec 14 · N4174L and N145MC** for the two-helicopter map replay.
+Each aircraft’s recorded-pass view shows six-second Kalman endpoint errors on
+the three receivers and weighted-beam decodes on the paired Pluto channels.
+[N4174L dashboard](http://127.0.0.1:8001/?lab=recorded&recording=dec14-helicopters&track=A4F110)
+and [N145MC dashboard](http://127.0.0.1:8001/?lab=recorded&recording=dec14-helicopters&track=A0B659).
 
 In the original 08:25:43 replay, AAL2814 and RPA4543 use a phase prediction updated every second. Over 12 scored
 windows each, the tracked beam added four and eleven replies respectively beyond

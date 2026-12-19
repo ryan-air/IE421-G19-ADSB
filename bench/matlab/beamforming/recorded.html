@@ -44,6 +44,21 @@
         <button id="steer-pass" disabled>View steered results</button>
       </div>
       <p id="pass-baseline" aria-live="polite"></p>
+      <section id="kalman" hidden>
+        <h2>Six-second Kalman forecasts</h2>
+        <p id="kalman-summary"></p>
+        <div class="scroll-table"><table>
+          <thead><tr><th>Receiver</th><th>Recent course change</th><th>Constant velocity<br>within 100 m</th><th>Turn-aware<br>within 100 m</th></tr></thead>
+          <tbody id="kalman-rows"></tbody>
+        </table></div>
+        <p>Each fraction counts forecasts within 100 m of a later decoded position on that receiver. Unclassified trials had recent positions but fell outside the speed or velocity-history criteria for a course-change group. A dash means no eligible forecast.</p>
+        <details id="kalman-details"><summary>Forecast errors by receiver and time</summary>
+          <div class="scroll-table"><table>
+            <thead><tr><th>Receiver</th><th>Forecast start (s)</th><th>Reference fix (s)</th><th>Constant velocity (m)</th><th>Turn-aware (m)</th></tr></thead>
+            <tbody id="kalman-trials"></tbody>
+          </table></div>
+        </details>
+      </section>
       <div id="results" hidden>
         <p class="pass-summary" id="pass-summary"></p>
         <p id="weight-summary" hidden></p>

@@ -47,5 +47,19 @@
     "file": "dec08-sparse-213307-rx1.adsbrec",
     "bytes": 326,
     "sha256": "6cb1e41873360fd11279e14b052cc1b5278f339eee6fb17e90511c6af2049a22"
+  },
+  {
+    "id": "dec14-192114",
+    "label": "Dec 14 · 19:21:14 · three-aircraft pass",
+    "file": "dec14-192114-rx1.adsbrec",
+    "bytes": 39918,
+    "sha256": "4c2aec9262a46f40466c4efd05bb59f1ea8a9e2bc9b6866de3e3d77d5878912f"
+  },
+  {
+    "id": "dec14-helicopters",
+    "label": "Dec 14 · N4174L and N145MC",
+    "file": "dec14-helicopters-rx1.adsbrec",
+    "bytes": 15383,
+    "sha256": "38d9c186b4c091f8376a67d271b6a4b44788465bc5629834a2df94ab0e30bfc7"
   }
 ]

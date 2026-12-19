@@ -7,8 +7,13 @@
   const stop = document.getElementById('group05-stop-replay');
   const api = '/api/workbench/replay';
   const headers = {'X-IQ-Workbench': '1'};
+  const linkedRun = new URLSearchParams(location.search).get('run');
+  const hasLinkedRun = /^[a-f0-9]{16}$/.test(linkedRun || '');
+  const linkedPlay = document.getElementById('group05-play-linked-run');
   const playback = document.getElementById('group05-playback');
-  const repeat = document.getElementById('group05-repeat-replay');
+  const toggle = document.getElementById('group05-replay-toggle');
+  const speed = document.getElementById('group05-replay-speed');
+  const loop = document.getElementById('group05-replay-loop');
   const progress = document.getElementById('group05-replay-progress');
   const time = document.getElementById('group05-replay-time');
   const demo = document.getElementById('beam-replay-demo');
@@ -17,6 +22,12 @@
   const rfFrame = rf.querySelector('iframe');
   const mapStatus = document.getElementById('import-map-status');
   let rfRun, aircraft, iqSeconds;
+  let beamSource;
+  function announceBeamSource() {
+    if (beamSource) window.dispatchEvent(new CustomEvent('beam-replay-source', {detail:beamSource}));
+  }
+  // The user can start playback while Cesium is still loading the pass viewer.
+  window.addEventListener('beam-replay-ready', announceBeamSource);
   function sendPlayback() {
     if (rfRun) rfFrame.contentWindow.postMessage({type:'group05-rf-playback', run:rfRun,
       aircraft, seconds:iqSeconds}, origin);
@@ -29,12 +40,10 @@
   });
   function hideRF() {
     rfRun = aircraft = iqSeconds = null;
-    repeat.hidden = true;
     rf.hidden = true;
     rfFrame.removeAttribute('src');
   }
   function openRF(run) {
-    repeat.hidden = true;
     rfRun = run;
     aircraft = iqSeconds = null;
     rf.open = true;
@@ -55,47 +64,91 @@
       Math.floor(minutes / 60) + ':' + String(minutes % 60).padStart(2, '0') + ':' + ss;
   }
 
-  function showProgress({startedAtMs, durationMs, beamPass, iqStartSeconds}, enableBeam, run) {
+  let session, anchor, seeking = false, activeRun;
+  function syncClock(state) {
+    Object.assign(session, state);
+    speed.value = String(session.rate);
+    anchor = performance.now() - (state.paused || state.ended ? 0 : Math.max(0, Date.now() - state.startedAtMs));
+  }
+  function draw() {
+    if (!session) return;
+    const {durationMs, positionMs, paused, ended, beamPass, iqStartSeconds} = session;
+    const elapsed = ended ? durationMs : Math.min(durationMs, positionMs + (paused ? 0 : (performance.now() - anchor) * session.rate));
+    if (!seeking) progress.value = elapsed;
+    const shown = seeking ? Number(progress.value) : elapsed;
+    time.textContent = clock(shown) + ' / ' + clock(durationMs);
+    progress.setAttribute('aria-valuetext', time.textContent);
+    toggle.textContent = ended ? 'Replay' : paused ? 'Play' : 'Pause';
+    toggle.disabled = speed.disabled = progress.disabled = pending;
+    if (rfRun && activeRun === rfRun && Number.isFinite(iqStartSeconds)) {
+      iqSeconds = iqStartSeconds + elapsed / 1000;
+      sendPlayback();
+    }
+    if (beamPass) window.dispatchEvent(new CustomEvent('beam-replay-time',
+      {detail:beamPass.firstSampleSeconds + elapsed / 1000}));
+    if (ended && loop.checked && !pending && !seeking && durationMs > 0) control('seek', 0, false);
+  }
+
+  function playResult(result, enableBeam = false, run, sameRecording = false) {
     clearInterval(timer);
-    repeat.hidden = true;
+    session = result;
+    activeRun = run;
+    seeking = false;
+    syncClock(result);
+    if (!sameRecording) {
+      beamSource = {beamPass:result.beamPass, enableBeam};
+      announceBeamSource();
+    }
+    progress.max = result.durationMs;
+    linkedPlay.hidden = true;
     playback.hidden = false;
     demo.hidden = true;
     demoError.hidden = true;
-    window.dispatchEvent(new CustomEvent('beam-replay-source', {detail: {beamPass, enableBeam}}));
-    const start = performance.now() - Math.max(0, Date.now() - (startedAtMs ?? Date.now()));
-    const known = Number.isFinite(durationMs);
-    function draw(ended) {
-      let elapsed = Math.max(0, performance.now() - start);
-      if (known) elapsed = ended ? durationMs : Math.min(elapsed, durationMs);
-      if (known || ended) {
-        progress.max = durationMs || 1;
-        progress.value = ended ? progress.max : elapsed;
-      } else {
-        progress.removeAttribute('value');
-      }
-      if (rfRun && run === rfRun && Number.isFinite(iqStartSeconds)) {
-        iqSeconds = iqStartSeconds + elapsed / 1000;
-        sendPlayback();
-      }
-      if (beamPass) window.dispatchEvent(new CustomEvent('beam-replay-time',
-        {detail: beamPass.firstSampleSeconds + elapsed / 1000}));
-      time.textContent = clock(elapsed) + (known ? ' / ' + clock(durationMs) : '');
-      progress.setAttribute('aria-valuetext', ended ? 'Replay complete' : time.textContent);
-    }
-    draw(false);
-    timer = setInterval(() => draw(false), 250);
-    return () => {
-      clearInterval(timer);
-      draw(true);
-      repeat.hidden = !rfRun || rfRun !== run;
-    };
-  }
-
-  function playResult(result, enableBeam = false, run) {
-    window.group05Tracks.useReplay(result.websocketUrl, showProgress(result, enableBeam, run));
     stop.hidden = false;
     stop.textContent = 'Return to usual feed';
+    window.group05Tracks.useReplay(result.websocketUrl, () => {
+      if (session !== result) return;
+      session.ended = true;
+      draw();
+    });
+    timer = setInterval(draw, 200);
+    draw();
   }
+
+  async function control(action, offset, paused) {
+    if (pending || !session) return;
+    pending = true;
+    toggle.disabled = speed.disabled = progress.disabled = stop.disabled = true;
+    demoError.hidden = true;
+    const params = new URLSearchParams();
+    if (action === 'speed') params.set('rate', speed.value);
+    if (action === 'seek') {
+      params.set('ms', offset);
+      params.set('paused', paused ? '1' : '0');
+    }
+    const query = params.size ? '?' + params : '';
+    try {
+      const response = await fetch(api + '/' + session.replayId + '/control/' + action + query, {method:'POST', headers});
+      const state = await response.json();
+      if (!response.ok) throw Error(state.error);
+      if (action === 'seek') playResult(state, beamSource?.enableBeam, activeRun, true);
+      else syncClock(state);
+    } catch (error) {
+      speed.value = String(session.rate);
+      loop.checked = false;
+      demoError.textContent = 'Playback control failed. ' + error.message;
+      demoError.hidden = false;
+    } finally {
+      pending = seeking = false;
+      stop.disabled = false;
+      draw();
+    }
+  }
+  speed.onchange = () => control('speed');
+  toggle.onclick = () => session.ended ? control('seek', 0, false) : control(session.paused ? 'resume' : 'pause');
+  progress.oninput = () => { seeking = true; draw(); };
+  progress.onchange = () => control('seek', Number(progress.value), session.paused || session.ended);
+  progress.onblur = () => { if (!pending) seeking = false; };
 
   demo.addEventListener('click', async () => {
     if (pending) return;
@@ -216,36 +269,36 @@
       handleRequest(event.data, event.source);
     }
   });
-  const existing = new URLSearchParams(location.search).get('run');
-  if (/^[a-f0-9]{16}$/.test(existing || '')) handleRequest({type:'group05-import-start', run:existing});
-
-  repeat.addEventListener('click', async () => {
-    if (pending || !rfRun) return;
-    pending = repeat.disabled = stop.disabled = true;
-    try {
-      const response = await fetch(api + '/run/' + rfRun, {method:'POST', headers});
-      const result = await response.json();
-      if (!response.ok) throw Error(result.error);
-      playResult(result, false, rfRun);
-    } catch (error) {
-      mapStatus.textContent = 'Could not restart playback. ' + error.message;
-    } finally {
-      pending = repeat.disabled = stop.disabled = false;
-    }
-  });
+  if (hasLinkedRun) {
+    linkedPlay.hidden = false;
+    linkedPlay.onclick = async () => {
+      if (pending) return;
+      linkedPlay.disabled = true;
+      try {
+        await handleRequest({type:'group05-import-start', run:linkedRun});
+      } finally {
+        linkedPlay.disabled = false;
+      }
+    };
+  }
 
   stop.addEventListener('click', async () => {
+    if (pending) return;
     pending = true;
     stop.disabled = true;
     try {
       const response = await fetch(api, {method: 'DELETE', headers});
       if (!response.ok) throw new Error('Could not stop the replay.');
       hideRF();
+      session = null;
+      seeking = loop.checked = false;
       window.group05Tracks.useReplay(null);
       clearInterval(timer);
+      linkedPlay.hidden = !hasLinkedRun;
       playback.hidden = true;
       demo.hidden = false;
-      window.dispatchEvent(new CustomEvent('beam-replay-source', {detail: {}}));
+      beamSource = {};
+      announceBeamSource();
       stop.hidden = true;
     } catch (error) {
       stop.textContent = error.message + ' Try again';

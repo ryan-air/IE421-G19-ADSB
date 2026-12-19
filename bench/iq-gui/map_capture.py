@@ -20,7 +20,7 @@ from recordings import MAX_META_BYTES, receiver_position, validate_pair
 MAX_BYTES = 32 * 1024**3
 MAX_ENTRIES = 4096
 WIDTHS = {"cu8": 2, "cs8": 2, "cs16": 4, "sc16q11": 4, "cf32": 8}
-BOX_RX = re.compile(r"\d{8}T\d{6}\.\d+(?:_\d{8}T\d{6}\.\d+)*_rx[12]\.dat", re.I)
+BOX_RX = re.compile(r"\d{8}T\d{6}\.\d+(?:_\d{8}T\d{6}\.\d+)*_rx([12]|_rtlsdr1)\.dat", re.I)
 
 
 def named_capture_day(name):
@@ -66,8 +66,10 @@ def classify(name, prefix):
         return {"kind": "sigmf"}
     if beast_prefix(prefix) or extension == ".beast" or name.lower().endswith("_beast_binary.dat"):
         return {"kind": "beast"}
-    if BOX_RX.fullmatch(PurePosixPath(name).name):
-        return {"kind": "iq", "format": "sc16q11", "rate": 2400000}
+    receiver = BOX_RX.fullmatch(PurePosixPath(name).name)
+    if receiver:
+        fmt = "cu8" if receiver[1].lower() == "_rtlsdr1" else "sc16q11"
+        return {"kind": "iq", "format": fmt, "rate": 2400000}
     if extension[1:] in WIDTHS or extension in (".dat", ".iq", ".raw", ".bin"):
         return {"kind": "iq", "format": extension[1:] if extension[1:] in WIDTHS else None}
     return None

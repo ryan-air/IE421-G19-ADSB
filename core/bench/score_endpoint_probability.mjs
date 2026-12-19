@@ -7,7 +7,14 @@ import { createInterface } from 'node:readline';
 import { courseCohort, radiusM, sixSecondForecasts } from '../../gateway/src/six_second_forecast.mjs';
 import { airborneOutlook, surfacePath, verticalState } from '../../gateway/src/flight_models.mjs';
 
-const {values, positionals} = parseArgs({options:{'routes-at':{type:'string'}}, allowPositionals:true});
+const {values, positionals} = parseArgs({options:{
+  'routes-at':{type:'string'}, 'aircraft-json':{type:'string'}, 'map-paths':{type:'boolean'},
+}, allowPositionals:true});
+const requestedAircraft = values['aircraft-json']?.toUpperCase();
+if (values['map-paths'] && !requestedAircraft) throw Error('--map-paths requires --aircraft-json');
+if (requestedAircraft !== undefined && (!/^[0-9A-F]{6}$/.test(requestedAircraft) || positionals.length !== 1 || values['routes-at'])) {
+  throw Error('--aircraft-json requires one six-digit ICAO address and one receiver JSONL');
+}
 const utcStart = Date.parse(values['routes-at']);
 if (values['routes-at'] && (!Number.isFinite(utcStart) || !values['routes-at'].endsWith('Z'))) {
   throw new Error('--routes-at requires an ISO UTC recording start ending in Z');
@@ -26,6 +33,7 @@ async function readTracks(path) {
   for await (const line of createInterface({ input: createReadStream(path), crlfDelay: Infinity })) {
     const r = JSON.parse(line);
     if (r.df !== 17 || r.st !== 'ok' || !r.icao || r.fixed_bit !== undefined) continue;
+    if (requestedAircraft && r.icao !== requestedAircraft) continue;
     const timestamp = Math.floor(r.t * 1000);
     let track = tracks.get(r.icao);
     if (!track) tracks.set(r.icao, track = {});
@@ -66,7 +74,7 @@ function errorM(p, q) {
   return 60*1852*Math.hypot(p.lat-q.lat, (((p.lon-q.lon+540)%360)-180)*Math.cos(q.lat*Math.PI/180));
 }
 
-function score(segment, totals, samples) {
+function score(segment, totals, samples, trials) {
   for (const horizon of segment.ground ? [6] : [6, 300]) {
     let previousBlock = -1;
     for (const target of segment.positions) {
@@ -91,7 +99,11 @@ function score(segment, totals, samples) {
         if (path) samples.surface.push(errorM(path.at(-1),target));
         continue;
       }
-      const cohort = courseCohort(positions, velocities, now);
+      const classified = courseCohort(positions, velocities, now);
+      // Targeted reports also score recent position histories lacking a course
+      // classification. Keep these endpoints out of the calibration cohorts.
+      const hasHistory = last.timestamp > positions[0].timestamp;
+      const cohort = classified ?? (trials && horizon === 6 && hasHistory ? 'unclassified' : null);
       if (!cohort) continue;
       const vertical = verticalState(entry, now);
       const paths = sixSecondForecasts(entry, now, vertical);
@@ -102,12 +114,23 @@ function score(segment, totals, samples) {
           const next = airborneOutlook(entry,now,vertical,paths).shortAlternative;
           routeScores[6].push([errorM(base,target), errorM(next ?? base,target), next?.kind]);
         }
+        const trial = trials && {cutoffMs:now, targetMs:target.timestamp, cohort};
+        if (values['map-paths']) {
+          const point = p => [p.lat, p.lon, p.altitude];
+          trial.map = {
+            reference: point(target),
+            constantVelocity: paths[0].map(point),
+            turnAware: paths[1]?.map(point) ?? [],
+          };
+        }
         paths.forEach((path,i) => {
           if (!path) return;
           const error = errorM(path.at(-1),target);
+          if (trial) trial[i === 0 ? 'constantVelocityErrorM' : 'turnAwareErrorM'] = error;
           totals[cohort][i][0] += Number(error <= radiusM);
           totals[cohort][i][1]++;
         });
+        if (trial && paths.some(Boolean)) trials.push(trial);
       } else {
         const p = airborneOutlook(entry,now,vertical,paths);
         if (Number.isFinite(utcStart)) {
@@ -126,23 +149,31 @@ function score(segment, totals, samples) {
   }
 }
 
-const empty = () => ({ lower: [[0,0],[0,0]], higher: [[0,0],[0,0]] });
+const empty = () => ({
+  lower: [[0,0],[0,0]], higher: [[0,0],[0,0]],
+  ...(requestedAircraft ? {unclassified: [[0,0],[0,0]]} : {}),
+});
 const samples = { surface: [], long: [], height: [], linear: [], captures: 0 };
 const pooled = empty();
+const trials = requestedAircraft ? [] : undefined;
 for (const path of positionals) {
   const totals = empty();
-  for (const track of await readTracks(path)) score(track,totals,samples);
-  console.log(basename(path), JSON.stringify(totals));
+  for (const track of await readTracks(path)) score(track,totals,samples,trials);
+  if (!requestedAircraft) console.log(basename(path), JSON.stringify(totals));
   for (const cohort of Object.keys(totals)) {
     totals[cohort].forEach((counts,model) => counts.forEach((n,i) => pooled[cohort][model][i] += n));
   }
 }
-console.log('pooled', JSON.stringify(pooled));
-for (const [name, values] of Object.entries(samples)) {
-  if (!Array.isArray(values)) { console.log(name, values); continue; }
-  values.sort((a,b) => a-b);
-  console.log(name, JSON.stringify({n: values.length, median: values[Math.floor(values.length*.5)],
-    p95: values[Math.ceil(values.length*.95)-1]}));
+if (requestedAircraft) {
+  console.log(JSON.stringify({icao:requestedAircraft, horizonSeconds:6, radiusM, counts:pooled, trials}));
+} else {
+  console.log('pooled', JSON.stringify(pooled));
+  for (const [name, values] of Object.entries(samples)) {
+    if (!Array.isArray(values)) { console.log(name, values); continue; }
+    values.sort((a,b) => a-b);
+    console.log(name, JSON.stringify({n: values.length, median: values[Math.floor(values.length*.5)],
+      p95: values[Math.ceil(values.length*.95)-1]}));
+  }
 }
 
 for (const [horizon, rows] of Object.entries(routeScores)) {

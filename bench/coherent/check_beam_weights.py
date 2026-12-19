@@ -50,12 +50,20 @@ def compare(paths, previous, demod, work, ratio=4.):
             for name, stream in paths_found.items():
                 if sum(rec[name] for rec in evidence) != len(stream):
                     raise ValueError(f'ambiguous timestamp match in {key} {start} {name}')
-            ref = {(e['tick'], e['payload']): (e['rx1'], e['rx2'], e['beam']) for e in row['baseline']}
-            ref.update({(e['tick'], e['payload']): (False, False, True) for e in row['additions']})
-            actual = {(e['tick'], e['payload']): (e['rx1'], e['rx2'], e['equal']) for e in evidence
-                      if e['rx1'] or e['rx2'] or e['equal']}
-            if ref != actual:
+            # Published pass reports retain exact additions and all window counts.
+            # Detailed phase studies also retain the identity of every missed baseline reply.
+            added = {(e['tick'], e['payload']) for e in evidence if e['equal'] and not (e['rx1'] or e['rx2'])}
+            if (added != {(e['tick'], e['payload']) for e in row['additions']}
+                    or len(base) != row['union'] or len(paths_found['equal']) != row['beam']
+                    or sum(e['rx1'] for e in evidence) != row['rx1']
+                    or sum(e['rx2'] for e in evidence) != row['rx2']):
                 raise ValueError(f'original receiver/beam evidence differs in {key} {start}')
+            if 'baseline' in row:
+                ref = {(e['tick'], e['payload']): (e['rx1'], e['rx2'], e['beam']) for e in row['baseline']}
+                actual = {(e['tick'], e['payload']): (e['rx1'], e['rx2'], e['equal'])
+                          for e in evidence if e['rx1'] or e['rx2']}
+                if ref != actual:
+                    raise ValueError(f'original per-reply evidence differs in {key} {start}')
             result['windows'].append(dict(icao=key, start=start, end=end, events=evidence))
     return result
 

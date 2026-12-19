@@ -7,9 +7,9 @@ import tempfile
 
 import numpy as np
 
-from track_pass import (CLOCK, RATE, START, TRIALS, WINDOW, calibrate, coherent, complex_samples,
+from track_pass import (CLOCK, RATE, START, WINDOW, calibrate, coherent, complex_samples,
                         frames, indexed, near, noise_power, phase_measurement, pulse_check, run,
-                        sha, trial_beast, union)
+                        sha, trial_beast, trial_starts, union)
 
 
 def fit_second(raw, shared, second, delay, floors):
@@ -135,12 +135,12 @@ def tracked_window(raw, row, delay, floors, ratio=1.):
     return output, begin * 5
 
 
-def evaluate(paths, demod, targets, label, work, sparse_pilots=False):
+def evaluate(paths, demod, targets, label, work, sparse_pilots=False, full_span=False):
     if paths[0].stat().st_size % 4 or paths[0].stat().st_size != paths[1].stat().st_size:
         raise ValueError('expected matched RX1/RX2 files containing whole sc16q11 samples')
+    inputs = [sha(p) for p in paths]
     raw = [np.memmap(p, dtype='<i2', mode='r').reshape(-1, 2) for p in paths]
-    if len(raw[0]) < 97 * RATE:
-        raise ValueError('need at least 97 seconds of equal-length sc16q11 data')
+    starts = trial_starts(len(raw[0]), full_span)
     singles = []
     for i, path in enumerate(paths):
         out = work / f'rx{i+1}.beast'
@@ -157,7 +157,7 @@ def evaluate(paths, demod, targets, label, work, sparse_pilots=False):
     full = union(*aligned)
     indices = [indexed(stream) for stream in aligned]
     all_baseline = indexed(full)
-    report = dict(capture=label, inputs=[sha(p) for p in paths], decoderSha256=sha(demod),
+    report = dict(capture=label, inputs=inputs, decoderSha256=sha(demod),
                   rate=RATE, rx2DelaySamples=delay, timingAnchors=len(offsets), tracks={})
     for key in targets:
         pilots = [e for e in shared if e[1][2:8] == key]
@@ -169,7 +169,7 @@ def evaluate(paths, demod, targets, label, work, sparse_pilots=False):
                 observations.append((event[0], angle))
         trials = []
         report['tracks'][key] = dict(trials=trials)
-        for start in range(START, START + TRIALS*WINDOW, WINDOW):
+        for start in starts:
             end = start + WINDOW
             floors = [noise_power(complex_samples(ch, (start-1)*RATE, start*RATE)[::8]) for ch in raw]
             count, concentration, _ = calibrate(raw, pilots, start, delay, floors)
@@ -250,6 +250,7 @@ if __name__ == '__main__':
         parser.add_argument(name, type=Path)
     parser.add_argument('--sparse-pilots', action='store_true', help='use payload-timed pilots and a validated six-second fallback')
     parser.add_argument('--capture', required=True)
+    parser.add_argument('--full-span', action='store_true', help='score all complete windows after calibration')
     parser.add_argument('--tracks', nargs='+', default=['A082AC','A50192'])
     parser.add_argument('--reference', type=Path, help='original fixed-phase report to verify and update')
     parser.add_argument('--replay-output', type=Path, help='write the merged report for the replay')
@@ -257,7 +258,7 @@ if __name__ == '__main__':
     if bool(args.reference) != bool(args.replay_output):
         parser.error('--reference and --replay-output must be used together')
     with tempfile.TemporaryDirectory() as tmp:
-        result = evaluate([args.rx1,args.rx2],args.demod.resolve(),args.tracks,args.capture,Path(tmp),args.sparse_pilots)
+        result = evaluate([args.rx1,args.rx2],args.demod.resolve(),args.tracks,args.capture,Path(tmp),args.sparse_pilots,args.full_span)
         if args.reference:
             merged = update_reference(json.loads(args.reference.read_text()), result, [args.rx1,args.rx2],
                                       args.demod.resolve(), Path(tmp))

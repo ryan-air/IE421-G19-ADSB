@@ -82,7 +82,8 @@
 #beam-demo-error:not([hidden]) { display: block; }
 #group05-playback, #import-rf { border-top: 1px solid var(--edge); overflow-wrap: anywhere; }
 .playback-time { display: flex; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
-#group05-replay-progress, #group05-stop-replay, #group05-repeat-replay { width: 100%; }
+.playback-actions { display:flex; align-items:center; gap:12px; margin:5px 0; }
+#group05-replay-progress, #group05-stop-replay { width: 100%; }
 #beam-replay-panel { margin: 8px 0; }
 #beam-replay-details select { width: 100%; margin: 6px 0; }
 #beam-replay-details p { margin: 6px 0; font-variant-numeric: tabular-nums; }
@@ -124,3 +125,56 @@
 @media (max-width: 360px) {
   #group05-touch-controls { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+
+#group05-map-ui.helicopter-mode #group05-traffic > :not(#group05-activity),
+#group05-map-ui.helicopter-mode #group05-activity > :not(#helicopter-demo),
+#group05-map-ui.helicopter-mode #group05-map-dock { display:none; }
+#group05-map-ui.helicopter-mode #group05-activity { width:min(290px, 100%); }
+#helicopter-demo { box-sizing:border-box; padding:12px 14px; }
+#helicopter-demo header, #helicopter-tracks > div, .helicopter-nav {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+}
+#helicopter-demo h2 { margin:0; font-size:18px; }
+#helicopter-demo p { margin:6px 0 10px; font-size:12px; color:#cbd2da; }
+#helicopter-tracks > div { border-top:1px solid var(--edge); padding:4px 0; }
+#helicopter-demo .cv { color:#fff; }
+#helicopter-demo .turn { color:#edb9ff; }
+#helicopter-demo .weighted { color:#ffd557; }
+#helicopter-demo .equal { color:#ffa679; }
+#helicopter-demo select { width:100%; margin:4px 0 7px; }
+#helicopter-demo label, #helicopter-detail { font-size:12px; }
+#helicopter-detail { display:block; margin-top:8px; }
+#helicopter-demo button, #helicopter-demo select {
+  padding:5px 8px; border:1px solid var(--edge); border-radius:4px;
+  color:var(--ink); background:var(--control); font:inherit; cursor:pointer;
+}
+@media (max-width:700px) {
+  #group05-map-ui.helicopter-mode #group05-activity { max-height:35dvh; width:100%; }
+}
+
+body:has(.helicopter-mode) { background:#171c20; }
+body:has(.helicopter-mode) #cesiumContainer {
+  position:absolute; left:276px; top:0; width:calc(100% - 276px);
+}
+#group05-map-ui.helicopter-mode { inset:0 auto 0 0; width:276px; display:block; }
+#group05-map-ui.helicopter-mode #group05-traffic { height:100%; }
+#group05-map-ui.helicopter-mode #group05-activity {
+  width:100%; max-height:100%; margin:0; border:0; border-radius:0; background:transparent;
+}
+#helicopter-demo { padding:18px 14px; }
+#helicopter-demo .helicopter-legend { margin:14px 0; line-height:1.65; }
+@media (max-width:700px) {
+  body:has(.helicopter-mode) #cesiumContainer { left:0; width:100%; height:65dvh; }
+  #group05-map-ui.helicopter-mode { inset:65dvh 0 0; width:auto; }
+  #helicopter-demo { padding:10px 14px; }
+}
+
+.helicopter-playback {
+  display:grid; grid-template-columns:1fr auto; align-items:center; gap:6px 10px;
+  margin:10px 0; padding:9px 0; border-block:1px solid var(--edge);
+}
+#helicopter-clock { font-size:12px; font-variant-numeric:tabular-nums; }
+#helicopter-time { grid-column:1 / -1; width:100%; margin:0; }
+
+.playback-speed { display:flex; align-items:center; gap:8px; margin:6px 0; }
+#helicopter-demo #helicopter-speed { margin:0; }

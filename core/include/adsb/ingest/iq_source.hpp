@@ -90,6 +90,14 @@ struct IqSourceConfig {
 [[nodiscard]] bool read_sigmf(const std::string& path, std::string& data_path, demod::SampleFormat& format,
                               double& sample_rate_hz, std::string* error);
 
+// A demodulated frame as a recording record, all but rx_ns: radio_ts (12 MHz
+// ticks of the frame's sample position; Mode A/C: of F2, as readsb), type,
+// signal byte, payload and flags (kRepaired for a single-bit repair,
+// kBitsFlipped for weak-bit flips). `end_sample` gets the sample position
+// where the frame ends, from which the caller derives rx_ns.
+[[nodiscard]] record::Record frame_record(const demod::DemodFrame& f, double sample_rate_hz, std::uint8_t line,
+                                          double& end_sample) noexcept;
+
 struct IqSourceStats {
   std::uint64_t blocks = 0;               // read
   std::uint64_t samples = 0;              // read

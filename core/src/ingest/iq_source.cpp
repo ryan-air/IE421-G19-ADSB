@@ -244,23 +244,30 @@ void IqSource::note_arrival(const IqBlock& b) noexcept {
   offset_ns_ = *std::min_element(offsets_.begin(), offsets_.begin() + static_cast<std::ptrdiff_t>(n));
 }
 
-record::Record IqSource::to_record(const demod::DemodFrame& f) const noexcept {
+record::Record frame_record(const demod::DemodFrame& f, double sample_rate_hz, std::uint8_t line,
+                            double& end_sample) noexcept {
   record::Record r;
-  const double spu = cfg_.sample_rate_hz / 1e6;
+  const double spu = sample_rate_hz / 1e6;
   // Mode A/C (len 2): ends with F2; its radio time is F2's, as in readsb.
-  const double end_sample = f.len == 2 ? f.sample_pos + (modes::kModeAcF2Us + modes::kModeAcPulseUs) * spu
-                                       : f.sample_pos + (8.0 + 8.0 * f.len) * spu;
+  end_sample = f.len == 2 ? f.sample_pos + (modes::kModeAcF2Us + modes::kModeAcPulseUs) * spu
+                          : f.sample_pos + (8.0 + 8.0 * f.len) * spu;
   const double radio_sample = f.len == 2 ? f.sample_pos + modes::kModeAcF2Us * spu : f.sample_pos;
-  r.rx_ns = host_ns_of(end_sample);
-  r.radio_ts = static_cast<std::uint64_t>(std::llround(std::max(0.0, radio_sample) * 12e6 / cfg_.sample_rate_hz)) &
+  r.radio_ts = static_cast<std::uint64_t>(std::llround(std::max(0.0, radio_sample) * 12e6 / sample_rate_hz)) &
                0xFFFFFFFFFFFFull;
-  r.line = cfg_.line;
+  r.line = line;
   r.type = f.len == 2 ? '1' : f.len == 7 ? '2' : '3';
   r.signal = static_cast<std::uint8_t>(std::clamp(std::lround(f.signal * 255.0f), 0L, 255L));
   r.len = f.len;
   if (f.corrected_bit >= 0) r.flags |= record::record_flags::kRepaired;
   if (f.flipped_bits[0] >= 0) r.flags |= record::record_flags::kBitsFlipped;
   std::memcpy(r.payload, f.bytes, f.len);
+  return r;
+}
+
+record::Record IqSource::to_record(const demod::DemodFrame& f) const noexcept {
+  double end_sample = 0.0;
+  record::Record r = frame_record(f, cfg_.sample_rate_hz, cfg_.line, end_sample);
+  r.rx_ns = host_ns_of(end_sample);
   return r;
 }
 

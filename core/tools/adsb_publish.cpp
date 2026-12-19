@@ -15,6 +15,7 @@
 
 #include "adsb/feed/forecast_observations.hpp"
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <csignal>
 #include <iterator>
@@ -51,6 +52,10 @@ void on_signal(int) { g_stop.store(true); }
 struct DashboardClock {
   std::uint64_t offset = 0, anchor = 0, last_poll = 0;
   bool enabled = false, paused = false;
+  // stdin at end of file (no pipe, /dev/null, the controller went away): no
+  // more commands, so playback continues at the current rate. A paused replay
+  // that can never be resumed stops instead.
+  bool commands_open = true;
   double rate = 1.0;
   static constexpr double rates[] = {0.25, 0.5, 1, 2, 4, 8};
 
@@ -81,7 +86,7 @@ struct DashboardClock {
       if (due && now - last_poll < 5'000'000) return;
       last_poll = now;
       poll_feed();
-      pollfd input{STDIN_FILENO, POLLIN, 0};
+      pollfd input{commands_open ? STDIN_FILENO : -1, POLLIN, 0};  // fd -1: poll only waits
       int wait_ms = 10;
       if (due) wait_ms = 0;
       else if (!paused) {
@@ -93,7 +98,13 @@ struct DashboardClock {
         continue;
       }
       char command;
-      if (::read(STDIN_FILENO, &command, 1) != 1) { g_stop.store(true); return; }
+      const ssize_t got = ::read(STDIN_FILENO, &command, 1);
+      if (got < 0 && errno == EINTR) continue;
+      if (got != 1) {
+        commands_open = false;
+        if (paused) { g_stop.store(true); return; }
+        continue;
+      }
       const bool change_rate = command >= '0' && command <= '5';
       if (!change_rate && command != 'P' && command != 'R') continue;
       const auto instant = mono_ns();
@@ -125,7 +136,8 @@ struct DashboardClock {
                "  --linger S              keep serving recovery for S seconds after the end (default 2)\n"
                "replay:\n"
                "  --speed max|N           max, or N x original speed (default 1 = real time)\n"
-               "  --dashboard-clock       stdin: P/R pause/resume, 0..5 select 0.25x/0.5x/1x/2x/4x/8x\n"
+               "  --dashboard-clock       stdin: P/R pause/resume, 0..5 select 0.25x/0.5x/1x/2x/4x/8x;\n"
+               "                          at end of stdin playback continues (a paused replay stops)\n"
                "  --start-ns N            fast-forward dashboard replay N ns from first frame\n"
                "  --start-paused          pause dashboard replay at its start offset\n"
                "  --busy-wait             pace by spinning (precise timing, uses a core)\n"
@@ -397,7 +409,10 @@ int main(int argc, char** argv) {
   }
   if (dashboard.enabled) {
     dashboard.ready();
-    dashboard.report("ended", rd.duration_ns());
+    // "ended" only when the whole recording was replayed; a stop (signal, or
+    // end of commands while paused) reports where playback stopped.
+    if (g_stop.load()) dashboard.report("stopped", std::min(dashboard.position(mono_ns()), rd.duration_ns()));
+    else dashboard.report("ended", rd.duration_ns());
   }
   pub.end_session();
   if (sink.conf) conflated.end_session();  // sends what is pending, then ends

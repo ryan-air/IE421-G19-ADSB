@@ -29,10 +29,10 @@
       <h2>Pass comparison</h2>
       <p id="repeat-summary" aria-live="polite"></p>
       <div class="scroll-table"><table>
-        <thead><tr><th>Recording</th><th>Track</th><th>Scored / tried</th><th>Either RX</th><th>New</th><th>Gain</th><th>Beyond magnitude</th><th>Corroborated</th><th>Missed by beam</th></tr></thead>
+        <thead><tr><th>Recording</th><th>Track</th><th>Scored / tried</th><th>Either RX</th><th>New</th><th>Gain</th><th>Beyond magnitude</th><th>Corroborated</th><th>Equal-weight misses</th><th>Weighted misses</th></tr></thead>
         <tbody id="comparison-rows"></tbody>
       </table></div>
-      <p>Gain is additional replies divided by distinct single-channel replies in scored windows. Corroborated additions also decoded on the beam in MATLAB and passed both individual-channel checks. Select a track to inspect its windows.</p>
+      <p>The original equal-weight comparison reports gain as additional replies divided by distinct single-channel replies in scored windows. Corroborated additions also decoded on the beam in MATLAB and passed both individual-channel checks. Select a track to inspect its windows.</p>
     </section>
     <section id="pass-detail">
       <h2>Track-referenced steering</h2>
@@ -46,12 +46,18 @@
       <p id="pass-baseline" aria-live="polite"></p>
       <div id="results" hidden>
         <p class="pass-summary" id="pass-summary"></p>
+        <p id="weight-summary" hidden></p>
         <p id="pass-check"></p>
+        <details id="weight-events" hidden><summary>Weighted recoveries by time and payload</summary>
+          <div class="scroll-table"><table><thead><tr><th>IQ time (s)</th><th>DF17 payload</th><th>Recovery</th><th>RX1:RX2 weights</th><th>MATLAB match at same weight</th></tr></thead>
+          <tbody id="weight-rows"></tbody></table></div>
+        </details>
         <div class="scroll-table"><table>
-          <thead><tr><th>IQ time (s)</th><th>RX2 phase</th><th>RX1</th><th>RX2</th><th>Either RX</th><th>Magnitude</th><th>Steered</th><th>New</th></tr></thead>
+          <thead><tr><th>IQ time (s)</th><th>RX2 phase</th><th>RX1</th><th>RX2</th><th>Either RX</th><th>Magnitude</th><th>Equal beam</th><th>Equal beam additions</th><th id="weighted-count-head" hidden>Weighted beams</th><th id="weighted-miss-head" hidden>Weighted misses</th></tr></thead>
           <tbody id="pass-rows"></tbody></table></div>
-        <p>New counts exact DF17 payloads absent from both individual decodes within 200 µs. An em dash marks a window with insufficient phase calibration.</p>
+        <p>Additions count exact DF17 payloads absent from both individual decodes within 200 µs. An em dash marks a window with insufficient phase calibration.</p>
         <h2>Reply measurements</h2>
+        <p id="equal-rf-note" hidden>Beam SNR uses the original equal-weight IQ. The weighted comparison above reports decodes.</p>
         <p>Recorded IQ · 1 Pluto+ radio · 2 channels (RX1 and RX2)</p>
         <div class="pass-controls"><label>Reply by IQ time<select id="rf-reply" disabled></select></label></div>
         <p id="rf-detail"></p>

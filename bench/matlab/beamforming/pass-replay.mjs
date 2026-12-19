@@ -7,11 +7,14 @@ const radioHz = 12_000_000;
 export function passAtTime(pass, seconds) {
   const row = pass.trials.find(trial => trial.start <= seconds && seconds < trial.end);
   const fixes = pass.fixes.filter(fix => fix[0] <= seconds);
-  const received = pass.trials.flatMap(trial => trial.additions || [])
+  const received = pass.trials.flatMap(trial => [...(trial.additions || []), ...(trial.weighted?.added || [])])
+    .sort((a,b) => a.tick - b.tick)
     .filter(event => event.tick / radioHz <= seconds);
   const last = received.at(-1);
   const windowNew = row ? received.filter(event => event.tick >= row.start * radioHz).length : 0;
-  return {row, fixes, last, total: received.length, windowNew};
+  const restored = pass.trials.flatMap(trial => trial.weighted?.restored || [])
+    .filter(event => event.tick / radioHz <= seconds);
+  return {row, fixes, last, total: received.length, windowNew, restored};
 }
 
 export function steeringLabel(row, seconds) {
@@ -56,7 +59,7 @@ export function bindPassReplay(viewer) {
       viewer.scene.requestRender();
       return;
     }
-    const {row, fixes, last, total, windowNew} = passAtTime(pass, seconds);
+    const {row, fixes, last, total, windowNew, restored} = passAtTime(pass, seconds);
     const scored = row?.status === 'scored';
     const outside = seconds < pass.trials[0].start ? 'Collecting phase references' :
       seconds >= pass.trials.at(-1).end ? 'Scoring interval finished' : 'Between measured windows';
@@ -64,8 +67,17 @@ export function bindPassReplay(viewer) {
     el('counts').textContent = row ? 'Full window: RX1 ' + row.rx1 + ' · RX2 ' + row.rx2 +
       ' · either ' + row.union + ' · magnitude ' + row.magnitude + ' · beam ' + (scored ? row.beam : '—') +
       (scored ? ' · missed from either RX ' + row.missedByBeam : '') : '';
+    if (row?.weighted) {
+      el('counts').textContent += ' (equal weighting) · weighted beams ' + row.weighted.count +
+        ' · missed from either RX after weighting ' + row.weighted.missed;
+    }
     el('extra').textContent = total + ' additional ' + (total === 1 ? 'reply' : 'replies') + ' so far' +
       (last ? ' · latest at ' + (last.tick / radioHz).toFixed(2) + ' s' : '');
+    if (report.weightedAmplitudeRatios) {
+      const latest = restored.at(-1);
+      el('extra').textContent += ' · weighting recovered ' + restored.length + (restored.length === 1 ? ' receiver reply' : ' receiver replies') +
+        (latest ? ' · last at ' + (latest.tick / radioHz).toFixed(2) + ' s' : '');
+    }
     const events = measurements?.tracks.get(tracks.value) || [];
     const event = events.findLast(e => e.tick / radioHz <= seconds);
     const recent = events.filter(e => e.tick / radioHz > seconds - 6 && e.tick / radioHz <= seconds);
@@ -73,6 +85,12 @@ export function bindPassReplay(viewer) {
       describeWindow(windowStats(recent, {start:-Infinity, end:Infinity}, measurements.centerHz)) : '';
     el('snr').textContent = rfError || (row && measurements ? windowSnr(events, row) : '');
     el('reply').textContent = event ? describeReply(event, measurements.centerHz) : 'Waiting for a measured reply.';
+    const recentRecovery = restored.at(-1);
+    if (last?.matlabPaths && (!event || last.tick > event.tick)) {
+      el('reply').textContent = last.payload + ' · additional weighted decode · RX1:RX2 ' + last.paths.join(', ');
+    } else if (event && recentRecovery?.tick === event.tick && recentRecovery.payload === event.payload) {
+      el('reply').textContent += ' · recovered by RX1:RX2 ' + recentRecovery.paths.join(', ');
+    }
     el('stats').textContent = row && measurements ?
       describeWindow(windowStats(events, row, measurements.centerHz)) : '';
     const site = describeSite(report.site, measurements?.calibration, tracks.value, pass, event);

@@ -196,6 +196,75 @@ python3 bench/coherent/build_sparse_replay.py "$RX1" "$RX2" checked.json "$TOOLS
 python3 bench/coherent/measure_pass.py "$RX1" "$RX2" pass.json "$DEMOD" pass-rf.jsonl --carrier "$CARRIER"
 ```
 
+## AAL2814 at 08:27:27 · channel weighting
+
+In the seven recovered windows RX1 or RX2 decoded 196 distinct replies.
+Equal-weight steering returned 185, adding three and missing 14. RX2 decoded all
+14 misses, and RX1 decoded none. Six overlapped a different Mode S message decoded
+on RX1. For instance, at 67.251773 s, another DF17 began on RX1 about 68.8 µs
+into the target message. A timing-cued read of the 112 payload bits at that
+location had 0 errors on RX2, 20 on RX1 and 16 on the equal beam. Across all 14
+misses, the equal beam had at least one such error on each, while RX2 read 11
+exactly. Eight bursts passed the payload phase-quality check. Five of the eight
+were within 30° of the prediction and one differed by 142°. These observations
+support interference and unequal channel quality. The exact decoder rejection stage and the cause of each burst without
+a decoded overlap remain unresolved.
+[Per-burst diagnosis](../results/phase-tracking/082727-miss-diagnosis.csv)
+
+We held the alignment, predicted phase, preceding noise floors, gain normalization,
+decoder, message matching and bit-repair setting fixed. We decoded each entire
+guarded window again, including the original equal beam. A 4:1 amplitude preference
+for RX2 recovered 10 of 14. A 16:1 preference recovered 13, and 64:1 recovered
+14. The 64:1 output is dominated by RX2. In the collision window at 66–72 s,
+an RX2-only decode also recovered all six misses at the original and normalized
+scales. Equal weighting alone retained the three original additions in the
+16:1 and 64:1 comparisons.
+
+The replay deduplicates the equal beam and four coherent sums, with 16:1 and
+64:1 weights in each direction after noise normalization. A restored receiver
+reply must match an existing individual full-stream decode by payload and time.
+A further addition must also decode independently on the same weighted IQ in a
+4,096-sample MATLAB excerpt, with all bits matching within 20 radio ticks.
+Full-window comparisons allow 2,400 ticks for the same payload. The two
+individual streams serve as controls for the weighted score.
+
+| Scored set | Windows | Either RX | Equal beam | Receiver misses recovered | Further confirmed additions | Weighted beams | Receiver misses remaining |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| AAL2814 target windows | 7 | 196 | 185 | 14 / 14 | 1 | 200 | 0 |
+| Other windows on the same pair | 4 | 111 | 108 | 8 / 8 | 0 | 116 | 0 |
+| Seven other paired excerpts | 31 | 891 | 893 | 22 / 23 | 4 | 919 | 1 |
+
+MATLAB also matched 12 of the 14 restorations on the same weighted path.
+The further target addition at 62.2216695 s was `8DA082AC584FB3BAB490D829CBA6`.
+MATLAB decoded it on the RX2-heavy 16:1 combination and on an individual RX2
+snippet. All three original additions remain in the equal branch. On the seven
+other pairs, the one remaining miss was DAL2929 at 83.8290815 s in the December 8
+21:27:55 excerpt. One further full-window candidate lacked same-weight MATLAB
+confirmation and is excluded from the replay score.
+
+The moderate 4:1 experiment covered all 146 previously qualifying aircraft-windows
+on eight pairs. For the stronger weights, we used all 13 newly qualified windows
+plus the first and last previously qualified window per aircraft per excerpt
+where available. The table separates the development pass from other time
+windows sharing its IQ and from the other seven pairs. The original decoder
+reproduced the archived payloads and timestamps for RX1, RX2 and the equal beam.
+[Window results](../results/phase-tracking/weight-validation.csv),
+[reply identities and independent checks](../results/phase-tracking/weight-replies.csv),
+[4:1 comparison](../results/phase-tracking/weight-four-to-one.csv).
+
+To reproduce a weighted replay, use the full study produced by `track_phase.py`
+as REFERENCE, including its per-reply baseline. The stronger-weight validation
+can also run on that entire study. Repeat the first two commands with RATIO
+set to 16 and 64. Provide the recorded pass to the last command alongside its
+existing RF sidecar. It publishes updated counts and rebinds the original
+equal-weight RF observations to the augmented report.
+
+```sh
+python3 bench/coherent/check_beam_weights.py "$RX1" "$RX2" "$REFERENCE" "$DEMOD" "weight-$RATIO.json" --ratio "$RATIO"
+python3 bench/coherent/verify_beam_weights.py "$RX1" "$RX2" "$REFERENCE" "weight-$RATIO.json" "$MATLAB" "checked-$RATIO.json"
+python3 bench/coherent/merge_beam_weights.py "$REPLAY" output checked-16.json checked-64.json
+```
+
 ## Reproduce
 
 Use the two CRC-verified members ending in

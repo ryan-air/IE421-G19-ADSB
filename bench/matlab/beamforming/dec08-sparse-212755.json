@@ -1194,7 +1194,34 @@
               "alsoMagnitude": false
             }
           ],
-          "magnitude": 29
+          "magnitude": 29,
+          "weighted": {
+            "count": 30,
+            "missed": 0,
+            "restored": [
+              {
+                "tick": 1070854506,
+                "payload": "8DA0541099096BAA480487A4DFE2",
+                "rx1": false,
+                "rx2": true,
+                "equal": false,
+                "paths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabPaths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabSingles": [
+                  "rx2"
+                ],
+                "matlabEqual": false
+              }
+            ],
+            "added": [],
+            "unconfirmed": 0
+          }
         },
         {
           "start": 90,
@@ -1284,9 +1311,173 @@
               "alsoMagnitude": false
             }
           ],
-          "magnitude": 17
+          "magnitude": 17,
+          "weighted": {
+            "count": 23,
+            "missed": 0,
+            "restored": [
+              {
+                "tick": 1091400278,
+                "payload": "8DA0541058BF03854A0A170105EC",
+                "rx1": false,
+                "rx2": true,
+                "equal": false,
+                "paths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabPaths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabSingles": [
+                  "rx2"
+                ],
+                "matlabEqual": false
+              },
+              {
+                "tick": 1111467185,
+                "payload": "8DA0541099096BAA480487A4DFE2",
+                "rx1": false,
+                "rx2": true,
+                "equal": false,
+                "paths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabPaths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabSingles": [
+                  "rx2"
+                ],
+                "matlabEqual": false
+              },
+              {
+                "tick": 1123660930,
+                "payload": "8DA0541099096BAA400487CA7DEA",
+                "rx1": false,
+                "rx2": true,
+                "equal": false,
+                "paths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabPaths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabSingles": [
+                  "rx2"
+                ],
+                "matlabEqual": false
+              },
+              {
+                "tick": 1124333961,
+                "payload": "8DA05410E1170F00000000D7C0FC",
+                "rx1": false,
+                "rx2": true,
+                "equal": false,
+                "paths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabPaths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabSingles": [
+                  "rx2"
+                ],
+                "matlabEqual": false
+              },
+              {
+                "tick": 1124524994,
+                "payload": "8DA0541058BF070F2A876676DA5A",
+                "rx1": false,
+                "rx2": true,
+                "equal": false,
+                "paths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabPaths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabSingles": [
+                  "rx2"
+                ],
+                "matlabEqual": false
+              },
+              {
+                "tick": 1129805729,
+                "payload": "8DA0541058BF0384700A8C3FB46A",
+                "rx1": false,
+                "rx2": true,
+                "equal": false,
+                "paths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabPaths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabSingles": [
+                  "rx2"
+                ],
+                "matlabEqual": false
+              },
+              {
+                "tick": 1137871078,
+                "payload": "8DA05410EA48585DA15C08C184D8",
+                "rx1": false,
+                "rx2": true,
+                "equal": false,
+                "paths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabPaths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabSingles": [
+                  "rx2"
+                ],
+                "matlabEqual": false
+              },
+              {
+                "tick": 1150257435,
+                "payload": "8DA0541058BF070E9687B47291F2",
+                "rx1": false,
+                "rx2": true,
+                "equal": false,
+                "paths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabPaths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabSingles": [
+                  "rx2"
+                ],
+                "matlabEqual": false
+              }
+            ],
+            "added": [],
+            "unconfirmed": 0
+          }
         }
       ]
     }
-  }
+  },
+  "weightedAmplitudeRatios": [
+    16,
+    64
+  ]
 }

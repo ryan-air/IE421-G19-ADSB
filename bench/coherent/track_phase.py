@@ -121,7 +121,7 @@ def phase_radians(row, sample_numbers):
             np.array([f['rateRadPerSec'] for f in fits])[which] * (elapsed - which))
 
 
-def tracked_window(raw, row, delay, floors):
+def tracked_window(raw, row, delay, floors, ratio=1.):
     guard = RATE // 50
     begin, stop = row['start'] * RATE - guard, row['end'] * RATE + guard
     output = np.empty(stop - begin, dtype='<c8')
@@ -131,7 +131,7 @@ def tracked_window(raw, row, delay, floors):
         a = complex_samples(raw[0], first, last)
         b = complex_samples(raw[1], first + delay, last + delay)
         output[first-begin:last-begin] = .01 * coherent(
-            a, b, *floors, phase_radians(row, np.arange(first, last)))
+            a, b, *floors, phase_radians(row, np.arange(first, last)), ratio)
     return output, begin * 5
 
 

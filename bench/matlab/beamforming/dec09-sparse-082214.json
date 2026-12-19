@@ -327,9 +327,20 @@
               "alsoMagnitude": false
             }
           ],
-          "magnitude": 28
+          "magnitude": 28,
+          "weighted": {
+            "count": 29,
+            "missed": 0,
+            "restored": [],
+            "added": [],
+            "unconfirmed": 0
+          }
         }
       ]
     }
-  }
+  },
+  "weightedAmplitudeRatios": [
+    16,
+    64
+  ]
 }

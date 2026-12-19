@@ -1128,9 +1128,75 @@
               "alsoMagnitude": false
             }
           ],
-          "magnitude": 24
+          "magnitude": 24,
+          "weighted": {
+            "count": 29,
+            "missed": 0,
+            "restored": [
+              {
+                "tick": 1094146286,
+                "payload": "8DAB385EEA2D08A0013C08C9C698",
+                "rx1": false,
+                "rx2": true,
+                "equal": false,
+                "paths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabPaths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabSingles": [
+                  "rx2"
+                ],
+                "matlabEqual": false
+              },
+              {
+                "tick": 1130806057,
+                "payload": "8DAB385E58495753D4F9D1509719",
+                "rx1": false,
+                "rx2": true,
+                "equal": false,
+                "paths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabPaths": [
+                  "1:16",
+                  "1:64"
+                ],
+                "matlabSingles": [
+                  "rx2"
+                ],
+                "matlabEqual": false
+              }
+            ],
+            "added": [
+              {
+                "tick": 1090545885,
+                "payload": "8DAB385E5847E3CB667CAE5A1DE4",
+                "rx1": false,
+                "rx2": false,
+                "equal": false,
+                "paths": [
+                  "1:16"
+                ],
+                "matlabPaths": [
+                  "1:16"
+                ],
+                "matlabSingles": [],
+                "matlabEqual": false
+              }
+            ],
+            "unconfirmed": 0
+          }
         }
       ]
     }
-  }
+  },
+  "weightedAmplitudeRatios": [
+    16,
+    64
+  ]
 }

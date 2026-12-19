@@ -76,3 +76,25 @@ test('recovered windows match their own RX1 clips, IQ clock and exact gain/loss 
     }
   }
 });
+
+test('weighted AAL2814 replay counts receiver recoveries separately from new replies', async () => {
+  const url = new URL('../matlab/beamforming/dec09-sparse-082727.json', import.meta.url);
+  const {tracks} = JSON.parse(await readFile(url));
+  const pass = tracks.A082AC;
+  assert.equal(pass.trials.reduce((n,r) => n + r.weighted.count, 0), 200);
+  assert.equal(pass.trials.reduce((n,r) => n + r.weighted.missed, 0), 0);
+  const added = pass.trials.flatMap(r => r.weighted.added);
+  assert.equal(added.length, 1);
+  assert.ok(added.every(e => e.matlabPaths.length && !e.rx1 && !e.rx2 && !e.equal));
+  assert.equal(passAtTime(pass, 96).total, 4);
+  assert.equal(passAtTime(pass, 96).restored.length, 14);
+  for (const row of pass.trials) {
+    assert.equal(row.weighted.count, row.beam + row.weighted.restored.length + row.weighted.added.length);
+    assert.equal(row.weighted.missed, row.missedByBeam - row.weighted.restored.length);
+    for (const e of row.weighted.restored) {
+      assert.ok(e.rx2 && !e.equal && e.paths.length);
+      assert.ok(!passAtTime(pass, (e.tick-1)/12e6).restored.includes(e));
+      assert.ok(passAtTime(pass, e.tick/12e6).restored.includes(e));
+    }
+  }
+});

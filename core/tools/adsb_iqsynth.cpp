@@ -219,7 +219,7 @@ bool read_scenario(const std::string& path, const adsb::sim::SynthConfig& syn, a
     }
     frame.icao = tx.icao = (std::uint32_t{frame.bytes[1]} << 16) | (std::uint32_t{frame.bytes[2]} << 8) | frame.bytes[3];
     if (tx.icao == 0) return fail("ICAO address must be nonzero");
-    const auto [it, inserted] = by_icao.try_emplace(tx.icao, transmitters.size(), frame.tx_ns);
+    const auto [it, inserted] = by_icao.try_emplace(tx.icao, TransmitterState{transmitters.size(), frame.tx_ns});
     if (inserted) {
       transmitters.push_back(tx);
       adsb::sim::AircraftInfo aircraft;

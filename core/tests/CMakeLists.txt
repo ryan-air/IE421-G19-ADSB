@@ -30,6 +30,7 @@ set(ADSB_TEST_SOURCES
   test_demod.cpp
   test_mode_ac.cpp
   test_carrier.cpp
+  test_crc_erasure.cpp
   test_iq_source.cpp
   test_rtl_source.cpp
 )

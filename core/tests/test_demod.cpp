@@ -731,7 +731,9 @@ TEST(Demod, WiderConfidencePoolRecoversKnownFramesWithoutChangingTheBaseline) {
   EXPECT_EQ(wider.ap, baseline.ap);
   EXPECT_EQ(wider.marked, wider.flipped);
   EXPECT_EQ(wider.bad_bit, 0u);
-  for (const auto& [hex, pos] : baseline.frames) {
+  for (const auto& expected : baseline.frames) {
+    const auto hex = expected.first;
+    const auto pos = expected.second;
     EXPECT_TRUE(std::any_of(wider.frames.begin(), wider.frames.end(), [&](const auto& frame) {
       return frame.first == hex && std::fabs(frame.second - pos) < 0.5;
     }));

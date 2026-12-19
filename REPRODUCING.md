@@ -25,6 +25,7 @@ Paths are relative to the repository root unless a command first changes directo
     - [December 9 skyline pilot](#december-9-skyline-pilot)
     - [RF evidence for the skyline demo](#rf-evidence-for-the-skyline-demo)
     - [Experimental Kalman position and repair studies](#experimental-kalman-position-and-repair-studies)
+    - [Interference cancellation on real IQ](#interference-cancellation-on-real-iq)
 13. [Microbenchmarks](#microbenchmarks)
 14. [Benchmark-host suite](#benchmark-host-suite)
 15. [What needs hardware](#what-needs-hardware)
@@ -553,6 +554,7 @@ scripts/check-iq.sh build/release /tmp/readsb/readsb       # generator, scored w
 scripts/check-demod.sh build/release /tmp/readsb/readsb    # our demodulator (readsb optional)
 scripts/check-iq-live.sh build/release                     # adsb-live --iq
 scripts/check-carrier.sh build/release                     # transponder frequency method
+scripts/check-sic.sh build/release                         # offline interference cancellation
 ```
 
 `check-iq.sh` needs readsb. `check-demod.sh` without readsb runs only the absolute checks. A 2.4 MS/s `cu8` recording is 4.8 MB per second (a 30 s scene is about 144 MB).
@@ -971,6 +973,26 @@ deterministic calibration and decoding comparisons, noise controls, angular
 projection tests, and a short-real-capture replay. Its combined Beast output
 contains DF17 candidates. The JSON report keeps each channel and beam separate
 for corroboration and exact-payload scoring.
+
+### Interference cancellation on real IQ
+
+`adsb-sic` ([method and results](core/README.md#interference-cancellation-offline-adsb-sic)) on the first minute of the November 30 recording, then the planted-reply test on its first 15 s. From `core/`, with the recording in `../prof_data/` (not in Git):
+
+```bash
+REC=../prof_data/rx2_20261130_192146.sc16
+head -c 576000000 "$REC" | build/release/tools/adsb-sic - --format sc16q11 --erasures \
+  --primary m1.pass1.beast --additions m1.added.beast
+head -c 144000000 "$REC" > m15s.sc16
+build/release/tools/adsb-sic m15s.sc16 --format sc16q11 --donor-csv donors.csv
+for db in 3 6 10 15; do
+  python3 scripts/sic-plant.py plant m15s.sc16 sc16q11 donors.csv $db planted.sc16 planted.csv
+  build/release/tools/adsb-demod planted.sc16 --format sc16q11 --rate 2400000 --beast base.beast
+  build/release/tools/adsb-sic planted.sc16 --format sc16q11 --beast sic.beast
+  python3 scripts/sic-plant.py score planted.csv base.beast sic.beast
+done
+```
+
+Measured on an M2 laptop: minute 1 adds 83 frames (84 with `--erasures`, 3 of them solved from the CRC) to 26,079, in 14 s. Planted replies recovered of 475: 59 / 214 / 62 / 0 at 3 / 6 / 10 / 15 dB below their donors, none by `adsb-demod`. Planted replies use addresses `F000xx`, which `--erasures` accepts only when given with `--known` (`tail -n +2 planted.csv | cut -d, -f1 > known.txt`): then 63 / 221 / 63 / 0. `--donor-csv` also reports each donor's carrier fit and how far it was cancelled.
 
 ### Experimental Kalman position and repair studies
 

@@ -65,3 +65,7 @@ adsb_apply_compiler_options(adsb-demod)
 add_executable(adsb-carrier adsb_carrier.cpp)
 target_link_libraries(adsb-carrier PRIVATE adsb::core)
 adsb_apply_compiler_options(adsb-carrier)
+
+add_executable(adsb-sic adsb_sic.cpp)
+target_link_libraries(adsb-sic PRIVATE adsb::core)
+adsb_apply_compiler_options(adsb-sic)

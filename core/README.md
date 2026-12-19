@@ -219,6 +219,7 @@ Open model extensions include aircraft attitude, antenna diversity, measured pat
 | `build/<preset>/tools/adsb-synth` | Generate synthetic traffic: `.adsbrec`, plus optional raw Beast stream and ground-truth CSV; `--lines 2` for two receivers, `--outage L:FROM:TO` to unplug one |
 | `build/<preset>/tools/adsb-iqsynth` | Synthetic 1090 MHz IQ recordings with per-message truth (SigMF): see *Synthetic IQ* above |
 | `build/<preset>/tools/adsb-demod` | Demodulate an IQ recording (SigMF, raw file or stdin) into Mode S frames, as Beast binary or text: see *Demodulator* above |
+| `build/<preset>/tools/adsb-sic` | Offline interference cancellation: subtract decoded replies, demodulate the rest: see *Interference cancellation* below |
 | `build/<preset>/tools/adsb-replay` | Replay a recording through decode + track state: counters, output hash, optional pipeline latency; `--arbitrate` merges A/B lines first |
 | `build/<preset>/tools/adsb-live` | Run the pipeline on a live readsb feed (ingest → track state, optional recording, optional `--publish` to the feed), with receive → state latency and the overload counters (`--overload`, `--max-queue`); or on IQ samples through our demodulator (`--iq`: see *IQ into the live pipeline*); two receivers with `--b-port` or `--iq-b` (see *A/B line arbitration*) |
 | `build/<preset>/tools/adsb-shm-cli` | Subscribe on the same host through the shared-memory ring (`--name /adsb-feed`): joins, recovers from laps and restarts, reports publish → applied latency and the book digest. Publish with `--shm NAME` on `adsb-live` or `adsb-publish` |
@@ -444,6 +445,41 @@ Every matched start is within 0.21 samples (0.09 µs) of the truth at 2.4 MS/s. 
 Speed (one thread, M2 laptop, main and this version alternately, 5 rounds, medians; this laptop is slower today than in the table above): 150 aircraft, 40 s, Mode S only: main 10.44, Mode A/C off 10.43, on 11.65 ns/sample (+12%); the same with 10 Mode A/C replies per aircraft per second (54,346 replies): main 11.68, off 11.69, on 14.17 (+21%; the Mode S scan also costs more on that file, with Mode A/C on or off, as it examines the reply pulses as preambles).
 
 The Mode A/C results above use generated replies. The [real IQ comparison](../REPRODUCING.md#november-30-real-iq-results) covers Mode S. Mode A/C replies are demodulated and counted as `mode_ac`. They carry no aircraft address for the track engine.
+
+### Interference cancellation (offline, `adsb-sic`)
+
+`adsb-sic` tests successive interference cancellation (SIC): a decoded reply is rebuilt and subtracted from the complex samples, and a second demodulator reads what is left. It runs on recordings, beside the normal demodulator; nothing in the live path changes.
+
+```bash
+build/release/tools/adsb-sic REC.sc16 --format sc16q11 --rate 2400000 \
+  --primary pass1.beast --additions added.beast --beast merged.beast
+```
+
+- **Pass 1** is `adsb-demod` with the same settings (with `--no-cancel` its output is byte for byte `adsb-demod`'s, and pass 2 adds nothing: the control).
+- **Donor model.** Every decoded frame is subtracted: carrier frequency from the carrier estimator, the ideal pulse train for its bits integrated over each sample, and a 5-tap complex filter fitted by least squares (amplitude, phase, fractional timing, receiver filter), refitted twice with Huber weights. `--modeac` also decodes and cancels Mode A/C replies. `--seg-us` adds a slowly varying gain; it absorbs part of a hidden reply, so it is off.
+- **Pass 2** demodulates the residual. Its frames that pass 1 did not report (same bytes within 200 µs) are the additions.
+- **`--erasures`** (optional) searches under each cancelled Mode S reply for a hidden DF17: half-chips the donor's leftover could swamp are erased, their bits solved from the CRC ([`crc_erasure.hpp`](include/adsb/modes/crc_erasure.hpp)), at most 12 per frame, and a frame is kept only for an address already seen in clean pass-1 DF17/18 frames. The cap matters more than the address rule: with up to 20 erased bits, 143 of 149 solutions on 15 s of real IQ had unknown addresses (junk the rule removed); with 12, the remaining 12 parity checks reject almost all junk themselves (0 unknown on the same 15 s; on a synthetic scene the rule set aside 7 solutions, all real aircraft). On real IQ the search adds little (3 frames in minute 1): see below.
+
+| Input | adsb-demod | adsb-sic |
+|---|---:|---:|
+| Synthetic, 400 aircraft, 10 s, cs16 (truth) | 14,399 matched, 48 false | 15,612 matched (+8.4%), 51 false, 0 false DF17 |
+| Synthetic, collided replies at 15–20 dB | 12.9% decoded | 43.4% |
+| Real, November 30, minute 1 | 26,079 frames | +83 (0.3%; +84 with `--erasures`) |
+
+Replies planted under decoded DF17s of the real recording ([`sic-plant.py`](scripts/sic-plant.py): 475 ideal DF17s 8–100 µs into donors of ≥ 25 dB, each a fixed level below its donor):
+
+| Planted reply below its donor | adsb-demod | adsb-sic | `--erasures` (planted addresses given with `--known`) | with `--seg-us 8` |
+|---|---:|---:|---:|---:|
+| 3 dB | 0 | 59 | 63 | 25 |
+| 6 dB | 0 | 214 (45%) | 221 | 96 |
+| 10 dB | 0 | 62 | 63 | 28 |
+| 15 dB | 0 | 0 | 0 | 1 |
+
+In an earlier run with a different random placement, the same kind of replies planted 400 µs after their donors, in clear air, decoded 83% of the time, so the losses come from the donor, not the planted replies. On a synthetic scene, 6 dB below gives 77% (`check-sic.sh`).
+
+**Why the real gain is small.** Subtraction removes a median 9 dB of a real donor (all donors, many weak), about 13 dB of donors at ≥ 25 dB and at most about 20 dB, whatever the model (5 to 50 taps, a learned shape per pulse phase): measured on strong DF17s of the recording, each pulse's amplitude varies by 8–10% and its phase by 0.05–0.1 rad, independently from pulse to pulse (lag-1 correlation about 0). The generator's pulses do not vary, so synthetic scenes cancel further. A reply 10 dB below its donor is then only about 3 dB above the donor's leftover, which reaches nearly every half-chip (1.2 samples each at 2.4 MS/s), so erasing the affected bits leaves few clean ones. Cancelling the decoded Mode A/C replies (3,609 in 15 s) changed the Mode S additions from 11 to 12: the replies that hide Mode S frames there are mostly ones nobody can decode (135,359 garbled Mode A/C framing pairs in the same 15 s).
+
+[`scripts/check-sic.sh`](scripts/check-sic.sh) (CI job `iq`, 9 checks): the control equals `adsb-demod` (cs16 and cu8); cancellation adds ≥ 4% matched messages with ≤ 3 more false decodes and no false DF17; `--erasures` adds no false DF17 and finds frames at 6 MS/s too; planted replies 6 dB down: `adsb-demod` ≤ 1%, `adsb-sic` ≥ 60%; `--modeac` cancels Mode A/C donors; out-of-range options are refused.
 
 ### IQ into the live pipeline (README_UPDATES.md §5.1)
 

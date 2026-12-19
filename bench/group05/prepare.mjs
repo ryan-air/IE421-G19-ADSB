@@ -234,6 +234,7 @@ index = replaceOnce(index, '        </select>\n    </div>',
     </div>
     </div>
     </div>`);
+index = replaceOnce(index, 'id="typeFilterSelect" multiple size="6"', 'id="typeFilterSelect" multiple size="7"');
 index = replaceOnce(index, '<option value="Military">Military</option>',
   '<option value="Military">Military</option>\n            <option>Unknown</option>');
 index = replaceOnce(index, '<script src="config-fetch.js"></script>',

@@ -143,6 +143,21 @@ channels belong to one Pluto+. The optional `--beam-site SURVEY.json` argument
 to `prepare.mjs` enables geometry for a documented installation.
 [Measurement method, results and survey fields](../coherent/TRACK_PASS.md#per-reply-rf-evidence)
 
+## Aircraft type filter
+
+Open **Settings → Aircraft Type Filter** to see the number of aircraft in
+each available category. Check one or more categories to show their tracks,
+prediction cones, forecasts and conflicts. **Show All** or clearing the
+last check restores every track. Counts include the controlled conflict
+pair when enabled. A checked category stays listed at zero while its
+aircraft are absent, including during a replay seek.
+
+An exact type recognized by Group 05 takes priority. Otherwise the filter
+uses the transmitted ADS-B category, including small, large, high-vortex
+large, heavy and high performance. These classes alone cannot establish
+jet propulsion or military use. **Unknown** covers tracks with neither a
+recognized type nor a supported broadcast category.
+
 ## Kalman forecast comparison
 
 Kalman forecasts run by default, including while the panel is collapsed.
@@ -244,8 +259,8 @@ JSON object of uppercase ICAO address to type designator, such as
 `{"A0481C":"B738"}`. Keep registry data outside this checkout. The pinned
 [tar1090 registry](../../REPRODUCING.md#atsc-receiver-calibration) provides
 those fields. Group 05's existing table maps known designators to its
-original categories. Unmapped types can fall back to broadcast light or
-rotary-wing categories, or remain Unknown.
+original categories. The [aircraft type filter](#aircraft-type-filter)
+also works without a lookup file.
 
 For the recorded demo, open
 `http://127.0.0.1:8001/?replay=1&conflict=1` while replay runs. The checkbox
@@ -285,9 +300,8 @@ only to the Group 09 gateway.
   kinematics suppress the cone and conflict inputs for that track. The
   original renderer plots both pressure and GNSS altitude as height after
   converting feet to metres. Preserve the source reference for interpretation.
-- The aircraft filter uses the exact type lookup where available, then the
-  two unambiguous Group 05 label fallbacks described above. Unknown is
-  separately selectable.
+- The aircraft filter applies immediately, even on a paused replay.
+  Only pairs of visible aircraft contribute to the conflict list and lines.
 - The existing feed client applies snapshots and track deletes, and the
   adapter removes expired or evicted entities and cones. Feed status is
   displayed in the GUI. Group 05's optional anomaly service and simulation

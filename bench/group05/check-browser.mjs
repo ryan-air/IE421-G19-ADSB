@@ -61,18 +61,18 @@ try {
   publisher = spawn(tools + (mode === 'live' ? '/adsb-live' : '/adsb-publish'), mode === 'live'
     ? ['--iq', file, '--publish', '127.0.0.1:41900', '--receiver', '41.88,-87.63']
     : [file, '--feed', '127.0.0.1:41900', '--bind', '127.0.0.1', '--speed', mode === 'coherent' ? '0.2' : '0.7'], {stdio: 'inherit'});
-  await page.waitForFunction(() => aircraftEntities.size >= 3);
-  const initial = await page.evaluate(() => {
+  const firstTrack = await page.waitForFunction(mode => {
+    if (aircraftEntities.size < 3) return false;
     const a = aircraftStates.find(a => a.gs > 0 && a.flight);
-    if (!a) return null;
-    return {hex:a.hex, eventNs:a.eventNs, lat:a.lat, lon:a.lon};
-  });
+    if (!a && mode !== 'coherent') return false;
+    return {initial: a ? {hex:a.hex, eventNs:a.eventNs, lat:a.lat, lon:a.lon} : null};
+  }, mode);
+  const {initial} = await firstTrack.jsonValue();
   if (mode !== 'coherent') {
-    assert.ok(initial);
     await page.waitForFunction(initial => {
-    const a = aircraftStates.find(a => a.hex === initial.hex);
-    return a && BigInt(a.eventNs) > BigInt(initial.eventNs)
-      && (a.lat !== initial.lat || a.lon !== initial.lon);
+      const a = aircraftStates.find(a => a.hex === initial.hex);
+      return a && BigInt(a.eventNs) > BigInt(initial.eventNs)
+        && (a.lat !== initial.lat || a.lon !== initial.lon);
     }, initial);
   }
   const snapshot = await page.evaluate(() => {
@@ -91,20 +91,28 @@ try {
     for (let j=0;j<3;j++) assert.ok(Math.abs(row.expected[j]-row.rendered[j])<0.001);
   }
   if (mode === 'replay') {
+    await settings.click();
     await page.waitForFunction(() => new Set(aircraftStates.map(classOf)).size >= 2
       && aircraftStates.some(a => classOf(a) !== 'Unknown'));
     const filterResult = await page.evaluate(() => {
       const chosen = classOf(aircraftStates.find(a => classOf(a) !== 'Unknown'));
-      const select = (value) => {
-        for (const option of typeFilterSelect.options) option.selected = option.value === value;
-        typeFilterSelect.dispatchEvent(new Event('change'));
-        return [...aircraftEntities].filter(([, entity]) => entity.show).map(([hex]) => hex).sort();
-      };
-      const visible = select(chosen);
+      const filter = document.getElementById('aircraft-filter');
+      const visibleIds = () => [...aircraftEntities].filter(([, entity]) => entity.show).map(([hex]) => hex).sort();
+      const inputs = [...filter.querySelectorAll('input')];
+      inputs.find(input => input.value === chosen).click();
+      const visible = visibleIds();
       const expected = aircraftStates.filter(a => classOf(a) === chosen).map(a => a.hex).sort();
-      return {chosen, visible, expected, restored: select('Show All').length, total: aircraftEntities.size};
+      const forecasts = [...document.getElementById('kalman-aircraft').options].slice(2).map(o => o.value).sort();
+      const conesMatch = aircraftStates.every(a => {
+        const cone = coneEntities.get(a.hex + '_cone');
+        return !cone || cone.show === visible.includes(a.hex);
+      });
+      filter.querySelector('button').click();
+      return {chosen, visible, expected, forecasts, conesMatch, restored: visibleIds().length, total: aircraftEntities.size};
     });
     assert.deepEqual(filterResult.visible, filterResult.expected);
+    assert.deepEqual(filterResult.forecasts, filterResult.expected);
+    assert.ok(filterResult.conesMatch);
     assert.ok(filterResult.visible.length > 0 && filterResult.visible.length < filterResult.total);
     assert.equal(filterResult.restored, filterResult.total);
     console.log(JSON.stringify({filterResult}));
@@ -112,6 +120,22 @@ try {
     await demo.check();
     await page.waitForFunction(() => document.querySelector('#collisionBox').textContent.includes('DEMO 101'));
     assert.match(await page.locator('#collisionBox').innerText(), /0\.00 NM/);
+    const filter = page.locator('#aircraft-filter');
+    await filter.locator('label:visible input:not([value="Small Jet"])').first().check();
+    // Check synchronously so a later feed render can't mask stale conflicts.
+    const conflictFilter = await filter.evaluate(panel => {
+      const smallJet = panel.querySelector('input[value="Small Jet"]');
+      const demoShown = () => document.getElementById('collisionBox').textContent.includes('DEMO 101');
+      smallJet.click();
+      const combined = demoShown() && panel.querySelectorAll('input:checked').length === 2;
+      smallJet.click();
+      const hidden = !demoShown() && !aircraftEntities.get('demo-1').show && !coneEntities.get('demo-1_cone').show;
+      return {hidden, combined};
+    });
+    assert.deepEqual(conflictFilter, {hidden: true, combined: true});
+    await filter.getByRole('button', {name: 'Show All'}).click();
+    await settings.click();
+    assert.match(await page.locator('#collisionBox').innerText(), /DEMO 101/);
     const selectionErrors = await page.evaluate(() => {
       const plane = aircraftEntities.get('demo-1'), cone = coneEntities.get('demo-1_cone');
       const time = viewer.clock.currentTime;

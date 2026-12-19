@@ -28,12 +28,23 @@ export function steeringLabel(row, seconds) {
   return 'Phase tracking · RX2 ' + degrees + '° · updated each second' + source;
 }
 
-export function bindPassReplay(viewer) {
+export function bindPassReplay(viewer, matchesTrack = () => true) {
   const el = name => document.getElementById('beam-replay-' + name);
   const panel = el('panel'), toggle = el('toggle'), details = el('details'), tracks = el('track');
   let report, measurements, rfError, entity, rayEvent, rays = [], seconds = 0, generation = 0;
   let selectedAircraft;
   const position = ([,lat,lon,feet]) => Cesium.Cartesian3.fromDegrees(lon, lat, feet * .3048);
+
+  // A type change must also hide the measured track while playback is paused.
+  let recentFix = false;
+  function updateVisibility() {
+    if (!entity) return;
+    const visible = matchesTrack(tracks.value);
+    entity.show = visible && recentFix;
+    for (const ray of rays) ray.show = visible;
+    if (!entity.show && viewer.selectedEntity === entity) viewer.selectedEntity = undefined;
+    if (!entity.show && viewer.trackedEntity === entity) viewer.trackedEntity = undefined;
+  }
 
   function removeEntity() {
     for (const ray of rays) viewer.entities.remove(ray);
@@ -111,8 +122,9 @@ export function bindPassReplay(viewer) {
       });
     }
     const fix = fixes.at(-1);
-    entity.show = Boolean(fix && seconds - fix[0] <= 15);
-    if (entity.show) {
+    recentFix = Boolean(fix && seconds - fix[0] <= 15);
+    updateVisibility();
+    if (recentFix) {
       entity.position = position(fix);
       entity.polyline.positions = fixes.map(position);
       entity.point.color = !scored ? Cesium.Color.LIGHTGRAY :
@@ -197,4 +209,5 @@ export function bindPassReplay(viewer) {
   toggle.onchange = () => { draw(); locate(); };
   tracks.onchange = () => { removeEntity(); draw(); locate(); };
   el('locate').onclick = locate;
+  return updateVisibility;
 }

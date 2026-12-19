@@ -24,11 +24,13 @@
 // Clipped samples (|I| or |Q| >= 0.99 of full scale) are left out of the fit.
 //
 // On the professor's November 30 recording the subtraction removes about
-// 13 dB of strong replies (25 dB SNR and up) and at most about 20 dB: real
-// transponder pulses jitter in amplitude (8-10 %) and phase (0.05-0.1 rad)
-// from pulse to pulse, which no linear model of the reply can follow. The
-// slowly varying gain absorbs part of a hidden reply, so it is off by
-// default.
+// 13 dB of strong replies (25 dB SNR and up) and at most about 20 dB. Real
+// transponder pulses jitter from pulse to pulse, about 6 % in amplitude and
+// 0.06 rad in phase (strong isolated DF17s, at most 3 per aircraft, Nov 30
+// and Dec 14), which no linear model of the reply can follow: that alone
+// leaves about -21 dB, close to the best cases. Why typical strong replies
+// stop near 13 dB is not established. The slowly varying gain absorbs part
+// of a hidden reply, so it is off by default.
 //
 // --erasures adds a search under each cancelled Mode S donor for a hidden
 // DF17 whose half-chips the donor's leftover could swamp: those bits are

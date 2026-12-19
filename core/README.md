@@ -582,6 +582,21 @@ core/build/release/tools/adsb-carrier capture.cu8 --format cu8 --rate 2.4e6 --re
 python3 core/scripts/carrier-study.py messages.csv --rx-drift 10 --types data/aircraft-types-by-hex.json --aircraft-out aircraft.csv
 ```
 
+### Carrier-aided detection (experiment, `adsb-coherent`)
+
+An offline test of the professor's "GNSS-like" idea: a transponder's carrier is stable, and the first 32 bits of its DF17 and DF11 replies (format, CA, address) are fixed, so a reply can be detected and its bits decided coherently against that aircraft's carrier instead of by comparing magnitudes. `adsb-coherent` runs the normal demodulator (pass 1, identical to `adsb-demod`), estimates each aircraft's carrier from its clean DF17/DF11 frames (`CarrierEstimator`, median of the nearest estimates in time), then (pass 2) takes loose magnitude-preamble candidates, correlates preamble + header coherently at each nearby aircraft's carrier, decides every bit as `Re(e^-jφ (first half − second half))` with the phase from the header fit (then re-fits phase and frequency from all decided pulses) and accepts only CRC-checked frames of that aircraft. Levels: 0 strict (all bits from the signal; DF17 syndrome 0; DF11 only with an interrogator code the aircraft used twice in pass 1), 1 strict + up to 2 Chase flips among the 6 least reliable bits, 2 header forced to the aircraft's, 3 = 2 + Chase. `--control` searches with unused addresses (every acceptance is false), `--plant` plants ideal DF17s in clear air. Not integrated into the live demodulator.
+
+Measured (laptop, loaded; 2026-12-19):
+
+| Input | Pass 1 | + level 0 | + level ≤ 1 | + level ≤ 2 | False |
+|---|---|---|---|---|---|
+| Synthetic busy (300 aircraft, 10 s, cs16, seed 11), truth matches | 11,673 | 11,981 (+2.6%) | 12,253 (+5.0%) | 12,268 (+5.1%) | 32 → 32 at levels 0–2 (34 at 3) |
+| Synthetic weak (same, noise figure 15 dB) | 7,608 | 7,988 (+5.0%) | 8,947 (+17.6%) | 9,004 (+18.3%) | 71 → 71 at levels 0–2 (72 at 3) |
+| Real, Nov 30, first minute (frames) | 26,079 | +1,967 (DF17 849, DF11 1,118) | +4,930 | +5,293 | control: 0 / 0 / 1 / 7 false at levels 0 / 1 / 2 / 3 |
+| Real, Dec 14 rx1, first minute | 24,307 | +962 | +2,381 | +2,528 | |
+
+`adsb-demod --weak-bits 2` on the weak scene gives 7,962, so level 1 is not just the extra flip. Synthetic control (`--control`, weak scene): 0 false at levels 0–2, 1 at level 3 (≈ 2^-24 × Chase trials × 755 k tries, as expected). Nov 30 altitude check: of the level ≤ 2 DF17 additions with a pass-1 DF17 altitude of the same aircraft within 30 s, 637 of 642 are within 500 ft and none beyond 2,000 ft. Dec 14: an rx1 addition is confirmed when rx2 (separate channel, same clock) or the RTL-SDR has the same bytes within 50 µs: against rx2's own pass 1 + pass 2, level 0 447 of 962 (46%), level 1 478 of 1,419 (34%); against plain `adsb-demod` on rx2/RTL, 307 of 962 (32%). For scale, rx1's own pass-1 frames are confirmed by plain rx2 decoding 72% overall but only 14% in the weakest Beast signal band (0–15) and 57% in the next (16–31), so unconfirmed additions are consistent with weak real replies; the controls bound false accepts at levels 0–1 to about zero. Planted ideal DF17s in clear air on Nov 30 (300 per level, carrier = the aircraft's estimate, `--plant-search`): 50% recovery at a per-sample SNR of 12.2 dB for pass 1, 11.7 dB with level 0, 10.5 dB with level 1, 10.4 dB with level 2, 9.7 dB with level 3: a gain of about 0.5 / 1.7 / 1.8 / 2.5 dB (planted frames are ideal pulses at the exact estimated carrier: optimistic). Speed: pass 2 took 100–117 s per minute of real IQ on 8 threads (not A/B measured; laptop load average 10–30), so it is offline only.
+
 ### A/B line arbitration (Workstream B, README_UPDATES.md §6)
 
 Two receivers at one site hear the same transmissions but lose different ones. Like a feed handler with an exchange's A and B feeds, the [`Arbiter`](include/adsb/ingest/arbiter.hpp) forwards the first copy of every frame and drops the later ones, so the output is the union of the lines, and each frame is as early as the faster line delivered it. ADS-B has no sequence numbers: a frame is its payload (56 or 112 bits) inside a window. Identical payloads legitimately repeat no sooner than about 400 ms (velocity, identification, DF11), and a dropped repeat would carry nothing new anyway.

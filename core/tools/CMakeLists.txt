@@ -69,3 +69,7 @@ adsb_apply_compiler_options(adsb-carrier)
 add_executable(adsb-sic adsb_sic.cpp)
 target_link_libraries(adsb-sic PRIVATE adsb::core)
 adsb_apply_compiler_options(adsb-sic)
+
+add_executable(adsb-coherent adsb_coherent.cpp)
+target_link_libraries(adsb-coherent PRIVATE adsb::core)
+adsb_apply_compiler_options(adsb-coherent)

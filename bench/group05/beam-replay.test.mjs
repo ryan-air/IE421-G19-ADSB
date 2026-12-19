@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {firstSampleSeconds, matchBeamSample} from './dashboard-replay.cjs';
 import {repliesThrough} from '../matlab/beamforming/replay-rf.mjs';
-import {passAtTime} from '../matlab/beamforming/pass-replay.mjs';
+import {passAtTime, steeringLabel} from '../matlab/beamforming/pass-replay.mjs';
 
 test('offer paired measurements only on the exact RX1 replay and align its first radio tick', async t => {
   const file = new URL('../coherent/dec09-later-rx1.adsbrec', import.meta.url);
@@ -29,7 +29,21 @@ test('show fixes and additional replies only when their recorded times have pass
   assert.equal(passAtTime(pass, 30).row.start, 30);
   assert.equal(passAtTime(pass, 96).row, undefined);
   assert.equal(passAtTime(pass, 96).total, 6);
-  assert.equal(passAtTime(report.tracks.A082AC, 30).row.status, 'insufficient phase calibration');
+  for (const id of ['A082AC', 'A50192']) {
+    const rows = report.tracks[id].trials;
+    assert.equal(rows.length, 12);
+    for (const row of rows) {
+      assert.equal(row.fixedStatus, 'insufficient phase calibration');
+      assert.equal(row.status, 'scored');
+      assert.equal(row.beam, row.union - row.missedByBeam + row.additions.length);
+      for (let i = 0; i < 6; i++) {
+        const second = row.start + i;
+        assert.equal(row.phaseFits[i].second, second);
+        assert.match(steeringLabel(row, second + .5), /Phase tracking · RX2 -?\d+°/);
+      }
+    }
+  }
+  assert.match(steeringLabel(pass.trials[0], 24), /Fixed RX2 phase/);
 });
 
 test('replay includes only this aircraft’s elapsed replies, including ties at the cursor', () => {

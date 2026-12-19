@@ -28,7 +28,7 @@ control decoded 161, 69 and 32 target replies respectively, compared with
 fixed phase over six seconds. These original results use one excerpt and overlapping
 calibration periods. The 25 scored track-windows are not independent passes.
 
-## Follow-up passes
+## Fixed-phase follow-up passes
 
 The same executable, track selection, prior-phase gate, matching tolerance and
 six-second scoring windows were used for all three new excerpts. All selected
@@ -70,6 +70,65 @@ hashes matched both archive byte ranges. Only runs matching the source byte-rang
 to the comparison. The per-excerpt reports include the sample
 hashes, the executable hash, timestamped additional payloads and cross-checks.
 Trial times and map fixes in each report are relative to that excerpt.
+
+## One-second phase tracking
+
+The replay now uses phase tracking for AAL2814 (A082AC) and RPA4543 (A50192) in the
+08:25:43 excerpt. ENY3429 retains its measured fixed-phase result. On the two
+tracked aircraft, all 24 original receiver-union counts, twelve-second pilot counts
+and phase concentrations repeated on the archived samples. The table above records
+the earlier fixed-phase experiment.
+
+At each integer second, fit a straight line to the unwrapped RX2-minus-RX1 phases
+of usable shared replies from that aircraft in the preceding three seconds. Exclude
+the final millisecond before the boundary. Require at least three accepted pilots
+and raw circular concentration of at least 0.6. Apply the predicted rotation at
+each IQ sample for the next second. The alignment, channel noise scaling and C++
+decoder settings are the same as the fixed-phase study. Report a six-second score
+only when all six predictions qualify. The six fits in each replay row give the phase
+at each second boundary in radians and its slope in radians per second.
+
+| Aircraft | Replay windows scored | RX1 | RX2 | Either RX | Tracked beam | New over either | Missed from either |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| AAL2814 | 12/12 | 366 | 348 | 376 | 378 | 4 | 2 |
+| RPA4543 | 12/12 | 359 | 359 | 376 | 383 | 11 | 4 |
+
+We also applied the same rule to the three adjacent paired members in the local
+December 9 archive, restarting calibration at each member boundary. Across all
+four 104.167-second excerpts, AAL2814 qualified in 28 of 48 windows and added
+15 replies while missing 10. RPA4543 qualified in 33 of 48 and added 17 while
+missing 26. RX1 plus RX2 contained 1,897 distinct replies in qualifying windows.
+Keeping all three paths recovered 1,929. These excerpts follow the same two
+aircraft in one session. The additional excerpts provide a check beyond the
+replay interval used to explore the three-second predictor.
+
+MATLAB independently decoded the exact payload and time of all 15 replay additions
+on the combined IQ. It also decoded three of the RPA4543 additions on individual
+IQ snippets. Across all four excerpts, MATLAB confirmed 31 of 32 additions on the
+combined IQ. Six of the 32 decoded on individual MATLAB snippets. The C++ decoder
+recovered none on the noise-scaled single-channel windows. The
+[candidate checks](../results/phase-tracking/candidate-checks.csv) list each result.
+
+[Window counts](../results/phase-tracking/windows.csv) include skipped intervals.
+[Reply differences](../results/phase-tracking/reply-differences.csv) identify each
+differing full-stream decode by exact DF17 payload and 12 MHz tick from the start
+of its excerpt. A one denotes recovery on that path. The two single channels are
+matched within 20 ticks, and comparison to the beam allows 2,400 ticks (200 µs)
+for the same payload. [Input hashes and alignment](../results/phase-tracking/inputs.csv)
+identify the four pairs and the decoder.
+
+To reproduce the replay update, first run the fixed-phase and independent check
+commands below to obtain the original report. Then run the following with the
+08:25:43 IQ pair and the release decoder. Use the resulting checked report as
+input to the RF measurement command below. For the other excerpts, omit
+`--reference` and `--replay-output` and run the same candidate cross-check on the
+tracking output.
+
+```sh
+python3 bench/coherent/track_phase.py "$RX1" "$RX2" "$DEMOD" tracked.json \
+  --capture '2026-12-09T082543' --reference fixed-checked.json --replay-output merged.json
+python3 bench/coherent/check_track_pass.py "$RX1" "$RX2" merged.json checked.json "$MATLAB" "$DEMOD"
+```
 
 ## Reproduce
 
@@ -127,7 +186,7 @@ can include multipath and hardware phase. Absolute beam azimuth is uncalibrated.
 
 ## Per-reply RF evidence
 
-The December 9 08:25:43 replay includes 1,131 DF17 events across the three
+The updated December 9 08:25:43 replay includes 1,146 DF17 events across the three
 aircraft during seconds 24–96. Each event carries the full payload, 12 MHz
 RX1-aligned radio tick, individual decoding channels or beam-addition label,
 three SNR estimates in dB, and the quality-gated RX2-minus-RX1 phase.
@@ -190,7 +249,7 @@ second's reference on that path (every eighth sample). It reports
 `10 log10((burst power − noise power) / noise power)` for positive excess.
 The beam uses the stored RX2 phase rounded to 0.01°, the trial's frozen
 noise scaling and aligned IQ. Its guard and reference are measured after
-combining, including channel noise correlation. Unscored windows have
+combining, including channel noise correlation. For a tracked reply, the beam guard uses the changing phase law and the prior noise reference uses the phase at the reply. Unscored windows have
 individual-channel measurements only.
 
 ### Survey input for bearings and paths

@@ -1178,7 +1178,68 @@
           "rx2": 23,
           "union": 31,
           "magnitude": 30,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 24,
+              "pilots": 12,
+              "concentration": 0.809665,
+              "phaseRad": 4.006386319114148,
+              "rateRadPerSec": 0.7801617734206839
+            },
+            {
+              "second": 25,
+              "pilots": 11,
+              "concentration": 0.906783,
+              "phaseRad": 4.301027063838273,
+              "rateRadPerSec": 0.5302462085122761
+            },
+            {
+              "second": 26,
+              "pilots": 12,
+              "concentration": 0.87285,
+              "phaseRad": -1.4212845859024075,
+              "rateRadPerSec": 0.506496465448212
+            },
+            {
+              "second": 27,
+              "pilots": 9,
+              "concentration": 0.862275,
+              "phaseRad": -0.7587235862392628,
+              "rateRadPerSec": 0.5996748171007149
+            },
+            {
+              "second": 28,
+              "pilots": 9,
+              "concentration": 0.895155,
+              "phaseRad": -0.15198421425951872,
+              "rateRadPerSec": 0.5572869049376962
+            },
+            {
+              "second": 29,
+              "pilots": 10,
+              "concentration": 0.816826,
+              "phaseRad": 0.7297726353011853,
+              "rateRadPerSec": 0.6889134313158429
+            }
+          ],
+          "beam": 31,
+          "additions": [
+            {
+              "tick": 306920455,
+              "payload": "8DA082AC5833F3D8FA8964509722",
+              "pulseCheck": true,
+              "alsoMagnitude": false,
+              "windowedSingle": false,
+              "matlab": {
+                "beam": true,
+                "rx1": false,
+                "rx2": false
+              }
+            }
+          ],
+          "missedByBeam": 1
         },
         {
           "start": 30,
@@ -1189,7 +1250,55 @@
           "rx2": 31,
           "union": 33,
           "magnitude": 33,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 30,
+              "pilots": 13,
+              "concentration": 0.843422,
+              "phaseRad": 1.3139663706186975,
+              "rateRadPerSec": 0.6271280643954367
+            },
+            {
+              "second": 31,
+              "pilots": 17,
+              "concentration": 0.837872,
+              "phaseRad": 1.9971534932000787,
+              "rateRadPerSec": 0.6365187252574412
+            },
+            {
+              "second": 32,
+              "pilots": 16,
+              "concentration": 0.888254,
+              "phaseRad": 2.4724130735978136,
+              "rateRadPerSec": 0.5721501808618572
+            },
+            {
+              "second": 33,
+              "pilots": 13,
+              "concentration": 0.864223,
+              "phaseRad": 3.096628008458181,
+              "rateRadPerSec": 0.5807233446083245
+            },
+            {
+              "second": 34,
+              "pilots": 12,
+              "concentration": 0.765558,
+              "phaseRad": 4.1387342999267895,
+              "rateRadPerSec": 0.8477542038847911
+            },
+            {
+              "second": 35,
+              "pilots": 15,
+              "concentration": 0.782939,
+              "phaseRad": 5.021760981867039,
+              "rateRadPerSec": 0.8703192538389275
+            }
+          ],
+          "beam": 33,
+          "additions": [],
+          "missedByBeam": 0
         },
         {
           "start": 36,
@@ -1200,7 +1309,55 @@
           "rx2": 30,
           "union": 32,
           "magnitude": 31,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 36,
+              "pilots": 18,
+              "concentration": 0.634324,
+              "phaseRad": -0.12343720430501533,
+              "rateRadPerSec": 0.9750447023066898
+            },
+            {
+              "second": 37,
+              "pilots": 17,
+              "concentration": 0.709226,
+              "phaseRad": 0.6810607735737484,
+              "rateRadPerSec": 0.9117711008323006
+            },
+            {
+              "second": 38,
+              "pilots": 14,
+              "concentration": 0.875653,
+              "phaseRad": 1.0381902848269873,
+              "rateRadPerSec": 0.6218764636756103
+            },
+            {
+              "second": 39,
+              "pilots": 14,
+              "concentration": 0.954305,
+              "phaseRad": 0.8253383537853589,
+              "rateRadPerSec": 0.2657255828442034
+            },
+            {
+              "second": 40,
+              "pilots": 15,
+              "concentration": 0.946538,
+              "phaseRad": 1.311006166788511,
+              "rateRadPerSec": 0.34039510587115474
+            },
+            {
+              "second": 41,
+              "pilots": 18,
+              "concentration": 0.901426,
+              "phaseRad": 1.8097277369864673,
+              "rateRadPerSec": 0.4498512871712312
+            }
+          ],
+          "beam": 31,
+          "additions": [],
+          "missedByBeam": 1
         },
         {
           "start": 42,
@@ -1211,7 +1368,55 @@
           "rx2": 31,
           "union": 32,
           "magnitude": 32,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 42,
+              "pilots": 16,
+              "concentration": 0.943075,
+              "phaseRad": 2.0856704791038143,
+              "rateRadPerSec": 0.3553066586035739
+            },
+            {
+              "second": 43,
+              "pilots": 14,
+              "concentration": 0.895139,
+              "phaseRad": 2.7864665360385787,
+              "rateRadPerSec": 0.5142139419249785
+            },
+            {
+              "second": 44,
+              "pilots": 14,
+              "concentration": 0.8814,
+              "phaseRad": 3.4242970935436796,
+              "rateRadPerSec": 0.5878138491776792
+            },
+            {
+              "second": 45,
+              "pilots": 14,
+              "concentration": 0.906329,
+              "phaseRad": 3.9314477204471157,
+              "rateRadPerSec": 0.5281915060458567
+            },
+            {
+              "second": 46,
+              "pilots": 16,
+              "concentration": 0.839558,
+              "phaseRad": 4.5461231299876905,
+              "rateRadPerSec": 0.5636141058514048
+            },
+            {
+              "second": 47,
+              "pilots": 15,
+              "concentration": 0.870628,
+              "phaseRad": -1.118180930916105,
+              "rateRadPerSec": 0.5787348971604162
+            }
+          ],
+          "beam": 32,
+          "additions": [],
+          "missedByBeam": 0
         },
         {
           "start": 48,
@@ -1222,7 +1427,55 @@
           "rx2": 33,
           "union": 34,
           "magnitude": 33,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 48,
+              "pilots": 15,
+              "concentration": 0.88113,
+              "phaseRad": -0.48367145429329894,
+              "rateRadPerSec": 0.5939385682521388
+            },
+            {
+              "second": 49,
+              "pilots": 14,
+              "concentration": 0.902691,
+              "phaseRad": 0.07765364639870448,
+              "rateRadPerSec": 0.5526714459273893
+            },
+            {
+              "second": 50,
+              "pilots": 15,
+              "concentration": 0.89205,
+              "phaseRad": 0.6621348012885943,
+              "rateRadPerSec": 0.5511225759277848
+            },
+            {
+              "second": 51,
+              "pilots": 18,
+              "concentration": 0.845942,
+              "phaseRad": 1.3088225313498172,
+              "rateRadPerSec": 0.5875387251706706
+            },
+            {
+              "second": 52,
+              "pilots": 18,
+              "concentration": 0.878922,
+              "phaseRad": 1.8009234623042871,
+              "rateRadPerSec": 0.5494304878474215
+            },
+            {
+              "second": 53,
+              "pilots": 15,
+              "concentration": 0.92401,
+              "phaseRad": 2.1434564616831415,
+              "rateRadPerSec": 0.44042893414849943
+            }
+          ],
+          "beam": 34,
+          "additions": [],
+          "missedByBeam": 0
         },
         {
           "start": 54,
@@ -1233,7 +1486,55 @@
           "rx2": 32,
           "union": 32,
           "magnitude": 32,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 54,
+              "pilots": 14,
+              "concentration": 0.885584,
+              "phaseRad": 2.8302774684821608,
+              "rateRadPerSec": 0.5526038976223876
+            },
+            {
+              "second": 55,
+              "pilots": 15,
+              "concentration": 0.901702,
+              "phaseRad": 3.4212180431359696,
+              "rateRadPerSec": 0.5971858761397665
+            },
+            {
+              "second": 56,
+              "pilots": 19,
+              "concentration": 0.819554,
+              "phaseRad": 4.129119347944439,
+              "rateRadPerSec": 0.6275709092023419
+            },
+            {
+              "second": 57,
+              "pilots": 17,
+              "concentration": 0.821758,
+              "phaseRad": 4.868819644390024,
+              "rateRadPerSec": 0.6931783011757109
+            },
+            {
+              "second": 58,
+              "pilots": 15,
+              "concentration": 0.8628,
+              "phaseRad": -0.8692931027230041,
+              "rateRadPerSec": 0.5953614495530137
+            },
+            {
+              "second": 59,
+              "pilots": 14,
+              "concentration": 0.866186,
+              "phaseRad": -0.16304639353540182,
+              "rateRadPerSec": 0.6033354149492886
+            }
+          ],
+          "beam": 32,
+          "additions": [],
+          "missedByBeam": 0
         },
         {
           "start": 60,
@@ -1244,7 +1545,55 @@
           "rx2": 35,
           "union": 35,
           "magnitude": 35,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 60,
+              "pilots": 15,
+              "concentration": 0.925173,
+              "phaseRad": 0.2023874493424554,
+              "rateRadPerSec": 0.4662905861397227
+            },
+            {
+              "second": 61,
+              "pilots": 17,
+              "concentration": 0.823725,
+              "phaseRad": 1.0296772899496673,
+              "rateRadPerSec": 0.5916202480111136
+            },
+            {
+              "second": 62,
+              "pilots": 15,
+              "concentration": 0.816255,
+              "phaseRad": 1.7041220703740103,
+              "rateRadPerSec": 0.6556012775654788
+            },
+            {
+              "second": 63,
+              "pilots": 14,
+              "concentration": 0.919302,
+              "phaseRad": 2.0580895723029977,
+              "rateRadPerSec": 0.47970068829376206
+            },
+            {
+              "second": 64,
+              "pilots": 14,
+              "concentration": 0.858728,
+              "phaseRad": 2.8838869666397873,
+              "rateRadPerSec": 0.6206911621416321
+            },
+            {
+              "second": 65,
+              "pilots": 16,
+              "concentration": 0.773238,
+              "phaseRad": 3.7314441154294773,
+              "rateRadPerSec": 0.7306117063843219
+            }
+          ],
+          "beam": 35,
+          "additions": [],
+          "missedByBeam": 0
         },
         {
           "start": 66,
@@ -1255,7 +1604,80 @@
           "rx2": 29,
           "union": 30,
           "magnitude": 30,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 66,
+              "pilots": 19,
+              "concentration": 0.776096,
+              "phaseRad": 4.285475208777773,
+              "rateRadPerSec": 0.6399018163472875
+            },
+            {
+              "second": 67,
+              "pilots": 18,
+              "concentration": 0.921286,
+              "phaseRad": 4.379010548132718,
+              "rateRadPerSec": 0.36218831758278947
+            },
+            {
+              "second": 68,
+              "pilots": 16,
+              "concentration": 0.982272,
+              "phaseRad": -1.8934580460152475,
+              "rateRadPerSec": 0.14215679706216178
+            },
+            {
+              "second": 69,
+              "pilots": 14,
+              "concentration": 0.927077,
+              "phaseRad": -1.195589293994122,
+              "rateRadPerSec": 0.4091918214268322
+            },
+            {
+              "second": 70,
+              "pilots": 14,
+              "concentration": 0.9198,
+              "phaseRad": -0.845488331988474,
+              "rateRadPerSec": 0.3769549452320245
+            },
+            {
+              "second": 71,
+              "pilots": 16,
+              "concentration": 0.896112,
+              "phaseRad": -0.2580328476452796,
+              "rateRadPerSec": 0.4379556836024823
+            }
+          ],
+          "beam": 32,
+          "additions": [
+            {
+              "tick": 831087036,
+              "payload": "8DA082AC23041332E31D208E0E40",
+              "pulseCheck": true,
+              "alsoMagnitude": false,
+              "windowedSingle": false,
+              "matlab": {
+                "beam": true,
+                "rx1": false,
+                "rx2": false
+              }
+            },
+            {
+              "tick": 850287109,
+              "payload": "8DA082AC990881A010C48676D2D9",
+              "pulseCheck": true,
+              "alsoMagnitude": false,
+              "windowedSingle": false,
+              "matlab": {
+                "beam": true,
+                "rx1": false,
+                "rx2": false
+              }
+            }
+          ],
+          "missedByBeam": 0
         },
         {
           "start": 72,
@@ -1266,7 +1688,55 @@
           "rx2": 26,
           "union": 29,
           "magnitude": 29,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 72,
+              "pilots": 15,
+              "concentration": 0.923025,
+              "phaseRad": 0.044857142309775014,
+              "rateRadPerSec": 0.3764973836794841
+            },
+            {
+              "second": 73,
+              "pilots": 14,
+              "concentration": 0.959396,
+              "phaseRad": 0.2679778774393786,
+              "rateRadPerSec": 0.2610497330209038
+            },
+            {
+              "second": 74,
+              "pilots": 12,
+              "concentration": 0.938757,
+              "phaseRad": 0.8375151715446717,
+              "rateRadPerSec": 0.3918157017489779
+            },
+            {
+              "second": 75,
+              "pilots": 11,
+              "concentration": 0.910709,
+              "phaseRad": 1.4285897201161968,
+              "rateRadPerSec": 0.47697114558357584
+            },
+            {
+              "second": 76,
+              "pilots": 14,
+              "concentration": 0.822279,
+              "phaseRad": 2.1263793634333767,
+              "rateRadPerSec": 0.5296981228549836
+            },
+            {
+              "second": 77,
+              "pilots": 13,
+              "concentration": 0.891466,
+              "phaseRad": 2.5661552876289404,
+              "rateRadPerSec": 0.46360803319372046
+            }
+          ],
+          "beam": 29,
+          "additions": [],
+          "missedByBeam": 0
         },
         {
           "start": 78,
@@ -1277,7 +1747,68 @@
           "rx2": 28,
           "union": 30,
           "magnitude": 30,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 78,
+              "pilots": 14,
+              "concentration": 0.916088,
+              "phaseRad": 2.891859460784059,
+              "rateRadPerSec": 0.35787661589810077
+            },
+            {
+              "second": 79,
+              "pilots": 12,
+              "concentration": 0.944752,
+              "phaseRad": 3.179086912301959,
+              "rateRadPerSec": 0.2886260679072015
+            },
+            {
+              "second": 80,
+              "pilots": 15,
+              "concentration": 0.96732,
+              "phaseRad": 3.0608997020345177,
+              "rateRadPerSec": 0.08518825132541219
+            },
+            {
+              "second": 81,
+              "pilots": 18,
+              "concentration": 0.967133,
+              "phaseRad": 3.2439274922878947,
+              "rateRadPerSec": 0.09971389036655472
+            },
+            {
+              "second": 82,
+              "pilots": 16,
+              "concentration": 0.973349,
+              "phaseRad": 3.2659121011117787,
+              "rateRadPerSec": 0.07183354036721903
+            },
+            {
+              "second": 83,
+              "pilots": 13,
+              "concentration": 0.964597,
+              "phaseRad": -2.730202214062278,
+              "rateRadPerSec": 0.1389324580523606
+            }
+          ],
+          "beam": 31,
+          "additions": [
+            {
+              "tick": 945567854,
+              "payload": "8DA082AC5841A3CE668BFE3B7A7A",
+              "pulseCheck": true,
+              "alsoMagnitude": false,
+              "windowedSingle": false,
+              "matlab": {
+                "beam": true,
+                "rx1": false,
+                "rx2": false
+              }
+            }
+          ],
+          "missedByBeam": 0
         },
         {
           "start": 84,
@@ -1288,7 +1819,55 @@
           "rx2": 23,
           "union": 27,
           "magnitude": 27,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 84,
+              "pilots": 10,
+              "concentration": 0.941667,
+              "phaseRad": 4.095193064944628,
+              "rateRadPerSec": 0.3850215089330877
+            },
+            {
+              "second": 85,
+              "pilots": 10,
+              "concentration": 0.974413,
+              "phaseRad": -2.4304979094278045,
+              "rateRadPerSec": 0.0874101281990857
+            },
+            {
+              "second": 86,
+              "pilots": 12,
+              "concentration": 0.981327,
+              "phaseRad": -2.2333930089461647,
+              "rateRadPerSec": 0.10905033522386431
+            },
+            {
+              "second": 87,
+              "pilots": 11,
+              "concentration": 0.94924,
+              "phaseRad": -1.6157428855688116,
+              "rateRadPerSec": 0.39061528227628456
+            },
+            {
+              "second": 88,
+              "pilots": 10,
+              "concentration": 0.888754,
+              "phaseRad": -0.874252080736159,
+              "rateRadPerSec": 0.543375226931978
+            },
+            {
+              "second": 89,
+              "pilots": 10,
+              "concentration": 0.767007,
+              "phaseRad": 0.020082944501755004,
+              "rateRadPerSec": 0.6828936813967572
+            }
+          ],
+          "beam": 27,
+          "additions": [],
+          "missedByBeam": 0
         },
         {
           "start": 90,
@@ -1299,7 +1878,55 @@
           "rx2": 27,
           "union": 31,
           "magnitude": 31,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 90,
+              "pilots": 11,
+              "concentration": 0.923015,
+              "phaseRad": 0.194082726938053,
+              "rateRadPerSec": 0.4189467330362533
+            },
+            {
+              "second": 91,
+              "pilots": 15,
+              "concentration": 0.89663,
+              "phaseRad": 0.743731204753835,
+              "rateRadPerSec": 0.43703135763769796
+            },
+            {
+              "second": 92,
+              "pilots": 14,
+              "concentration": 0.904972,
+              "phaseRad": 1.2410296787723463,
+              "rateRadPerSec": 0.4905700205630746
+            },
+            {
+              "second": 93,
+              "pilots": 14,
+              "concentration": 0.903965,
+              "phaseRad": 1.6346501922062062,
+              "rateRadPerSec": 0.4114268998910543
+            },
+            {
+              "second": 94,
+              "pilots": 12,
+              "concentration": 0.916208,
+              "phaseRad": 1.7918932631412534,
+              "rateRadPerSec": 0.28594690499118114
+            },
+            {
+              "second": 95,
+              "pilots": 12,
+              "concentration": 0.904963,
+              "phaseRad": 2.1826386574721504,
+              "rateRadPerSec": 0.2869656868617551
+            }
+          ],
+          "beam": 31,
+          "additions": [],
+          "missedByBeam": 0
         }
       ]
     },
@@ -3906,7 +4533,68 @@
           "rx2": 34,
           "union": 34,
           "magnitude": 33,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 24,
+              "pilots": 15,
+              "concentration": 0.959692,
+              "phaseRad": 1.3877216593811552,
+              "rateRadPerSec": 0.29011335307006364
+            },
+            {
+              "second": 25,
+              "pilots": 14,
+              "concentration": 0.945521,
+              "phaseRad": 1.8037346973464978,
+              "rateRadPerSec": 0.34315874004044794
+            },
+            {
+              "second": 26,
+              "pilots": 17,
+              "concentration": 0.93716,
+              "phaseRad": 2.135291994743535,
+              "rateRadPerSec": 0.3507557209068337
+            },
+            {
+              "second": 27,
+              "pilots": 19,
+              "concentration": 0.944288,
+              "phaseRad": 2.4742870806088977,
+              "rateRadPerSec": 0.33300413094595505
+            },
+            {
+              "second": 28,
+              "pilots": 18,
+              "concentration": 0.953138,
+              "phaseRad": 2.8110843303699973,
+              "rateRadPerSec": 0.34858200550947105
+            },
+            {
+              "second": 29,
+              "pilots": 17,
+              "concentration": 0.893152,
+              "phaseRad": 3.518741135145755,
+              "rateRadPerSec": 0.5114837229063992
+            }
+          ],
+          "beam": 34,
+          "additions": [
+            {
+              "tick": 295030611,
+              "payload": "8DA5019299100BA070E481B1D6F3",
+              "pulseCheck": true,
+              "alsoMagnitude": false,
+              "windowedSingle": false,
+              "matlab": {
+                "beam": true,
+                "rx1": false,
+                "rx2": false
+              }
+            }
+          ],
+          "missedByBeam": 1
         },
         {
           "start": 30,
@@ -3917,7 +4605,55 @@
           "rx2": 32,
           "union": 32,
           "magnitude": 32,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 30,
+              "pilots": 13,
+              "concentration": 0.85458,
+              "phaseRad": 4.342807676133556,
+              "rateRadPerSec": 0.6953996451951666
+            },
+            {
+              "second": 31,
+              "pilots": 13,
+              "concentration": 0.801236,
+              "phaseRad": 4.905278837241024,
+              "rateRadPerSec": 0.6303134666771067
+            },
+            {
+              "second": 32,
+              "pilots": 15,
+              "concentration": 0.806151,
+              "phaseRad": -0.5447106533926305,
+              "rateRadPerSec": 0.7261564672989669
+            },
+            {
+              "second": 33,
+              "pilots": 15,
+              "concentration": 0.885125,
+              "phaseRad": 0.004324971997227049,
+              "rateRadPerSec": 0.6522405623467158
+            },
+            {
+              "second": 34,
+              "pilots": 16,
+              "concentration": 0.876675,
+              "phaseRad": 0.48661816839828803,
+              "rateRadPerSec": 0.5396040862870155
+            },
+            {
+              "second": 35,
+              "pilots": 14,
+              "concentration": 0.840484,
+              "phaseRad": 1.4002871118175388,
+              "rateRadPerSec": 0.7230272589707369
+            }
+          ],
+          "beam": 32,
+          "additions": [],
+          "missedByBeam": 0
         },
         {
           "start": 36,
@@ -3928,7 +4664,55 @@
           "rx2": 29,
           "union": 34,
           "magnitude": 33,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 36,
+              "pilots": 16,
+              "concentration": 0.870357,
+              "phaseRad": 1.7464472929161317,
+              "rateRadPerSec": 0.5435740887392487
+            },
+            {
+              "second": 37,
+              "pilots": 16,
+              "concentration": 0.967126,
+              "phaseRad": 1.7403628373557216,
+              "rateRadPerSec": 0.23359176062081058
+            },
+            {
+              "second": 38,
+              "pilots": 14,
+              "concentration": 0.975195,
+              "phaseRad": 1.9409848371652312,
+              "rateRadPerSec": 0.1981936463638876
+            },
+            {
+              "second": 39,
+              "pilots": 14,
+              "concentration": 0.955372,
+              "phaseRad": 2.306382728031994,
+              "rateRadPerSec": 0.2612539681153916
+            },
+            {
+              "second": 40,
+              "pilots": 11,
+              "concentration": 0.960039,
+              "phaseRad": 2.116039147336897,
+              "rateRadPerSec": 0.05736483823052
+            },
+            {
+              "second": 41,
+              "pilots": 13,
+              "concentration": 0.889426,
+              "phaseRad": 2.916464809713605,
+              "rateRadPerSec": 0.33356806664624333
+            }
+          ],
+          "beam": 34,
+          "additions": [],
+          "missedByBeam": 0
         },
         {
           "start": 42,
@@ -3939,7 +4723,80 @@
           "rx2": 27,
           "union": 29,
           "magnitude": 29,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 42,
+              "pilots": 14,
+              "concentration": 0.837934,
+              "phaseRad": 3.886295255756305,
+              "rateRadPerSec": 0.7511911410961088
+            },
+            {
+              "second": 43,
+              "pilots": 14,
+              "concentration": 0.910756,
+              "phaseRad": 4.362733952337392,
+              "rateRadPerSec": 0.591222416110627
+            },
+            {
+              "second": 44,
+              "pilots": 12,
+              "concentration": 0.866412,
+              "phaseRad": 4.886994301781659,
+              "rateRadPerSec": 0.5569533864245181
+            },
+            {
+              "second": 45,
+              "pilots": 12,
+              "concentration": 0.918625,
+              "phaseRad": -1.1657414843436786,
+              "rateRadPerSec": 0.40141968119758425
+            },
+            {
+              "second": 46,
+              "pilots": 13,
+              "concentration": 0.681,
+              "phaseRad": 0.2783939655707386,
+              "rateRadPerSec": 0.8920409477463865
+            },
+            {
+              "second": 47,
+              "pilots": 15,
+              "concentration": 0.613316,
+              "phaseRad": 0.8683213299723722,
+              "rateRadPerSec": 0.8396276966484665
+            }
+          ],
+          "beam": 29,
+          "additions": [
+            {
+              "tick": 540245935,
+              "payload": "8DA50192991005A0B0B482A0FAD8",
+              "pulseCheck": true,
+              "alsoMagnitude": false,
+              "windowedSingle": false,
+              "matlab": {
+                "beam": true,
+                "rx1": true,
+                "rx2": false
+              }
+            },
+            {
+              "tick": 555367788,
+              "payload": "8DA5019223490074D74CE0EC71A2",
+              "pulseCheck": true,
+              "alsoMagnitude": true,
+              "windowedSingle": false,
+              "matlab": {
+                "beam": true,
+                "rx1": true,
+                "rx2": false
+              }
+            }
+          ],
+          "missedByBeam": 2
         },
         {
           "start": 48,
@@ -3950,7 +4807,68 @@
           "rx2": 28,
           "union": 31,
           "magnitude": 30,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 48,
+              "pilots": 12,
+              "concentration": 0.883045,
+              "phaseRad": 0.9112211159210888,
+              "rateRadPerSec": 0.336489839407053
+            },
+            {
+              "second": 49,
+              "pilots": 10,
+              "concentration": 0.845497,
+              "phaseRad": 2.0398621112742172,
+              "rateRadPerSec": 0.7424076382431634
+            },
+            {
+              "second": 50,
+              "pilots": 8,
+              "concentration": 0.933143,
+              "phaseRad": 1.7989958641071042,
+              "rateRadPerSec": 0.3477916803752688
+            },
+            {
+              "second": 51,
+              "pilots": 12,
+              "concentration": 0.935652,
+              "phaseRad": 2.194880681069665,
+              "rateRadPerSec": 0.3222208008129536
+            },
+            {
+              "second": 52,
+              "pilots": 16,
+              "concentration": 0.898389,
+              "phaseRad": 2.8025095003570266,
+              "rateRadPerSec": 0.5004738708193218
+            },
+            {
+              "second": 53,
+              "pilots": 17,
+              "concentration": 0.900889,
+              "phaseRad": 3.3774921040580295,
+              "rateRadPerSec": 0.5395958878930364
+            }
+          ],
+          "beam": 32,
+          "additions": [
+            {
+              "tick": 600192281,
+              "payload": "8DA50192991007A0F0B082142116",
+              "pulseCheck": true,
+              "alsoMagnitude": false,
+              "windowedSingle": false,
+              "matlab": {
+                "beam": true,
+                "rx1": false,
+                "rx2": false
+              }
+            }
+          ],
+          "missedByBeam": 0
         },
         {
           "start": 54,
@@ -3961,7 +4879,68 @@
           "rx2": 32,
           "union": 32,
           "magnitude": 32,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 54,
+              "pilots": 15,
+              "concentration": 0.838648,
+              "phaseRad": 4.271634572874458,
+              "rateRadPerSec": 0.7121107984255046
+            },
+            {
+              "second": 55,
+              "pilots": 13,
+              "concentration": 0.815576,
+              "phaseRad": 4.992191146616881,
+              "rateRadPerSec": 0.7433260331888392
+            },
+            {
+              "second": 56,
+              "pilots": 13,
+              "concentration": 0.879113,
+              "phaseRad": -1.1122174305196086,
+              "rateRadPerSec": 0.491743295105864
+            },
+            {
+              "second": 57,
+              "pilots": 16,
+              "concentration": 0.925208,
+              "phaseRad": -0.7629898692665427,
+              "rateRadPerSec": 0.40357846407290865
+            },
+            {
+              "second": 58,
+              "pilots": 16,
+              "concentration": 0.957481,
+              "phaseRad": -0.4201943109133905,
+              "rateRadPerSec": 0.3790477659360995
+            },
+            {
+              "second": 59,
+              "pilots": 16,
+              "concentration": 0.963424,
+              "phaseRad": -0.14551202254535306,
+              "rateRadPerSec": 0.31598040841584113
+            }
+          ],
+          "beam": 33,
+          "additions": [
+            {
+              "tick": 659573269,
+              "payload": "8DA50192582B43DCAE84265CE563",
+              "pulseCheck": true,
+              "alsoMagnitude": false,
+              "windowedSingle": false,
+              "matlab": {
+                "beam": true,
+                "rx1": false,
+                "rx2": false
+              }
+            }
+          ],
+          "missedByBeam": 0
         },
         {
           "start": 60,
@@ -3972,7 +4951,80 @@
           "rx2": 30,
           "union": 30,
           "magnitude": 31,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 60,
+              "pilots": 14,
+              "concentration": 0.94489,
+              "phaseRad": 0.3776045943400562,
+              "rateRadPerSec": 0.4070530867035667
+            },
+            {
+              "second": 61,
+              "pilots": 15,
+              "concentration": 0.952564,
+              "phaseRad": 0.6544671226990968,
+              "rateRadPerSec": 0.3505267866985647
+            },
+            {
+              "second": 62,
+              "pilots": 18,
+              "concentration": 0.928511,
+              "phaseRad": 1.134608688813124,
+              "rateRadPerSec": 0.38572230360549603
+            },
+            {
+              "second": 63,
+              "pilots": 16,
+              "concentration": 0.947208,
+              "phaseRad": 1.5194084184095296,
+              "rateRadPerSec": 0.40078734106586816
+            },
+            {
+              "second": 64,
+              "pilots": 16,
+              "concentration": 0.955438,
+              "phaseRad": 1.7770973961140155,
+              "rateRadPerSec": 0.32197718555909244
+            },
+            {
+              "second": 65,
+              "pilots": 12,
+              "concentration": 0.952239,
+              "phaseRad": 2.098873289091634,
+              "rateRadPerSec": 0.3384893385894084
+            }
+          ],
+          "beam": 32,
+          "additions": [
+            {
+              "tick": 763319638,
+              "payload": "8DA50192991007A1B0B4828D1217",
+              "pulseCheck": true,
+              "alsoMagnitude": true,
+              "windowedSingle": false,
+              "matlab": {
+                "beam": true,
+                "rx1": false,
+                "rx2": false
+              }
+            },
+            {
+              "tick": 772890833,
+              "payload": "8DA50192F8230002004AB8A0CFB7",
+              "pulseCheck": true,
+              "alsoMagnitude": false,
+              "windowedSingle": false,
+              "matlab": {
+                "beam": true,
+                "rx1": false,
+                "rx2": false
+              }
+            }
+          ],
+          "missedByBeam": 0
         },
         {
           "start": 66,
@@ -3983,7 +5035,55 @@
           "rx2": 38,
           "union": 38,
           "magnitude": 37,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 66,
+              "pilots": 12,
+              "concentration": 0.929955,
+              "phaseRad": 2.531709842857,
+              "rateRadPerSec": 0.3804902556329134
+            },
+            {
+              "second": 67,
+              "pilots": 15,
+              "concentration": 0.849768,
+              "phaseRad": 3.364075542854733,
+              "rateRadPerSec": 0.6098328881255549
+            },
+            {
+              "second": 68,
+              "pilots": 16,
+              "concentration": 0.872588,
+              "phaseRad": 4.014542236148644,
+              "rateRadPerSec": 0.6416192130615836
+            },
+            {
+              "second": 69,
+              "pilots": 18,
+              "concentration": 0.853148,
+              "phaseRad": 4.588984074921711,
+              "rateRadPerSec": 0.6127456066362316
+            },
+            {
+              "second": 70,
+              "pilots": 15,
+              "concentration": 0.863304,
+              "phaseRad": -1.0448774877704041,
+              "rateRadPerSec": 0.6348686056490457
+            },
+            {
+              "second": 71,
+              "pilots": 16,
+              "concentration": 0.869727,
+              "phaseRad": -0.5252061639398327,
+              "rateRadPerSec": 0.591980250288378
+            }
+          ],
+          "beam": 38,
+          "additions": [],
+          "missedByBeam": 0
         },
         {
           "start": 72,
@@ -3994,7 +5094,55 @@
           "rx2": 29,
           "union": 29,
           "magnitude": 29,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 72,
+              "pilots": 18,
+              "concentration": 0.896977,
+              "phaseRad": -0.26265017675418645,
+              "rateRadPerSec": 0.4365980545052045
+            },
+            {
+              "second": 73,
+              "pilots": 16,
+              "concentration": 0.93736,
+              "phaseRad": 0.021335643721557777,
+              "rateRadPerSec": 0.35957949813301887
+            },
+            {
+              "second": 74,
+              "pilots": 15,
+              "concentration": 0.948078,
+              "phaseRad": 0.3587817574047305,
+              "rateRadPerSec": 0.3397865222722021
+            },
+            {
+              "second": 75,
+              "pilots": 12,
+              "concentration": 0.971365,
+              "phaseRad": 0.5187485691553145,
+              "rateRadPerSec": 0.2657479226112335
+            },
+            {
+              "second": 76,
+              "pilots": 15,
+              "concentration": 0.910394,
+              "phaseRad": 1.1930932284787428,
+              "rateRadPerSec": 0.4279496237658028
+            },
+            {
+              "second": 77,
+              "pilots": 18,
+              "concentration": 0.870975,
+              "phaseRad": 1.750387217292593,
+              "rateRadPerSec": 0.5249503530405139
+            }
+          ],
+          "beam": 29,
+          "additions": [],
+          "missedByBeam": 0
         },
         {
           "start": 78,
@@ -4005,7 +5153,68 @@
           "rx2": 28,
           "union": 30,
           "magnitude": 29,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 78,
+              "pilots": 16,
+              "concentration": 0.934896,
+              "phaseRad": 2.166652187066784,
+              "rateRadPerSec": 0.45169977353472407
+            },
+            {
+              "second": 79,
+              "pilots": 14,
+              "concentration": 0.948813,
+              "phaseRad": 2.3876890595690865,
+              "rateRadPerSec": 0.3567103963597617
+            },
+            {
+              "second": 80,
+              "pilots": 13,
+              "concentration": 0.927424,
+              "phaseRad": 2.794685085482392,
+              "rateRadPerSec": 0.374353779807453
+            },
+            {
+              "second": 81,
+              "pilots": 14,
+              "concentration": 0.907061,
+              "phaseRad": 3.3148496400773078,
+              "rateRadPerSec": 0.45924649945329543
+            },
+            {
+              "second": 82,
+              "pilots": 15,
+              "concentration": 0.838631,
+              "phaseRad": 3.9821507476537734,
+              "rateRadPerSec": 0.561137901348073
+            },
+            {
+              "second": 83,
+              "pilots": 11,
+              "concentration": 0.853722,
+              "phaseRad": 4.882522037943478,
+              "rateRadPerSec": 0.7372766667566676
+            }
+          ],
+          "beam": 30,
+          "additions": [
+            {
+              "tick": 942354902,
+              "payload": "8DA50192999007A1D0C482714508",
+              "pulseCheck": true,
+              "alsoMagnitude": true,
+              "windowedSingle": false,
+              "matlab": {
+                "beam": true,
+                "rx1": false,
+                "rx2": false
+              }
+            }
+          ],
+          "missedByBeam": 1
         },
         {
           "start": 84,
@@ -4016,7 +5225,80 @@
           "rx2": 27,
           "union": 29,
           "magnitude": 29,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 84,
+              "pilots": 11,
+              "concentration": 0.882093,
+              "phaseRad": -0.9992172595357469,
+              "rateRadPerSec": 0.6020523176115039
+            },
+            {
+              "second": 85,
+              "pilots": 12,
+              "concentration": 0.908316,
+              "phaseRad": -0.42486713571076795,
+              "rateRadPerSec": 0.5233720653075895
+            },
+            {
+              "second": 86,
+              "pilots": 14,
+              "concentration": 0.92217,
+              "phaseRad": -0.22885584802763578,
+              "rateRadPerSec": 0.40739952858206796
+            },
+            {
+              "second": 87,
+              "pilots": 16,
+              "concentration": 0.931737,
+              "phaseRad": 0.11395594799329503,
+              "rateRadPerSec": 0.3460583935669724
+            },
+            {
+              "second": 88,
+              "pilots": 14,
+              "concentration": 0.914146,
+              "phaseRad": 0.7070000391943931,
+              "rateRadPerSec": 0.501703721539607
+            },
+            {
+              "second": 89,
+              "pilots": 14,
+              "concentration": 0.970517,
+              "phaseRad": 0.5411284843605361,
+              "rateRadPerSec": 0.20849667426833543
+            }
+          ],
+          "beam": 31,
+          "additions": [
+            {
+              "tick": 1035151212,
+              "payload": "8DA50192E11F9C00000000CC6278",
+              "pulseCheck": true,
+              "alsoMagnitude": false,
+              "windowedSingle": false,
+              "matlab": {
+                "beam": true,
+                "rx1": false,
+                "rx2": true
+              }
+            },
+            {
+              "tick": 1040370512,
+              "payload": "8DA5019223490074D74CE0EC71A2",
+              "pulseCheck": true,
+              "alsoMagnitude": false,
+              "windowedSingle": false,
+              "matlab": {
+                "beam": true,
+                "rx1": false,
+                "rx2": false
+              }
+            }
+          ],
+          "missedByBeam": 0
         },
         {
           "start": 90,
@@ -4027,7 +5309,68 @@
           "rx2": 25,
           "union": 28,
           "magnitude": 29,
-          "status": "insufficient phase calibration"
+          "status": "scored",
+          "fixedStatus": "insufficient phase calibration",
+          "phaseFits": [
+            {
+              "second": 90,
+              "pilots": 11,
+              "concentration": 0.94983,
+              "phaseRad": 0.9093158506662242,
+              "rateRadPerSec": 0.2634896942451618
+            },
+            {
+              "second": 91,
+              "pilots": 12,
+              "concentration": 0.891189,
+              "phaseRad": 1.482612147482856,
+              "rateRadPerSec": 0.46082747257882906
+            },
+            {
+              "second": 92,
+              "pilots": 13,
+              "concentration": 0.897537,
+              "phaseRad": 1.9165947406772506,
+              "rateRadPerSec": 0.460670961368121
+            },
+            {
+              "second": 93,
+              "pilots": 12,
+              "concentration": 0.880234,
+              "phaseRad": 2.5137814435292616,
+              "rateRadPerSec": 0.5367061397715981
+            },
+            {
+              "second": 94,
+              "pilots": 12,
+              "concentration": 0.875683,
+              "phaseRad": 2.9403740071798996,
+              "rateRadPerSec": 0.5003771898711487
+            },
+            {
+              "second": 95,
+              "pilots": 11,
+              "concentration": 0.913993,
+              "phaseRad": 3.546949168276753,
+              "rateRadPerSec": 0.5311273818258607
+            }
+          ],
+          "beam": 29,
+          "additions": [
+            {
+              "tick": 1121650265,
+              "payload": "8DA501925833E75DBF013B7ABA04",
+              "pulseCheck": true,
+              "alsoMagnitude": true,
+              "windowedSingle": false,
+              "matlab": {
+                "beam": true,
+                "rx1": false,
+                "rx2": false
+              }
+            }
+          ],
+          "missedByBeam": 0
         }
       ]
     }

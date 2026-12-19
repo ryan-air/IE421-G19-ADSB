@@ -14,6 +14,15 @@ export function passAtTime(pass, seconds) {
   return {row, fixes, last, total: received.length, windowNew};
 }
 
+export function steeringLabel(row, seconds) {
+  if (row.status !== 'scored') return 'Insufficient phase calibration';
+  if (!row.phaseFits) return 'Fixed RX2 phase ' + row.rx2AppliedDeg + '°';
+  const fit = row.phaseFits[Math.floor(seconds - row.start)];
+  const angle = -(fit.phaseRad + fit.rateRadPerSec * (seconds - fit.second));
+  const degrees = Math.round(Math.atan2(Math.sin(angle), Math.cos(angle)) * 180 / Math.PI);
+  return 'Phase tracking · RX2 ' + degrees + '° · updated each second';
+}
+
 export function bindPassReplay(viewer) {
   const el = name => document.getElementById('beam-replay-' + name);
   const panel = el('panel'), toggle = el('toggle'), details = el('details'), tracks = el('track');
@@ -47,11 +56,11 @@ export function bindPassReplay(viewer) {
     }
     const {row, fixes, last, total, windowNew} = passAtTime(pass, seconds);
     const scored = row?.status === 'scored';
-    const phase = scored ? 'RX2 phase ' + row.rx2AppliedDeg + '°' : 'Insufficient phase calibration';
-    el('window').textContent = row ? row.start + '–' + row.end + ' s · ' + phase :
-      seconds < pass.trials[0].start ? 'Collecting phase references' : 'Scoring interval finished';
+    const outside = seconds < pass.trials[0].start ? 'Collecting phase references' : 'Scoring interval finished';
+    el('window').textContent = row ? row.start + '–' + row.end + ' s · ' + steeringLabel(row, seconds) : outside;
     el('counts').textContent = row ? 'Full window: RX1 ' + row.rx1 + ' · RX2 ' + row.rx2 +
-      ' · either ' + row.union + ' · magnitude ' + row.magnitude + ' · beam ' + (scored ? row.beam : '—') : '';
+      ' · either ' + row.union + ' · magnitude ' + row.magnitude + ' · beam ' + (scored ? row.beam : '—') +
+      (scored ? ' · missed from either RX ' + row.missedByBeam : '') : '';
     el('extra').textContent = total + ' additional ' + (total === 1 ? 'reply' : 'replies') + ' so far' +
       (last ? ' · latest at ' + (last.tick / radioHz).toFixed(2) + ' s' : '');
     const events = measurements?.tracks.get(tracks.value) || [];
@@ -87,7 +96,7 @@ export function bindPassReplay(viewer) {
       entity.polyline.positions = fixes.map(position);
       entity.point.color = !scored ? Cesium.Color.LIGHTGRAY :
         windowNew ? Cesium.Color.LIMEGREEN : Cesium.Color.DEEPSKYBLUE;
-      entity.label.text = pass.callsign + (scored ? ' · +' + windowNew + ' this window' : ' · unscored');
+      entity.label.text = pass.callsign + (scored ? ' · +' + windowNew + ' this window' : ' · ' + (row ? 'insufficient calibration' : outside));
     }
     viewer.scene.requestRender();
   }

@@ -309,7 +309,7 @@ if (bundled) {
       .map(file => 'bench/iq-gui/' + file),
     ...['beast_frames.py', 'iq-score.py', 'compare-iq.py', 'carrier-study.py', 'coherent_iq.py']
       .map(file => 'core/scripts/' + file),
-    ...['analyze_recording.py', 'measure_pass.py', 'track_pass.py'].map(file => 'bench/coherent/' + file),
+    ...['analyze_recording.py', 'measure_pass.py', 'track_pass.py', 'track_phase.py'].map(file => 'bench/coherent/' + file),
     ...['clock', 'feed', 'feed_client', 'forecast_observations', 'gateway', 'prediction', 'turn_forecast', 'websocket']
       .map(file => 'gateway/src/' + file + '.mjs'),
     'gateway/public/gateway_protocol.mjs',

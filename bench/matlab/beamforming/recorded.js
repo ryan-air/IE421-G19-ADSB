@@ -88,6 +88,7 @@ import {parseMeasurements, reception, receivedHz, strongFit, windowStats} from '
   function showResults() {
     const rows = report.tracks[selector.value].trials;
     const scored = rows.filter(r => r.status === 'scored');
+    const phaseLabel = r => r.phaseFits ? 'Tracked · 1 s updates' : r.rx2AppliedDeg + '°';
     const added = scored.flatMap(r => r.additions);
     const beamLost = scored.reduce((sum,r) => sum + r.missedByBeam, 0);
     const baseline = scored.reduce((sum,r) => sum + r.union, 0);
@@ -103,7 +104,7 @@ import {parseMeasurements, reception, receivedHz, strongFit, windowStats} from '
     el('pass-rows').replaceChildren();
     for (const r of rows) {
       const row = el('pass-rows').insertRow();
-      for (const value of [r.start + '–' + r.end, r.status === 'scored' ? r.rx2AppliedDeg + '°' : '—',
+      for (const value of [r.start + '–' + r.end, r.status === 'scored' ? phaseLabel(r) : '—',
         r.rx1, r.rx2, r.union, r.magnitude, r.beam ?? '—', r.additions?.length ?? '—']) {
         row.insertCell().textContent = value;
       }

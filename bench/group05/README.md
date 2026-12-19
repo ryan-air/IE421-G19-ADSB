@@ -103,8 +103,10 @@ ends the replay. Importing the identical three-track file or the full reference 
 offers the toggle. Other recordings need a corresponding measured report and time
 alignment before the overlay can be enabled.
 
-The default track ENY3429 has six additional replies across 12 scored windows.
-The other two tracks demonstrate insufficient calibration. The overlay reads the
+AAL2814 and RPA4543 use a phase prediction updated every second. Over 12 scored
+windows each, the tracked beam added four and eleven replies respectively beyond
+either receiver, and missed two and four from the receiver union. ENY3429 retains
+its fixed-phase result of six additional replies. The overlay reads the
 paired-IQ analysis from the [stored report](../matlab/beamforming/dec09-later.json).
 The publisher uses the [RX1 recording](../coherent/dec09-later-rx1.adsbrec), created
 from the RX1 member identified in the [experiment notes](../coherent/TRACK_PASS.md)

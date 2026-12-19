@@ -45,7 +45,7 @@ Everything below runs in your own terminal on the lab machine. The code gets the
 ```bash
 git clone https://github.com/ryan-air/IE421-G19-ADSB.git && cd IE421-G19-ADSB    # later runs: git pull
 core/scripts/check-host.sh                       # what the host offers (isolcpus, governor, NIC timestamping, ...)
-bench/lab/run.sh --preflight --steps all --tx-port PORT_A --rx-port PORT_B   # prerequisites of every step; changes nothing
+bench/lab/run.sh --preflight --steps all --tx-port PORT_A --rx-port PORT_B --receiver LAT,LON --iq rx2_20261130_192146.sc16 --iq-format sc16q11   # prerequisites of every step; changes nothing (carrier needs the antenna position, iqlatency a recording)
 bench/lab/run.sh --quick --cpus 2,3              # 10-15 minutes: the whole default suite, short, to see it works
 ```
 

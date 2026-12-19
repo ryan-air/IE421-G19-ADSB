@@ -11,6 +11,7 @@
 #include "adsb/common/portable_math.hpp"
 #include "adsb/common/rng.hpp"
 #include "adsb/modes/altitude.hpp"
+#include "adsb/modes/crc24.hpp"
 #include "adsb/modes/mode_ac.hpp"
 
 namespace adsb::sim {
@@ -495,7 +496,22 @@ bool validate_iq_config(const IqConfig& c, std::string* why) {
       !in(c.modeac_beam_deg, 0.1, 360, "Mode A/C beam width") ||
       !in(c.modeac_mode_c_share, 0, 1, "Mode C share") ||
       !in(c.modeac_reply_efficiency, 0.01, 1, "Mode A/C reply efficiency") ||
-      !in(c.modeac_spi_share, 0, 1, "SPI share")) {
+      !in(c.modeac_spi_share, 0, 1, "SPI share") ||
+      !in(c.tx_offset_tail_share, 0, 1, "tx offset tail share") ||
+      !in(c.tx_offset_tail_min_hz, -1e6, 1e6, "tx offset tail min") ||
+      !in(c.tx_offset_tail_max_hz, c.tx_offset_tail_min_hz, 1e6, "tx offset tail max") ||
+      !in(c.pulse_amp_jitter, 0, 0.5, "pulse amplitude jitter") ||
+      !in(c.pulse_phase_jitter_rad, 0, 3.2, "pulse phase jitter") ||
+      !in(c.pulse_phase_wander_rad, 0, 1, "pulse phase wander") ||
+      !in(c.pulse_wander_share, 0, 1, "pulse wander share") ||
+      !in(c.modeac_fruit_hz, 0, 1e5, "Mode A/C fruit rate") ||
+      !in(c.modeac_fruit_snr_min_db, -30, 80, "Mode A/C fruit SNR min") ||
+      !in(c.modeac_fruit_snr_max_db, c.modeac_fruit_snr_min_db, 80, "Mode A/C fruit SNR max") ||
+      !in(c.modeac_fruit_slope, 0, 4, "Mode A/C fruit SNR slope") ||
+      !in(c.modes_fruit_hz, 0, 1e5, "Mode S fruit rate") ||
+      !in(c.modes_fruit_snr_min_db, -30, 80, "Mode S fruit SNR min") ||
+      !in(c.modes_fruit_snr_max_db, c.modes_fruit_snr_min_db, 80, "Mode S fruit SNR max") ||
+      !in(c.modes_fruit_slope, 0, 4, "Mode S fruit SNR slope")) {
     return false;
   }
   for (const Reflector& r : c.reflectors) {
@@ -634,6 +650,12 @@ IqPlan plan_iq(const SynthConfig& synth, const SynthOutput& traffic, const IqCon
       t.power_dbm = r.uniform(cfg.tx_power_min_dbm, std::max(cfg.tx_power_min_dbm, cfg.tx_power_max_dbm));
       t.offset_hz = std::clamp(gaussian(r) * cfg.tx_offset_sd_hz, -1e6, 1e6);
       t.drift_hz_per_s = gaussian(r) * cfg.tx_drift_sd_hz_per_s;
+      if (cfg.tx_offset_tail_share > 0.0) {
+        Rng tail(mix(cfg.seed, 0x7A1100000000ULL + a.icao));
+        if (tail.chance(cfg.tx_offset_tail_share)) {
+          t.offset_hz = tail.uniform(cfg.tx_offset_tail_min_hz, cfg.tx_offset_tail_max_hz);
+        }
+      }
       plan.transmitters.push_back(t);
     }
   } else {
@@ -727,6 +749,98 @@ IqPlan plan_iq(const SynthConfig& synth, const SynthOutput& traffic, const IqCon
   if (cfg.modeac_rate_hz > 0.0) {
     for (const ModeAcReply& r : plan_mode_ac(synth, traffic, cfg)) place(r.tr, r.mode);
   }
+  // Fruit (IqConfig::modeac_fruit_*, modes_fruit_*): replies from emitters
+  // outside the traffic, at Poisson times over the traffic's duration, one
+  // path, no geometry (the SNR is drawn directly).
+  const double duration = std::max(0.0, synth.duration_s);
+  const double f_lo = cfg.center_hz * (1.0 + cfg.rx_ppm * 1e-6);
+  auto fruit_snr = [](Rng& r, double lo, double hi, double slope) {
+    // Density proportional to 10^(-slope SNR / 10) over [lo, hi] (slope 1:
+    // emitters spread evenly over the area, power ~ 1/r^2, so N(> P) ~ 1/P;
+    // slope 0: uniform in dB). Inverse CDF.
+    const double u = r.uniform();
+    if (slope <= 0.0 || hi <= lo) return lo + (hi - lo) * u;
+    const double k = slope * pm::kLn10 / 10.0;  // per dB, natural log
+    return lo - pm::log(1.0 - u * (1.0 - pm::exp(-k * (hi - lo)))) / k;
+  };
+  auto add_fruit = [&](double t, double snr, Rng& r, IqMessage& m) {
+    const double offset = std::clamp(gaussian(r) * cfg.tx_offset_sd_hz, -1e6, 1e6);
+    m.phase0 = pm::kTwoPi * r.uniform();
+    m.tx_ns = synth.start_rx_ns + static_cast<std::uint64_t>(std::llround(t * 1e9));
+    m.fruit = true;
+    m.snr_db = snr;
+    m.link.power_dbm = plan.noise_dbm + snr;
+    m.link.baseband_hz = cfg.center_hz + offset - f_lo;
+    if (cfg.lo_drift_ppm_per_s != 0.0) m.link.baseband_hz -= cfg.center_hz * cfg.lo_drift_ppm_per_s * 1e-6 * t;
+    m.link.n_paths = 1;
+    m.link.paths[0] = {0.0, std::sqrt(pm::db_to_power(m.link.power_dbm - cfg.full_scale_dbm)), 0.0,
+                       m.link.baseband_hz};
+    m.tx_offset_hz = offset;
+    m.arrival_s = t;
+    const double sample_rate_ratio = 1.0 + (cfg.rx_ppm + cfg.sample_clock_drift_ppm_per_s * t) * 1e-6;
+    m.observed_hz = m.link.baseband_hz / sample_rate_ratio;
+    m.sample_pos = clock.sample_at(t);
+    m.first_sample = std::max<std::int64_t>(static_cast<std::int64_t>(std::floor(clock.sample_at(t - edge))) - 1, 0);
+    m.last_sample = static_cast<std::int64_t>(std::ceil(clock.sample_at(t + message_duration_s(m) + edge))) + 1;
+    plan.total_samples = std::max(plan.total_samples, static_cast<std::uint64_t>(m.last_sample) + 1);
+    plan.messages.push_back(m);
+  };
+  if (cfg.modeac_fruit_hz > 0.0) {
+    Rng fr(mix(cfg.seed, 0xF2017AC000000000ULL));
+    for (double t = 0.0;;) {
+      t += -pm::log(1.0 - fr.uniform()) / cfg.modeac_fruit_hz;
+      if (t >= duration) break;
+      const double snr = fruit_snr(fr, cfg.modeac_fruit_snr_min_db, cfg.modeac_fruit_snr_max_db, cfg.modeac_fruit_slope);
+      const bool mode_c = fr.chance(0.5);
+      const std::uint64_t pick = fr.next();
+      std::uint16_t code = 0;
+      if (mode_c) {
+        // -1,000 ... 45,000 ft in 100 ft steps.
+        const auto hundreds = static_cast<std::int32_t>(pick % 461u) - 10;
+        code = modes::feet_to_gillham(hundreds * 100).value_or(0);
+      } else {
+        code = static_cast<std::uint16_t>(pick & 0x7777u);
+      }
+      IqMessage m;
+      m.len = 2;
+      m.mode_ac = mode_c ? 'C' : 'A';
+      m.bytes[0] = static_cast<std::uint8_t>(code >> 8);
+      m.bytes[1] = static_cast<std::uint8_t>(code & 0xFF);
+      add_fruit(t, snr, fr, m);
+      ++plan.stats.modeac_fruit;
+    }
+  }
+  if (cfg.modes_fruit_hz > 0.0) {
+    Rng fr(mix(cfg.seed, 0xF2017D5000000000ULL));
+    for (double t = 0.0;;) {
+      t += -pm::log(1.0 - fr.uniform()) / cfg.modes_fruit_hz;
+      if (t >= duration) break;
+      const double snr = fruit_snr(fr, cfg.modes_fruit_snr_min_db, cfg.modes_fruit_snr_max_db, cfg.modes_fruit_slope);
+      // Format mix: DF0 35%, DF11 35%, DF4 15%, DF17 15%; random content
+      // and address, parity right (AP formats overlay the address).
+      const double which = fr.uniform();
+      const int df = which < 0.35 ? 0 : which < 0.70 ? 11 : which < 0.85 ? 4 : 17;
+      IqMessage m;
+      m.len = df == 17 ? 14 : 7;
+      const auto icao = static_cast<std::uint32_t>(fr.below(0xFFFFFFu) + 1u);
+      for (int b = 0; b < m.len - 3; ++b) m.bytes[b] = static_cast<std::uint8_t>(fr.next() >> 56);
+      m.bytes[0] = static_cast<std::uint8_t>(static_cast<unsigned>(df) << 3 | (m.bytes[0] & 0x07u));
+      if (df == 11 || df == 17) {
+        m.bytes[0] = static_cast<std::uint8_t>(static_cast<unsigned>(df) << 3 | 5u);  // CA 5: airborne
+        m.bytes[1] = static_cast<std::uint8_t>(icao >> 16);
+        m.bytes[2] = static_cast<std::uint8_t>(icao >> 8);
+        m.bytes[3] = static_cast<std::uint8_t>(icao);
+      }
+      std::uint32_t parity = modes::crc24(m.bytes, static_cast<std::size_t>(m.len - 3));
+      if (df == 0 || df == 4) parity ^= icao;
+      m.bytes[m.len - 3] = static_cast<std::uint8_t>(parity >> 16);
+      m.bytes[m.len - 2] = static_cast<std::uint8_t>(parity >> 8);
+      m.bytes[m.len - 1] = static_cast<std::uint8_t>(parity);
+      m.icao = icao;
+      add_fruit(t, snr, fr, m);
+      ++plan.stats.modes_fruit;
+    }
+  }
 
   std::stable_sort(plan.messages.begin(), plan.messages.end(),
                    [](const IqMessage& a, const IqMessage& b) { return a.first_sample < b.first_sample; });
@@ -771,10 +885,42 @@ std::size_t render_iq_chunk(const IqPlan& plan, const IqConfig& cfg, std::uint64
                              [](const IqMessage& m, std::int64_t v) { return m.first_sample < v; });
   const auto end_sample = static_cast<std::int64_t>(n0 + n) - 1;
   Interval pulses[4 + 112];
+  double gain_r[4 + 112], gain_i[4 + 112];
+  const bool jitter =
+      cfg.pulse_amp_jitter > 0.0 || cfg.pulse_phase_jitter_rad > 0.0 || cfg.pulse_phase_wander_rad > 0.0;
   for (; it != plan.messages.end() && it->first_sample <= end_sample; ++it) {
     const IqMessage& m = *it;
     if (m.last_sample < static_cast<std::int64_t>(n0)) continue;
     const int np = m.mode_ac ? mode_ac_intervals(m.bytes, pulses) : pulse_intervals(m.bytes, m.len, pulses);
+    // Per-pulse transmitter gains (IqConfig::pulse_*): drawn from the
+    // message's own stream, so every chunk a message touches gets the same
+    // ones. Three draws per pulse whatever is on, so turning one part on
+    // does not change the others.
+    if (jitter) {
+      Rng jr(mix(cfg.seed, mix((m.mode_ac ? 0x9F15EAC000000000ULL : 0x9F15E00000000000ULL) + m.icao, m.tx_ns)));
+      // Only a share of the transponders wander (decided per aircraft; per
+      // reply for fruit, which has no lasting identity).
+      double wander = cfg.pulse_phase_wander_rad;
+      if (wander > 0.0 && cfg.pulse_wander_share < 1.0) {
+        Rng wr(mix(cfg.seed, 0x9F15A11C00000000ULL + (m.fruit ? mix(m.icao, m.tx_ns) : m.icao)));
+        if (!wr.chance(cfg.pulse_wander_share)) wander = 0.0;
+      }
+      double walk = 0.0;
+      for (int q = 0; q < np; ++q) {
+        const double da = gaussian(jr);
+        const double dp = gaussian(jr);
+        const double dw = gaussian(jr);
+        if (q > 0) {
+          const double gap_us = 0.5e6 * ((pulses[q].a + pulses[q].b) - (pulses[q - 1].a + pulses[q - 1].b));
+          walk += wander * std::sqrt(gap_us) * dw;
+        }
+        const double g = std::max(0.0, 1.0 + cfg.pulse_amp_jitter * da);
+        double sn, cs;
+        pm::sincos(cfg.pulse_phase_jitter_rad * dp + walk, sn, cs);
+        gain_r[q] = g * cs;
+        gain_i[q] = g * sn;
+      }
+    }
     const std::int64_t s_begin = std::max<std::int64_t>(m.first_sample, static_cast<std::int64_t>(n0));
     const std::int64_t s_end = std::min<std::int64_t>(m.last_sample, end_sample);
     for (int p = 0; p < m.link.n_paths; ++p) {
@@ -807,8 +953,15 @@ std::size_t render_iq_chunk(const IqPlan& plan, const IqConfig& cfg, std::uint64
             const double up = (trel - pulses[q].a) / rise + 0.5;
             const double down = (pulses[q].b - trel) / fall + 0.5;
             const double env = std::clamp(std::min(up, down), 0.0, 1.0);
-            si += env * pr;
-            sq += env * pi;
+            if (jitter) {
+              const double er = env * gain_r[q];
+              const double ei = env * gain_i[q];
+              si += er * pr - ei * pi;
+              sq += er * pi + ei * pr;
+            } else {
+              si += env * pr;
+              sq += env * pi;
+            }
           }
           const double nr = pr * rr - pi * ri;
           pi = pr * ri + pi * rr;
@@ -949,6 +1102,15 @@ std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPl
   if (!scheduled) {
     j.add("\"tx_offset_sd_hz\": %.3f, \"tx_drift_sd_hz_per_s\": %.4f, ", cfg.tx_offset_sd_hz, cfg.tx_drift_sd_hz_per_s);
   }
+  if (cfg.tx_offset_tail_share > 0.0) {
+    j.add("\"tx_offset_tail\": {\"share\": %.4f, \"min_hz\": %.1f, \"max_hz\": %.1f}, ", cfg.tx_offset_tail_share,
+          cfg.tx_offset_tail_min_hz, cfg.tx_offset_tail_max_hz);
+  }
+  if (cfg.pulse_amp_jitter > 0.0 || cfg.pulse_phase_jitter_rad > 0.0 || cfg.pulse_phase_wander_rad > 0.0) {
+    j.add("\"pulse_amp_jitter\": %.4f, \"pulse_phase_jitter_rad\": %.4f, \"pulse_phase_wander_rad\": %.4f, "
+          "\"pulse_wander_share\": %.4f, ",
+          cfg.pulse_amp_jitter, cfg.pulse_phase_jitter_rad, cfg.pulse_phase_wander_rad, cfg.pulse_wander_share);
+  }
   j.add("\"tx_jitter_sd_hz\": %.3f, "
         "\"min_snr_db\": %.2f, \"tail_s\": %.3f, \"start_rx_ns\": %llu},\n",
         cfg.tx_jitter_sd_hz, cfg.min_snr_db, cfg.tail_s, static_cast<unsigned long long>(synth.start_rx_ns));
@@ -965,6 +1127,18 @@ std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPl
           cfg.modeac_rate_hz, cfg.modeac_radars, cfg.modeac_beam_deg, cfg.modeac_mode_c_share,
           cfg.modeac_reply_efficiency, cfg.modeac_spi_share, static_cast<unsigned long long>(plan.stats.modeac_replies),
           static_cast<unsigned long long>(plan.stats.modeac_too_weak));
+  }
+  if (cfg.modeac_fruit_hz > 0.0) {
+    j.add("    \"adsb:mode_ac_fruit\": {\"rate_hz\": %.3f, \"snr_min_db\": %.2f, \"snr_max_db\": %.2f, "
+          "\"slope\": %.3f, \"replies\": %llu},\n",
+          cfg.modeac_fruit_hz, cfg.modeac_fruit_snr_min_db, cfg.modeac_fruit_snr_max_db, cfg.modeac_fruit_slope,
+          static_cast<unsigned long long>(plan.stats.modeac_fruit));
+  }
+  if (cfg.modes_fruit_hz > 0.0) {
+    j.add("    \"adsb:mode_s_fruit\": {\"rate_hz\": %.3f, \"snr_min_db\": %.2f, \"snr_max_db\": %.2f, "
+          "\"slope\": %.3f, \"replies\": %llu},\n",
+          cfg.modes_fruit_hz, cfg.modes_fruit_snr_min_db, cfg.modes_fruit_snr_max_db, cfg.modes_fruit_slope,
+          static_cast<unsigned long long>(plan.stats.modes_fruit));
   }
   j.add("    \"adsb:transmitters\": [");
   for (std::size_t i = 0; i < plan.transmitters.size(); ++i) {
@@ -994,6 +1168,7 @@ std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPl
       const auto code = static_cast<std::uint16_t>(m.bytes[0] << 8 | m.bytes[1]);
       j.add("\"adsb:mode_ac\": \"%c\", \"adsb:spi\": %s, ", m.mode_ac,
             (code & modes::kModeAcSpiBit) ? "true" : "false");
+
       if (m.mode_ac == 'A') {
         j.add("\"adsb:squawk\": \"%04X\", ", code & 0x7777u);
       } else if (const auto ft = modes::gillham_to_feet(code)) {
@@ -1002,6 +1177,7 @@ std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPl
         j.add("\"adsb:modec_alt_ft\": null, ");
       }
     }
+    if (m.fruit) j.add("\"adsb:fruit\": true, ");
     j.add("\"adsb:hex\": \"%s\", \"adsb:icao\": \"%06X\", \"adsb:tx_ns\": %llu, \"adsb:sample_pos\": %.4f, ", hex,
           m.icao, static_cast<unsigned long long>(m.tx_ns), m.sample_pos);
     if (drifting) j.add("\"adsb:arrival_s\": %.12f, ", m.arrival_s);

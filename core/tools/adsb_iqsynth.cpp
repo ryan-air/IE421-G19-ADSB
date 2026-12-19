@@ -69,6 +69,12 @@ namespace {
                "  --tx-offset-sd HZ     per-aircraft carrier offset spread (default 100e3; clamped to +-1 MHz)\n"
                "  --tx-drift-sd HZ/S    per-aircraft drift spread (default 0.5)\n"
                "  --tx-jitter-sd HZ     per-message jitter (default 20)\n"
+               "  --tx-offset-tail SHARE,MIN,MAX  this share of aircraft at an offset uniform in [MIN, MAX] Hz\n"
+               "                        instead (real capture: 0.29,33e3,224e3 with --tx-offset-sd 13.5e3)\n"
+               "  --pulse-jitter AMP,RAD[,WANDER[,SHARE]]  per-pulse amplitude sd (fraction) and phase sd\n"
+               "                        (rad), and a phase random walk across the reply (rad per sqrt(us)) on\n"
+               "                        SHARE of the aircraft (default 1); default off; real captures:\n"
+               "                        0.06,0.06,0.07,0.25\n"
                "  --tx-power MIN,MAX    dBm (default 51,57: 125-500 W)\n"
                "  --tx-antenna MOUNT   omni | bottom | top (default omni)\n"
                "  --tx-shadow DB       opposite-hemisphere loss for bottom or top (default 15)\n"
@@ -89,6 +95,11 @@ namespace {
                "  --modeac-mode-c F     share of Mode C (altitude) interrogations (default 0.5; the rest Mode A)\n"
                "  --modeac-efficiency F share of interrogations answered (default 0.9)\n"
                "  --modeac-spi F        share of aircraft with ident (SPI) in their Mode A replies (default 0)\n"
+               "  --modeac-fruit HZ[,SNR_MIN,SNR_MAX[,SLOPE]]  Mode A/C replies per second from aircraft\n"
+               "                        outside the traffic (default 0 = none); SNR density ~ 10^(-SLOPE dB/10)\n"
+               "                        over [SNR_MIN, SNR_MAX] (default 0,30,1; SLOPE 0 = uniform in dB)\n"
+               "  --modes-fruit HZ[,SNR_MIN,SNR_MAX[,SLOPE]]  the same for Mode S replies (DF0/11/4/17,\n"
+               "                        random addresses) of aircraft outside the traffic\n"
                "output:\n"
                "  -o BASE | --data FILE|- | --meta FILE | --no-meta\n");
   std::exit(code);
@@ -262,7 +273,7 @@ int main(int argc, char** argv) {
       return argv[++i];
     };
     if (a == "--aircraft" || a == "--max-range" || a == "--ground" || a == "--surveillance" || a == "--no-df11" ||
-        a == "--tx-offset-sd" || a == "--tx-drift-sd" || a == "--tx-power") {
+        a == "--tx-offset-sd" || a == "--tx-drift-sd" || a == "--tx-power" || a == "--tx-offset-tail") {
       generated_option = a;
     }
     if (a == "-h" || a == "--help") usage(0);
@@ -321,6 +332,20 @@ int main(int argc, char** argv) {
     else if (a == "--tx-offset-sd") cfg.tx_offset_sd_hz = num(val(), a.c_str());
     else if (a == "--tx-drift-sd") cfg.tx_drift_sd_hz_per_s = num(val(), a.c_str());
     else if (a == "--tx-jitter-sd") cfg.tx_jitter_sd_hz = num(val(), a.c_str());
+    else if (a == "--tx-offset-tail") {
+      const auto v = nums(val(), "--tx-offset-tail", 3);
+      cfg.tx_offset_tail_share = v[0];
+      cfg.tx_offset_tail_min_hz = v[1];
+      cfg.tx_offset_tail_max_hz = v[2];
+    } else if (a == "--pulse-jitter") {
+      const std::string v = val();
+      const auto commas = static_cast<std::size_t>(std::count(v.begin(), v.end(), ','));
+      const auto parts = nums(v, "--pulse-jitter", std::clamp<std::size_t>(commas + 1, 2, 4));
+      cfg.pulse_amp_jitter = parts[0];
+      cfg.pulse_phase_jitter_rad = parts[1];
+      if (parts.size() >= 3) cfg.pulse_phase_wander_rad = parts[2];
+      if (parts.size() == 4) cfg.pulse_wander_share = parts[3];
+    }
     else if (a == "--tx-power") {
       const auto v = nums(val(), "--tx-power", 2);
       cfg.tx_power_min_dbm = v[0];
@@ -356,6 +381,27 @@ int main(int argc, char** argv) {
     else if (a == "--modeac-mode-c") cfg.modeac_mode_c_share = num(val(), a.c_str());
     else if (a == "--modeac-efficiency") cfg.modeac_reply_efficiency = num(val(), a.c_str());
     else if (a == "--modeac-spi") cfg.modeac_spi_share = num(val(), a.c_str());
+    else if (a == "--modeac-fruit") {
+      const std::string v = val();
+      const auto commas = static_cast<std::size_t>(std::count(v.begin(), v.end(), ','));
+      const auto parts = nums(v, "--modeac-fruit", commas == 0 ? 1 : commas <= 2 ? 3 : 4);
+      cfg.modeac_fruit_hz = parts[0];
+      if (parts.size() >= 3) {
+        cfg.modeac_fruit_snr_min_db = parts[1];
+        cfg.modeac_fruit_snr_max_db = parts[2];
+      }
+      if (parts.size() == 4) cfg.modeac_fruit_slope = parts[3];
+    } else if (a == "--modes-fruit") {
+      const std::string v = val();
+      const auto commas = static_cast<std::size_t>(std::count(v.begin(), v.end(), ','));
+      const auto parts = nums(v, "--modes-fruit", commas == 0 ? 1 : commas <= 2 ? 3 : 4);
+      cfg.modes_fruit_hz = parts[0];
+      if (parts.size() >= 3) {
+        cfg.modes_fruit_snr_min_db = parts[1];
+        cfg.modes_fruit_snr_max_db = parts[2];
+      }
+      if (parts.size() == 4) cfg.modes_fruit_slope = parts[3];
+    }
     else {
       std::fprintf(stderr, "adsb-iqsynth: unknown option %s\n", a.c_str());
       usage(1);
@@ -504,6 +550,11 @@ int main(int argc, char** argv) {
     std::fprintf(log, "  Mode A/C: %llu replies rendered (%llu below %.0f dB SNR), included above\n",
                  static_cast<unsigned long long>(plan.stats.modeac_replies),
                  static_cast<unsigned long long>(plan.stats.modeac_too_weak), cfg.min_snr_db);
+  }
+  if (cfg.modeac_fruit_hz > 0 || cfg.modes_fruit_hz > 0) {
+    std::fprintf(log, "  fruit: %llu Mode A/C and %llu Mode S replies rendered, included above\n",
+                 static_cast<unsigned long long>(plan.stats.modeac_fruit),
+                 static_cast<unsigned long long>(plan.stats.modes_fruit));
   }
   std::fprintf(log, "  SNR: <0 dB %llu, 0-10 %llu, 10-20 %llu, 20-30 %llu, >=30 %llu\n",
                static_cast<unsigned long long>(bins[0]), static_cast<unsigned long long>(bins[1]),

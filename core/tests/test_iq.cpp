@@ -5,12 +5,15 @@
 
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
 
 #include "adsb/common/hash.hpp"
 #include "adsb/common/portable_math.hpp"
+#include "adsb/modes/altitude.hpp"
+#include "adsb/modes/crc24.hpp"
 #include "adsb/modes/encoder.hpp"
 #include "adsb/sim/iq.hpp"
 #include "adsb/sim/synth.hpp"
@@ -157,6 +160,8 @@ double estimate_hz(const std::vector<float>& iq, const IqMessage& m, double fs, 
   }
   return std::atan2(si, sr) * fs / (2 * adsb::pm::kPi);
 }
+
+double pm_power_db(double amplitude) { return adsb::pm::power_to_db(amplitude * amplitude); }
 
 adsb::modes::Frame df17() {
   const auto cpr = adsb::modes::cpr_encode(40.5, -88.3, false, false);
@@ -1075,6 +1080,456 @@ TEST(IqScenario, SigmfMetadataHasTheRequiredFields) {
   std::size_t count = 0;
   for (std::size_t p = 0; (p = meta.find("\"adsb:hex\"", p)) != std::string::npos; ++p) ++count;
   EXPECT_EQ(count, plan.messages.size());
+}
+
+// ---------------------------------------------------------------------------
+// Realism options: per-pulse jitter, carrier-offset tail, Mode A/C fruit
+// ---------------------------------------------------------------------------
+
+// Stationary DF17s from one aircraft, 200 us apart (none overlap).
+std::vector<Transmission> spaced_df17s(const SynthConfig& syn, int count) {
+  std::vector<Transmission> txs;
+  for (int i = 0; i < count; ++i) txs.push_back(transmission(syn, df17(), 0.5, 30000, 0.0002 + 200e-6 * i));
+  return txs;
+}
+
+struct PulseGain {
+  double amp, phase, t_us;
+  int pulse;  // index of the physical (merged) pulse
+};
+
+// Complex gain at the centre of every pulse-carrying half-chip, relative to
+// the path amplitude and the message's carrier phase (no noise, no Doppler,
+// no offset: the carrier is constant).
+std::vector<PulseGain> half_chip_gains(const std::vector<float>& iq, const IqMessage& m, double fs) {
+  std::vector<int> hcs = {0, 2, 7, 9};
+  for (int i = 0; i < m.len * 8; ++i) {
+    const bool one = (m.bytes[i / 8] >> (7 - i % 8)) & 1;
+    hcs.push_back(16 + 2 * i + (one ? 0 : 1));
+  }
+  std::vector<PulseGain> out;
+  int pulse = -1;
+  for (std::size_t j = 0; j < hcs.size(); ++j) {
+    if (j == 0 || hcs[j] != hcs[j - 1] + 1) ++pulse;
+    const double t_us = 0.5 * hcs[j] + 0.25;
+    const auto k = static_cast<std::size_t>(std::llround(m.sample_pos + t_us * 1e-6 * fs));
+    const double re = static_cast<double>(iq[2 * k]), im = static_cast<double>(iq[2 * k + 1]);
+    double ph = std::atan2(im, re) - m.phase0;
+    ph = std::remainder(ph, 2 * adsb::pm::kPi);
+    out.push_back({std::hypot(re, im) / m.link.paths[0].amplitude, ph, t_us, pulse});
+  }
+  return out;
+}
+
+TEST(IqRealism, PulseJitterHasTheRequestedSpreadPerPhysicalPulse) {
+  const double fs = 12e6;  // 6 samples per half-chip: the centre sample is flat
+  SynthConfig syn;
+  syn.duration_s = 0.1;
+  const SynthOutput traffic = traffic_of(spaced_df17s(syn, 300));
+  IqConfig cfg = clean_config(fs);
+  cfg.pulse_amp_jitter = 0.08;
+  cfg.pulse_phase_jitter_rad = 0.06;
+  const IqPlan plan = plan_iq(syn, traffic, cfg);
+  ASSERT_EQ(plan.messages.size(), 300u);
+  const auto iq = render_all(plan, cfg);
+  double sa = 0, saa = 0, sp = 0, spp = 0, lag = 0, n = 0, nlag = 0;
+  std::size_t merged_pairs = 0;
+  for (const IqMessage& m : plan.messages) {
+    const auto g = half_chip_gains(iq, m, fs);
+    std::vector<double> per_pulse_amp;
+    for (std::size_t j = 0; j < g.size(); ++j) {
+      if (j > 0 && g[j].pulse == g[j - 1].pulse) {
+        // Both halves of a merged 1 us pulse share one gain.
+        EXPECT_NEAR(g[j].amp, g[j - 1].amp, 1e-6);
+        EXPECT_NEAR(g[j].phase, g[j - 1].phase, 1e-6);
+        ++merged_pairs;
+        continue;
+      }
+      sa += g[j].amp - 1;
+      saa += (g[j].amp - 1) * (g[j].amp - 1);
+      sp += g[j].phase;
+      spp += g[j].phase * g[j].phase;
+      per_pulse_amp.push_back(g[j].amp - 1);
+      ++n;
+    }
+    for (std::size_t j = 1; j < per_pulse_amp.size(); ++j) {
+      lag += per_pulse_amp[j] * per_pulse_amp[j - 1];
+      ++nlag;
+    }
+  }
+  ASSERT_GT(merged_pairs, 1000u);
+  const double amp_mean = sa / n, amp_sd = std::sqrt(saa / n - amp_mean * amp_mean);
+  const double ph_mean = sp / n, ph_sd = std::sqrt(spp / n - ph_mean * ph_mean);
+  EXPECT_NEAR(amp_mean, 0.0, 0.005);
+  EXPECT_NEAR(amp_sd, 0.08, 0.004);
+  EXPECT_NEAR(ph_mean, 0.0, 0.004);
+  EXPECT_NEAR(ph_sd, 0.06, 0.003);
+  EXPECT_NEAR(lag / nlag / (amp_sd * amp_sd), 0.0, 0.05);  // independent pulse to pulse
+}
+
+TEST(IqRealism, PhaseWanderIsARandomWalkAcrossTheReply) {
+  const double fs = 12e6;
+  SynthConfig syn;
+  syn.duration_s = 0.1;
+  const SynthOutput traffic = traffic_of(spaced_df17s(syn, 300));
+  IqConfig cfg = clean_config(fs);
+  cfg.pulse_phase_wander_rad = 0.04;
+  const IqPlan plan = plan_iq(syn, traffic, cfg);
+  const auto iq = render_all(plan, cfg);
+  double s_first = 0, s_end = 0;  // variance of the walk at the first pulse, and over the reply
+  double span_us = 0;
+  for (const IqMessage& m : plan.messages) {
+    const auto g = half_chip_gains(iq, m, fs);
+    EXPECT_NEAR(g.front().amp, 1.0, 1e-6);  // no amplitude jitter
+    EXPECT_NEAR(g.front().phase, 0.0, 1e-6);  // the walk starts at 0
+    const double d = std::remainder(g.back().phase - g.front().phase, 2 * adsb::pm::kPi);
+    s_end += d * d;
+    s_first += g.front().phase * g.front().phase;
+    span_us += g.back().t_us - g.front().t_us;
+  }
+  const double n = static_cast<double>(plan.messages.size());
+  // Pulse centres are about (span - pulse width) apart; within 15%.
+  const double expect = 0.04 * 0.04 * span_us / n;
+  EXPECT_NEAR(s_end / n, expect, 0.15 * expect);
+  EXPECT_LT(s_first / n, 1e-10);
+}
+
+TEST(IqRealism, OnlyTheChosenShareOfAircraftWander) {
+  const double fs = 12e6;
+  SynthConfig syn;
+  syn.duration_s = 0.2;
+  std::vector<Transmission> txs;
+  for (int i = 0; i < 400; ++i) {  // 400 aircraft, two replies each
+    for (int k = 0; k < 2; ++k) {
+      Transmission t = transmission(syn, df17(), 0.5, 30000, 0.0002 + 200e-6 * (2 * i + k));
+      t.icao = 0x100000u + static_cast<std::uint32_t>(i);
+      txs.push_back(t);
+    }
+  }
+  IqConfig cfg = clean_config(fs);
+  cfg.pulse_phase_wander_rad = 0.05;
+  cfg.pulse_wander_share = 0.25;
+  const IqPlan plan = plan_iq(syn, traffic_of(txs), cfg);
+  ASSERT_EQ(plan.messages.size(), 800u);
+  const auto iq = render_all(plan, cfg);
+  std::map<std::uint32_t, std::vector<bool>> wanders;
+  for (const IqMessage& m : plan.messages) {
+    const auto g = half_chip_gains(iq, m, fs);
+    double worst = 0;
+    for (const auto& p : g) worst = std::max(worst, std::fabs(p.phase));
+    wanders[m.icao].push_back(worst > 1e-4);
+  }
+  std::size_t yes = 0;
+  for (const auto& [icao, v] : wanders) {
+    ASSERT_EQ(v.size(), 2u);
+    EXPECT_EQ(v[0], v[1]) << std::hex << icao;  // decided per aircraft
+    yes += v[0];
+  }
+  EXPECT_NEAR(static_cast<double>(yes) / 400.0, 0.25, 0.07);  // sd 0.022
+}
+
+TEST(IqRealism, PulseJitterLeavesTheTruthAndOtherDrawsAlone) {
+  const SynthConfig s = scenario_synth();
+  const SynthOutput traffic = generate(s);
+  IqConfig off;
+  off.modeac_rate_hz = 2.0;
+  IqConfig on = off;
+  on.pulse_amp_jitter = 0.06;
+  on.pulse_phase_jitter_rad = 0.06;
+  on.pulse_phase_wander_rad = 0.035;
+  const IqPlan a = plan_iq(s, traffic, off);
+  const IqPlan b = plan_iq(s, traffic, on);
+  ASSERT_EQ(a.messages.size(), b.messages.size());
+  for (std::size_t i = 0; i < a.messages.size(); ++i) {
+    EXPECT_EQ(a.messages[i].tx_ns, b.messages[i].tx_ns);
+    EXPECT_EQ(a.messages[i].sample_pos, b.messages[i].sample_pos);
+    EXPECT_EQ(a.messages[i].phase0, b.messages[i].phase0);
+    EXPECT_EQ(a.messages[i].tx_offset_hz, b.messages[i].tx_offset_hz);
+  }
+  const auto x = render_all(a, off);
+  const auto y = render_all(b, on);
+  ASSERT_EQ(x.size(), y.size());
+  // Outside every message span the samples (noise) are identical; inside,
+  // the pulses differ.
+  std::vector<bool> inside(a.total_samples, false);
+  for (const IqMessage& m : a.messages) {
+    for (std::int64_t k = m.first_sample; k <= m.last_sample; ++k) inside[static_cast<std::size_t>(k)] = true;
+  }
+  std::size_t differ = 0;
+  for (std::size_t k = 0; k < a.total_samples; ++k) {
+    const bool same = x[2 * k] == y[2 * k] && x[2 * k + 1] == y[2 * k + 1];
+    if (!inside[k]) ASSERT_TRUE(same) << k;
+    else differ += !same;
+  }
+  EXPECT_GT(differ, 1000u);
+  // Zero jitter is the default path, byte for byte.
+  IqConfig zero = off;
+  zero.pulse_amp_jitter = 0.0;
+  EXPECT_EQ(0, std::memcmp(render_all(plan_iq(s, traffic, zero), zero).data(), x.data(), x.size() * sizeof(float)));
+}
+
+TEST(IqRealism, PulseJitterIsDeterministicAndIndependentOfChunking) {
+  const SynthConfig s = scenario_synth();
+  const SynthOutput traffic = generate(s);
+  IqConfig cfg;
+  cfg.pulse_amp_jitter = 0.06;
+  cfg.pulse_phase_jitter_rad = 0.06;
+  cfg.pulse_phase_wander_rad = 0.035;
+  cfg.modeac_fruit_hz = 2000;
+  const IqPlan plan = plan_iq(s, traffic, cfg);
+  const auto forward = render_all(plan, cfg);
+  std::vector<float> backward(forward.size());
+  std::vector<float> chunk(2 * kIqChunkSamples);
+  const std::uint64_t chunks = (plan.total_samples + kIqChunkSamples - 1) / kIqChunkSamples;
+  ASSERT_GT(chunks, 2u);
+  for (std::uint64_t c = chunks; c-- > 0;) {
+    const std::size_t n = render_iq_chunk(plan, cfg, c, chunk.data());
+    std::memcpy(backward.data() + 2 * c * kIqChunkSamples, chunk.data(), 2 * n * sizeof(float));
+  }
+  EXPECT_EQ(0, std::memcmp(forward.data(), backward.data(), forward.size() * sizeof(float)));
+  const auto again = render_all(plan_iq(s, traffic, cfg), cfg);
+  EXPECT_EQ(0, std::memcmp(forward.data(), again.data(), forward.size() * sizeof(float)));
+  // Another seed draws other gains.
+  IqConfig other = cfg;
+  other.seed = 2;
+  const auto o = render_all(plan_iq(s, traffic, other), other);
+  EXPECT_NE(0, std::memcmp(forward.data(), o.data(), std::min(forward.size(), o.size()) * sizeof(float)));
+}
+
+TEST(IqRealism, PulseGainsAreTheSameOnBothSidesOfAChunkBoundary) {
+  // Replies straddling chunk boundaries: each chunk draws the reply's gains
+  // again, so they must come from the reply alone. A phase walk shows a
+  // mismatch as a jump between neighbouring pulses at the boundary.
+  const double fs = 12e6;
+  SynthConfig syn;
+  syn.duration_s = 0.06;
+  IqConfig cfg = clean_config(fs);
+  cfg.pulse_phase_wander_rad = 0.07;
+  const IqPlan solo = plan_iq(syn, traffic_of({transmission(syn, df17(), 0.5, 30000, 0.0002)}), cfg);
+  const double delay = solo.messages[0].arrival_s - 0.0002;
+  std::vector<Transmission> txs;
+  for (int c = 1; c <= 8; ++c) {
+    const double mid = static_cast<double>(c) * static_cast<double>(kIqChunkSamples) / fs;
+    txs.push_back(transmission(syn, df17(), 0.5, 30000, mid - 60e-6 - delay));
+  }
+  const IqPlan plan = plan_iq(syn, traffic_of(txs), cfg);
+  ASSERT_EQ(plan.messages.size(), 8u);
+  const auto iq = render_all(plan, cfg);
+  double worst = 0;
+  for (const IqMessage& m : plan.messages) {
+    const auto chunk = static_cast<std::int64_t>(kIqChunkSamples);
+    const std::int64_t boundary = (m.first_sample / chunk + 1) * chunk;
+    ASSERT_GT(m.last_sample, boundary);  // straddles it
+    const auto g = half_chip_gains(iq, m, fs);
+    for (std::size_t j = 1; j < g.size(); ++j) {
+      if (g[j].pulse == g[j - 1].pulse) continue;
+      const double d = std::remainder(g[j].phase - g[j - 1].phase, 2 * adsb::pm::kPi);
+      // Centres of 0.5 us half-chips, so at least the gap between pulses.
+      worst = std::max(worst, std::fabs(d) / (0.07 * std::sqrt(g[j].t_us - g[j - 1].t_us)));
+    }
+  }
+  EXPECT_LT(worst, 4.5);  // in steps of the walk's own size
+  EXPECT_GT(worst, 1.0);  // the walk is there
+}
+
+TEST(IqRealism, CarrierOffsetTailMovesOnlyTheChosenShare) {
+  SynthConfig s = scenario_synth();
+  s.aircraft = 400;
+  s.duration_s = 0.05;
+  const SynthOutput traffic = generate(s);
+  IqConfig off;
+  off.tx_offset_sd_hz = 13.5e3;
+  IqConfig on = off;
+  on.tx_offset_tail_share = 0.3;
+  on.tx_offset_tail_min_hz = 33e3;
+  on.tx_offset_tail_max_hz = 224e3;
+  const IqPlan a = plan_iq(s, traffic, off);
+  const IqPlan b = plan_iq(s, traffic, on);
+  ASSERT_EQ(a.transmitters.size(), b.transmitters.size());
+  ASSERT_GE(a.transmitters.size(), 400u);
+  std::size_t moved = 0;
+  for (std::size_t i = 0; i < a.transmitters.size(); ++i) {
+    const IqTransmitter& x = a.transmitters[i];
+    const IqTransmitter& y = b.transmitters[i];
+    EXPECT_EQ(x.power_dbm, y.power_dbm);
+    EXPECT_EQ(x.drift_hz_per_s, y.drift_hz_per_s);
+    if (x.offset_hz != y.offset_hz) {
+      ++moved;
+      EXPECT_GE(y.offset_hz, 33e3);
+      EXPECT_LT(y.offset_hz, 224e3);
+    }
+  }
+  const double share = static_cast<double>(moved) / static_cast<double>(a.transmitters.size());
+  EXPECT_NEAR(share, 0.3, 0.07);  // 400 draws: sd 0.023
+  EXPECT_NE(sigmf_meta(s, on, b).find("\"tx_offset_tail\""), std::string::npos);
+  EXPECT_EQ(sigmf_meta(s, off, a).find("\"tx_offset_tail\""), std::string::npos);
+}
+
+TEST(IqRealism, ModeAcFruitArrivesAtTheRequestedRateAndLevel) {
+  SynthConfig s = scenario_synth();
+  s.duration_s = 0.5;
+  const SynthOutput traffic = generate(s);
+  IqConfig off;
+  IqConfig on = off;
+  on.modeac_fruit_hz = 8000;
+  on.modeac_fruit_snr_min_db = 3;
+  on.modeac_fruit_snr_max_db = 25;
+  on.modeac_fruit_slope = 0.0;  // uniform in dB
+  const IqPlan a = plan_iq(s, traffic, off);
+  const IqPlan b = plan_iq(s, traffic, on);
+  EXPECT_EQ(a.stats.modeac_fruit, 0u);
+  // Poisson: 4,000 expected, sd 63.
+  EXPECT_NEAR(static_cast<double>(b.stats.modeac_fruit), 4000.0, 300.0);
+  EXPECT_EQ(b.messages.size(), a.messages.size() + b.stats.modeac_fruit);
+  std::size_t fruit = 0, mode_c = 0, low_half = 0;
+  for (const IqMessage& m : b.messages) {
+    if (!m.fruit) continue;
+    ++fruit;
+    EXPECT_TRUE(m.mode_ac == 'A' || m.mode_ac == 'C');
+    EXPECT_EQ(m.len, 2);
+    EXPECT_EQ(m.icao, 0u);
+    EXPECT_GE(m.snr_db, 3.0);
+    EXPECT_LT(m.snr_db, 25.0);
+    EXPECT_NEAR(m.snr_db, pm_power_db(m.link.paths[0].amplitude) + on.full_scale_dbm - b.noise_dbm, 1e-9);
+    const auto code = static_cast<std::uint16_t>(m.bytes[0] << 8 | m.bytes[1]);
+    EXPECT_EQ(code & ~0x7777u, 0u);
+    if (m.mode_ac == 'C') {
+      ++mode_c;
+      EXPECT_TRUE(adsb::modes::gillham_to_feet(code).has_value()) << std::hex << code;
+    }
+    low_half += m.snr_db < 14.0;
+    EXPECT_LE(m.last_sample, static_cast<std::int64_t>(b.total_samples) - 1);
+  }
+  EXPECT_EQ(fruit, b.stats.modeac_fruit);
+  EXPECT_NEAR(static_cast<double>(mode_c) / static_cast<double>(fruit), 0.5, 0.05);
+  EXPECT_NEAR(static_cast<double>(low_half) / static_cast<double>(fruit), 0.5, 0.05);  // uniform in dB
+  // The Mode S messages are the same messages; only collision flags change.
+  std::size_t j = 0;
+  for (const IqMessage& m : b.messages) {
+    if (m.fruit) continue;
+    ASSERT_LT(j, a.messages.size());
+    EXPECT_EQ(m.tx_ns, a.messages[j].tx_ns);
+    EXPECT_EQ(m.sample_pos, a.messages[j].sample_pos);
+    EXPECT_GE(m.collided, a.messages[j].collided);
+    ++j;
+  }
+  EXPECT_GT(b.stats.collided, a.stats.collided);
+  const std::string meta = sigmf_meta(s, on, b);
+  std::size_t marked = 0;
+  for (std::size_t p = 0; (p = meta.find("\"adsb:fruit\": true", p)) != std::string::npos; ++p) ++marked;
+  EXPECT_EQ(marked, b.stats.modeac_fruit);
+  EXPECT_NE(meta.find("\"adsb:mode_ac_fruit\""), std::string::npos);
+}
+
+TEST(IqRealism, ModeSFruitHasValidParityAndTheFormatMix) {
+  SynthConfig s;
+  s.duration_s = 0.5;
+  IqConfig cfg;
+  cfg.modes_fruit_hz = 8000;
+  cfg.modes_fruit_snr_min_db = -6;
+  cfg.modes_fruit_snr_max_db = 6;
+  const IqPlan plan = plan_iq(s, traffic_of({}), cfg);
+  EXPECT_NEAR(static_cast<double>(plan.stats.modes_fruit), 4000.0, 300.0);
+  EXPECT_EQ(plan.stats.modeac_fruit, 0u);
+  std::map<int, std::size_t> by_df;
+  for (const IqMessage& m : plan.messages) {
+    ASSERT_TRUE(m.fruit);
+    EXPECT_EQ(m.mode_ac, 0);
+    const int df = m.bytes[0] >> 3;
+    ++by_df[df];
+    EXPECT_EQ(m.len, df == 17 ? 14 : 7);
+    const std::uint32_t parity = static_cast<std::uint32_t>(m.bytes[m.len - 3]) << 16 |
+                                 static_cast<std::uint32_t>(m.bytes[m.len - 2]) << 8 | m.bytes[m.len - 1];
+    const std::uint32_t crc = adsb::modes::crc24(m.bytes, static_cast<std::size_t>(m.len - 3));
+    if (df == 11 || df == 17) {
+      EXPECT_EQ(parity, crc);
+      EXPECT_EQ(static_cast<std::uint32_t>(m.bytes[1]) << 16 | static_cast<std::uint32_t>(m.bytes[2]) << 8 | m.bytes[3],
+                m.icao);
+    } else {
+      EXPECT_EQ(parity ^ crc, m.icao);  // address/parity
+    }
+    EXPECT_GE(m.snr_db, -6.0);
+    EXPECT_LE(m.snr_db, 6.0);
+  }
+  const double n = static_cast<double>(plan.messages.size());
+  EXPECT_NEAR(static_cast<double>(by_df[0]) / n, 0.35, 0.04);
+  EXPECT_NEAR(static_cast<double>(by_df[11]) / n, 0.35, 0.04);
+  EXPECT_NEAR(static_cast<double>(by_df[4]) / n, 0.15, 0.03);
+  EXPECT_NEAR(static_cast<double>(by_df[17]) / n, 0.15, 0.03);
+  EXPECT_EQ(by_df.size(), 4u);
+}
+
+TEST(IqRealism, FruitSnrFollowsTheAreaLaw) {
+  SynthConfig s;
+  s.duration_s = 1.0;
+  IqConfig cfg;
+  cfg.modeac_fruit_hz = 20000;
+  cfg.modeac_fruit_snr_min_db = 0;
+  cfg.modeac_fruit_snr_max_db = 30;  // default slope 1: N(> P) ~ 1/P
+  const IqPlan plan = plan_iq(s, traffic_of({}), cfg);
+  double n = 0, below10 = 0, below20 = 0;
+  for (const IqMessage& m : plan.messages) {
+    ASSERT_TRUE(m.fruit);
+    EXPECT_GE(m.snr_db, 0.0);
+    EXPECT_LE(m.snr_db, 30.0);
+    ++n;
+    below10 += m.snr_db < 10.0;
+    below20 += m.snr_db < 20.0;
+  }
+  ASSERT_GT(n, 19000);
+  // P(SNR < x) = (1 - 10^(-x/10)) / (1 - 10^-3).
+  EXPECT_NEAR(below10 / n, 0.9 / 0.999, 0.006);
+  EXPECT_NEAR(below20 / n, 0.99 / 0.999, 0.003);
+}
+
+TEST(IqRealism, AFruitReplyRendersItsPulsesAtItsLevel) {
+  const double fs = 12e6;
+  SynthConfig syn;
+  syn.duration_s = 0.01;
+  IqConfig cfg = clean_config(fs);
+  cfg.modeac_fruit_hz = 300;
+  cfg.modeac_fruit_snr_min_db = 20;
+  cfg.modeac_fruit_snr_max_db = 20;
+  const IqPlan plan = plan_iq(syn, traffic_of({}), cfg);
+  ASSERT_GE(plan.messages.size(), 1u);
+  const auto iq = render_all(plan, cfg);
+  for (const IqMessage& m : plan.messages) {
+    if (m.collided) continue;
+    const double a = m.link.paths[0].amplitude;
+    EXPECT_NEAR(pm_power_db(a) + cfg.full_scale_dbm - plan.noise_dbm, 20.0, 1e-9);
+    // F1 at 0 and F2 at 20.3 us, 0.45 us wide; nothing 1 us before F1.
+    EXPECT_NEAR(mag(iq, m.sample_pos + 0.225e-6 * fs), a, a * 1e-3);
+    EXPECT_NEAR(mag(iq, m.sample_pos + 20.525e-6 * fs), a, a * 1e-3);
+    EXPECT_LT(mag(iq, m.sample_pos - 1e-6 * fs), a * 1e-6);
+  }
+}
+
+TEST(IqRealism, ConfigValidation) {
+  std::string why;
+  auto bad = [&](auto mutate) {
+    IqConfig c;
+    mutate(c);
+    return !validate_iq_config(c, &why) && !why.empty();
+  };
+  EXPECT_TRUE(bad([](IqConfig& c) { c.pulse_amp_jitter = -0.1; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.pulse_amp_jitter = 0.6; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.pulse_phase_jitter_rad = 4; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.pulse_phase_wander_rad = -1; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.tx_offset_tail_share = 1.5; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.tx_offset_tail_max_hz = c.tx_offset_tail_min_hz - 1; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.modeac_fruit_hz = -1; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.modeac_fruit_snr_max_db = c.modeac_fruit_snr_min_db - 1; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.modeac_fruit_slope = -0.5; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.modes_fruit_hz = 2e5; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.modes_fruit_snr_max_db = c.modes_fruit_snr_min_db - 1; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.pulse_wander_share = 1.5; }));
+  IqConfig ok;
+  ok.pulse_amp_jitter = 0.06;
+  ok.pulse_phase_jitter_rad = 0.06;
+  ok.pulse_phase_wander_rad = 0.035;
+  ok.tx_offset_tail_share = 0.29;
+  ok.modeac_fruit_hz = 9000;
+  EXPECT_TRUE(validate_iq_config(ok, &why)) << why;
 }
 
 }  // namespace

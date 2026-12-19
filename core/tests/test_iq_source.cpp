@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -20,6 +21,7 @@
 #include "adsb/demod/demod.hpp"
 #include "adsb/ingest/iq_ring.hpp"
 #include "adsb/ingest/iq_source.hpp"
+#include "adsb/modes/mode_ac.hpp"
 #include "adsb/sim/iq.hpp"
 #include "adsb/sim/synth.hpp"
 
@@ -606,3 +608,70 @@ TEST(IqSource, ReadsSigmfAndRejectsBadConfigurations) {
 }
 
 }  // namespace
+
+// The shared DemodFrame -> Record conversion (IqSource and adsb-sic): radio
+// time as to_beast() writes it, the end sample for rx_ns, type, signal and
+// the upstream flags.
+TEST(FrameRecord, TimesTypesAndFlagsFollowTheFrame) {
+  const double fs = 2.4e6, spu = fs / 1e6;
+  auto beast_ts = [&](const demod::DemodFrame& f) {
+    std::vector<std::uint8_t> b;
+    demod::to_beast(f, fs, b);
+    std::vector<std::uint8_t> u;  // unescaped body
+    for (std::size_t i = 2; i < b.size(); ++i) {
+      u.push_back(b[i]);
+      if (b[i] == 0x1A) ++i;
+    }
+    std::uint64_t ts = 0;
+    for (int i = 0; i < 6; ++i) ts = ts << 8 | u[static_cast<std::size_t>(i)];
+    return ts;
+  };
+  demod::DemodFrame f{};
+  f.len = 14;
+  for (int i = 0; i < 14; ++i) f.bytes[i] = static_cast<std::uint8_t>(0x8D + i);
+  f.sample_pos = 1000.25;
+  f.signal = 0.5f;
+  double end = 0.0;
+  record::Record r = ingest::frame_record(f, fs, 3, end);
+  EXPECT_EQ(r.radio_ts, 5001u);  // 1000.25 samples x 5 ticks per sample
+  EXPECT_EQ(r.radio_ts, beast_ts(f));
+  EXPECT_DOUBLE_EQ(end, 1000.25 + 120.0 * spu);
+  EXPECT_EQ(r.rx_ns, 0u);
+  EXPECT_EQ(r.type, '3');
+  EXPECT_EQ(r.len, 14);
+  EXPECT_EQ(r.line, 3);
+  EXPECT_EQ(r.signal, 128);
+  EXPECT_EQ(r.flags, 0);
+  EXPECT_EQ(hex(r.payload, r.len), hex(f.bytes, 14));
+
+  f.len = 7;
+  f.corrected_bit = 40;
+  r = ingest::frame_record(f, fs, 0, end);
+  EXPECT_EQ(r.type, '2');
+  EXPECT_DOUBLE_EQ(end, 1000.25 + 64.0 * spu);
+  EXPECT_EQ(r.flags, record::record_flags::kRepaired);
+
+  f.corrected_bit = -1;
+  f.flipped_bits[0] = 33;
+  r = ingest::frame_record(f, fs, 0, end);
+  EXPECT_EQ(r.flags, record::record_flags::kBitsFlipped);
+  EXPECT_TRUE(r.changed_upstream());
+
+  // Mode A/C: timed at F2 (as readsb and to_beast), ends after F2's pulse.
+  f = demod::DemodFrame{};
+  f.len = 2;
+  f.bytes[0] = 0x12;
+  f.bytes[1] = 0x34;
+  f.sample_pos = 2000.0;
+  r = ingest::frame_record(f, fs, 0, end);
+  EXPECT_EQ(r.type, '1');
+  EXPECT_EQ(r.radio_ts, beast_ts(f));
+  EXPECT_EQ(r.radio_ts, static_cast<std::uint64_t>(std::llround((2000.0 + modes::kModeAcF2Us * spu) * 5.0)));
+  EXPECT_DOUBLE_EQ(end, 2000.0 + (modes::kModeAcF2Us + modes::kModeAcPulseUs) * spu);
+
+  // A frame starting before sample 0 has radio time 0.
+  f.len = 14;
+  f.sample_pos = -3.0;
+  r = ingest::frame_record(f, fs, 0, end);
+  EXPECT_EQ(r.radio_ts, 0u);
+}

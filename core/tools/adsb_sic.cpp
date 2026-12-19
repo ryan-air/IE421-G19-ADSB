@@ -21,7 +21,14 @@
 //      fitted by alternating least squares, then --robust Huber-weighted
 //      refits;
 //   4. the model is subtracted from the residual stream.
-// Clipped samples (|I| or |Q| >= 0.99 of full scale) are left out of the fit.
+// Clipped samples (|I| or |Q| >= --clip-level, default 0.99 of full scale)
+// are left out of the carrier estimate (CarrierConfig::clip_level, the same
+// threshold) and of the fit. The levels are those of to_complex(): integer
+// formats are scaled to +-1 full scale, cf32 is taken as it is. A cf32 file
+// at another scale (say +-1000) would have nearly every pulse sample above
+// 0.99 and cancel nothing, so a run is refused when more than a quarter of
+// the first block's samples (or of a shorter input) are at the clip level:
+// give such files --clip-level in their own units.
 //
 // On the professor's November 30 recording the subtraction removes about
 // 13 dB of strong replies (25 dB SNR and up) and at most about 20 dB. Real
@@ -40,6 +47,16 @@
 // Both demodulators use the same settings. The residual demodulator learns
 // addresses only from its own frames, so Address/Parity additions are rare.
 // --no-cancel feeds the unchanged samples to pass 2 (control: must add 0).
+//
+// Output: Beast files (--beast, --additions, --primary) carry no flags, so
+// a frame whose bits were solved from the CRC looks as clean as any other
+// there. --recording writes the same frames as --beast to an .adsbrec
+// (format version 2) whose per-record flags say what was changed upstream:
+// erasure frames are marked repaired, demodulator frames keep their own
+// marks (single-bit repair, weak bits flipped). The track engine then trusts
+// them as little as frames it repaired itself: they never create or confirm
+// a track. rx_ns is the frame's end on the sample clock (ns from sample 0),
+// radio_ts its start in 12 MHz ticks, as adsb-live --iq records them.
 
 #include <algorithm>
 #include <chrono>
@@ -59,6 +76,7 @@
 #include "adsb/ingest/iq_source.hpp"
 #include "adsb/modes/crc_erasure.hpp"
 #include "adsb/modes/mode_ac.hpp"
+#include "adsb/record/recording.hpp"
 
 namespace {
 
@@ -75,6 +93,10 @@ void usage() {
                "  --beast FILE         pass-1 frames plus additions, in time order (Beast binary)\n"
                "  --additions FILE     additions only (Beast binary)\n"
                "  --primary FILE       pass-1 frames only (Beast binary)\n"
+               "  --recording FILE     the --beast frames as an .adsbrec (v2) with upstream flags:\n"
+               "                       erasure frames marked repaired (Beast has no flag field)\n"
+               "  --clip-level F       samples with |I| or |Q| >= F are clipped: not used in the carrier\n"
+               "                       estimate or the fit (default 0.99; cf32 at another scale: its units)\n"
                "  --donor-csv FILE     one row per fitted donor (diagnostics)\n"
                "  --residual FILE      write the residual stream (cf32) pass 2 reads\n"
                "  --taps L             FIR half-length of the donor model (0..8, default 2)\n"
@@ -153,12 +175,13 @@ int main(int argc, char** argv) {
     return 0;
   }
   adsb::demod::DemodConfig dcfg;
-  std::string format_arg, beast_path, add_path, primary_path, donor_csv, dump_path, known_path;
+  std::string format_arg, beast_path, add_path, primary_path, donor_csv, dump_path, known_path, rec_path;
   bool rate_given = false, cancel = true, cancel_ac = true;
   int taps = 2, iterations = 3, robust = 2, max_erasures = 12;
   bool erasures = false;
   double leftover = 0.25, erase_share = 0.25, min_ratio = 3.0;
   double huber = 1.5;
+  double clip_level = 0.99;
   double seg_us = 0.0;
   double min_snr = 0.0, dup_us = 200.0;
   for (int i = 2; i < argc; ++i) {
@@ -192,6 +215,8 @@ int main(int argc, char** argv) {
     else if (a == "--beast") beast_path = next();
     else if (a == "--additions") add_path = next();
     else if (a == "--primary") primary_path = next();
+    else if (a == "--recording") rec_path = next();
+    else if (a == "--clip-level") clip_level = num();
     else if (a == "--donor-csv") donor_csv = next();
     else if (a == "--residual") dump_path = next();
     else if (a == "--taps") {
@@ -228,7 +253,7 @@ int main(int argc, char** argv) {
   }
   if (!(max_erasures >= 0 && max_erasures <= 24) || !(iterations >= 1 && iterations <= 20) || !(robust >= 0 && robust <= 10) ||
       !(huber > 0 && huber <= 100) || !(seg_us >= 0 && seg_us <= 120) || !(leftover >= 0 && leftover <= 10) ||
-      !(erase_share > 0 && erase_share <= 10)) {
+      !(erase_share > 0 && erase_share <= 10) || !(clip_level > 0 && clip_level <= 1e9)) {
     std::fprintf(stderr, "adsb-sic: an option is out of range (see --help)\n");
     return 2;
   }
@@ -260,6 +285,7 @@ int main(int argc, char** argv) {
   }
   adsb::demod::CarrierConfig ccfg;
   ccfg.sample_rate_hz = dcfg.sample_rate_hz;
+  ccfg.clip_level = clip_level;
   std::string why;
   if (!adsb::demod::validate(dcfg, &why) || !adsb::demod::validate(ccfg, &why)) {
     std::fprintf(stderr, "adsb-sic: %s\n", why.c_str());
@@ -323,8 +349,8 @@ int main(int argc, char** argv) {
     return cd(static_cast<double>(v[2 * k]), static_cast<double>(v[2 * k + 1]));
   };
   auto clipped = [&](std::size_t k) {
-    return std::fabs(static_cast<double>(orig[2 * k])) >= 0.99 ||
-           std::fabs(static_cast<double>(orig[2 * k + 1])) >= 0.99;
+    return std::fabs(static_cast<double>(orig[2 * k])) >= clip_level ||
+           std::fabs(static_cast<double>(orig[2 * k + 1])) >= clip_level;
   };
 
   // Donors are fitted on the original samples. Fitting on the residual
@@ -713,6 +739,22 @@ int main(int argc, char** argv) {
     }
   };
 
+  // Input scale check (see the header): share of clipped samples in the
+  // first block, or in a shorter input.
+  std::uint64_t scale_samples = 0, scale_clipped = 0;
+  bool scale_checked = false;
+  auto scale_ok = [&]() {
+    scale_checked = true;
+    if (scale_clipped * 4 <= scale_samples) return true;
+    std::fprintf(stderr,
+                 "adsb-sic: %.0f%% of the first %llu samples have |I| or |Q| >= the clip level %g: the input is not "
+                 "scaled to +-1 full scale, so nearly every pulse would be left out (cf32 at another scale: "
+                 "--clip-level in its units)\n",
+                 100.0 * static_cast<double>(scale_clipped) / static_cast<double>(scale_samples),
+                 static_cast<unsigned long long>(scale_samples), clip_level);
+    return false;
+  };
+
   const auto t0 = std::chrono::steady_clock::now();
   std::size_t carry = 0;
   bool read_failed = false;
@@ -722,6 +764,13 @@ int main(int argc, char** argv) {
     const std::size_t n = have / bps;
     if (n > 0) {
       adsb::demod::to_complex(chunk.data(), n, fmt, cplx.data());
+      if (!scale_checked) {
+        for (std::size_t k = 0; k < n && scale_samples < block; ++k, ++scale_samples)
+          if (std::fabs(static_cast<double>(cplx[2 * k])) >= clip_level ||
+              std::fabs(static_cast<double>(cplx[2 * k + 1])) >= clip_level)
+            ++scale_clipped;
+        if (scale_samples >= block && !scale_ok()) return 2;
+      }
       if (n_hist + n > cap) {  // drop the oldest (already released) samples
         const std::size_t drop = n_hist + n - cap;
         if (base + static_cast<std::int64_t>(drop) > released) release(base + static_cast<std::int64_t>(drop));
@@ -746,6 +795,7 @@ int main(int argc, char** argv) {
     if (got == 0) break;
   }
   read_failed = std::ferror(in) != 0;
+  if (!scale_checked && scale_samples > 0 && !scale_ok()) return 2;
   if (in != stdin) std::fclose(in);
   take1(pass1.flush());
   release(base + static_cast<std::int64_t>(n_hist));
@@ -763,6 +813,7 @@ int main(int argc, char** argv) {
   for (const auto& g : fe) cand.emplace_back(g, true);
   std::stable_sort(cand.begin(), cand.end(), [](const auto& ca, const auto& cb) { return ca.first.sample_pos < cb.first.sample_pos; });
   std::vector<DemodFrame> adds;
+  std::vector<bool> add_erasure_flag;  // per addition: bits solved from the CRC
   std::size_t dups = 0, add_erasure = 0, add_pass2 = 0;
   auto near = [&](const std::vector<DemodFrame>& v, const DemodFrame& g) {
     DemodFrame key{};
@@ -774,6 +825,7 @@ int main(int argc, char** argv) {
   for (const auto& [g, er] : cand) {
     if (near(f1, g) || near(adds, g)) { ++dups; continue; }
     adds.push_back(g);
+    add_erasure_flag.push_back(er);
     ++(er ? add_erasure : add_pass2);
   }
 
@@ -798,6 +850,40 @@ int main(int argc, char** argv) {
   write(beast_path, merged);
   write(add_path, adds);
   write(primary_path, f1);
+  if (!rec_path.empty()) {
+    // The --beast frames, flagged, in rx_ns (frame end) order: a short
+    // reply can end before an overlapping longer one that started first.
+    std::vector<adsb::record::Record> recs;
+    recs.reserve(f1.size() + adds.size());
+    auto add_rec = [&](const DemodFrame& f, bool solved) {
+      double end_sample = 0.0;
+      adsb::record::Record r = adsb::ingest::frame_record(f, fs, 0, end_sample);
+      r.rx_ns = static_cast<std::uint64_t>(std::llround(std::max(0.0, end_sample) * 1e9 / fs));
+      if (solved) r.flags |= adsb::record::record_flags::kRepaired;
+      recs.push_back(r);
+    };
+    for (const auto& f : f1) add_rec(f, false);
+    for (std::size_t i = 0; i < adds.size(); ++i) add_rec(adds[i], add_erasure_flag[i]);
+    std::stable_sort(recs.begin(), recs.end(), [](const adsb::record::Record& a, const adsb::record::Record& b) {
+      return a.rx_ns < b.rx_ns;
+    });
+    adsb::record::RecordingInfo info;
+    info.source = "adsb-sic";
+    adsb::record::RecordingWriter rw;
+    std::string err;
+    if (!rw.open(rec_path, info, &err)) {
+      std::fprintf(stderr, "adsb-sic: %s\n", err.c_str());
+      write_failed = true;
+    } else {
+      bool rec_ok = true;
+      for (const auto& r : recs) rec_ok = rw.append(r) && rec_ok;
+      rec_ok = rw.close() && rec_ok;
+      if (!rec_ok) {
+        std::fprintf(stderr, "adsb-sic: cannot write %s\n", rec_path.c_str());
+        write_failed = true;
+      }
+    }
+  }
 
   std::uint64_t by_df[33] = {};
   for (const auto& f : adds) ++by_df[std::min<int>(f.df, 32)];

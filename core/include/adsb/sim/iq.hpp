@@ -110,10 +110,34 @@ struct IqConfig {
   double tx_offset_sd_hz = 100e3;  // Gaussian, clamped to the +-1 MHz tolerance
   double tx_drift_sd_hz_per_s = 0.5;
   double tx_jitter_sd_hz = 20.0;   // per message
+  // Carrier-offset tail (off when the share is 0): this share of the
+  // aircraft transmit at an offset uniform in [tail_min, tail_max] instead
+  // of the Gaussian one. On a real capture (core/README, "Who is in the
+  // tail") ~29% of the aircraft sat +33...+224 kHz above a main group of sd
+  // ~13.5 kHz. Drawn from its own stream: power, drift and the other
+  // aircraft's offsets are unchanged by it.
+  double tx_offset_tail_share = 0.0;
+  double tx_offset_tail_min_hz = 33e3;
+  double tx_offset_tail_max_hz = 224e3;
   TxAntenna tx_antenna = TxAntenna::kOmni;
   double tx_shadow_db = 15.0;      // loss on the opposite side of the fuselage
   double rise_us = 0.08;           // pulse edges (10-90%-ish; linear ramps)
   double fall_us = 0.12;
+  // Per-pulse transmitter jitter (off when all three sizes are 0). Every
+  // pulse of a reply (a merged Mode S pulse: two adjacent half-bits form one
+  // 1 us pulse; each Mode A/C pulse) gets its own complex gain: amplitude
+  // (1 + pulse_amp_jitter N(0,1)), phase pulse_phase_jitter_rad N(0,1)
+  // plus a random walk across the reply of pulse_phase_wander_rad per
+  // sqrt(us) between pulse centres. Only pulse_wander_share of the aircraft
+  // wander (chosen per aircraft). Independent pulse to pulse (the walk
+  // aside), the same on every path, drawn from per-message and per-aircraft
+  // streams of their own. Measured on strong isolated DF17s of real
+  // captures (core/README, "Synthetic IQ"): 0.06, 0.06, about 0.07 on about
+  // a quarter of the aircraft.
+  double pulse_amp_jitter = 0.0;
+  double pulse_phase_jitter_rad = 0.0;
+  double pulse_phase_wander_rad = 0.0;
+  double pulse_wander_share = 1.0;
 
   // Channel.
   bool doppler = true;
@@ -152,6 +176,28 @@ struct IqConfig {
   double modeac_mode_c_share = 0.5;
   double modeac_reply_efficiency = 0.9;
   double modeac_spi_share = 0.0;
+
+  // Mode A/C fruit (off when modeac_fruit_hz is 0): replies from aircraft
+  // that are not in the traffic (beyond the decode range, or answering
+  // radars this receiver cannot see), modeac_fruit_hz of them per second in
+  // total, at Poisson times, a random squawk or altitude code (half each), a
+  // carrier offset from the transmitter distribution, one path. The
+  // direct-path SNR has a density proportional to 10^(-slope SNR / 10) over
+  // [snr_min, snr_max]: slope 1 = emitters spread evenly over the area
+  // (received power ~ 1/r^2, so N(> P) ~ 1/P), slope 0 = uniform in dB.
+  // Calibration against real captures: core/README, "Synthetic IQ". Own
+  // random stream.
+  double modeac_fruit_hz = 0.0;
+  double modeac_fruit_snr_min_db = 0.0;
+  double modeac_fruit_snr_max_db = 30.0;
+  double modeac_fruit_slope = 1.0;
+  // Mode S fruit (off when modes_fruit_hz is 0): the same for Mode S
+  // replies of aircraft outside the traffic (DF0 35%, DF11 35%, DF4 15%,
+  // DF17 15%; random address and content, right parity). Own random stream.
+  double modes_fruit_hz = 0.0;
+  double modes_fruit_snr_min_db = 0.0;
+  double modes_fruit_snr_max_db = 30.0;
+  double modes_fruit_slope = 1.0;
 };
 
 // Checks every field is finite and in a physical range (the renderer assumes
@@ -225,6 +271,7 @@ struct IqMessage {
   std::uint8_t len = 0;
   std::uint8_t bytes[14] = {};
   char mode_ac = 0;
+  bool fruit = false;              // fruit (IqConfig::*_fruit_*): no position; Mode A/C icao 0
   double lat = 0.0, lon = 0.0, alt_ft = 0.0;
   double arrival_s = 0.0;          // direct path, true time since the start
   double sample_pos = 0.0;         // direct-path preamble start, in recording samples
@@ -249,6 +296,8 @@ struct IqPlanStats {
   std::uint64_t collided = 0;
   std::uint64_t modeac_replies = 0;  // Mode A/C replies rendered (included in rendered)
   std::uint64_t modeac_too_weak = 0;  // ... below min_snr_db (included in too_weak)
+  std::uint64_t modeac_fruit = 0;    // Mode A/C fruit rendered (included in rendered)
+  std::uint64_t modes_fruit = 0;     // Mode S fruit rendered (included in rendered)
 };
 
 struct IqPlan {

@@ -139,7 +139,7 @@ the decoded frames as a Group 05 replay.
 | Effect | Model |
 |---|---|
 | Waveform | Mode S PPM: preamble pulses at 0, 1, 3.5, 4.5 µs, then 56 or 112 bits of 1 µs; trapezoidal pulses (rise 0.08 µs, fall 0.12 µs by default); carrier phase continuous across the message |
-| Transmitter | Per aircraft: power 125–500 W, carrier offset from 1090 MHz (Gaussian, default σ 100 kHz, clamped to the ±1 MHz tolerance), linear drift; per message: jitter. All of it is in the truth |
+| Transmitter | Per aircraft: power 125–500 W, carrier offset from 1090 MHz (Gaussian, default σ 100 kHz, clamped to the ±1 MHz tolerance; optional one-sided tail, below), linear drift; per message: jitter; optional per-pulse amplitude and phase jitter (below). All of it is in the truth |
 | Geometry | WGS-84 positions; free-space path loss; propagation delay; vertical dipole receive antenna (2.15 dBi at the horizon, a null overhead) or isotropic |
 | Aircraft antenna (optional) | `--tx-antenna bottom` or `top` selects a mounted vertical monopole pattern. `--tx-shadow DB` sets the opposite-hemisphere loss. The default `omni` uses the original isotropic transmitter. |
 | Doppler | From the range rate along the line of sight, f_rx = f_tx (1 − ṙ/c): about ±0.9 kHz at 250 m/s |
@@ -210,6 +210,92 @@ python3 scripts/iq-score.py /tmp/scene.sigmf-meta decoded.beast    # or a --raw 
 ./build/release/tools/adsb-iqsynth -o /tmp/ac --aircraft 100 --duration 20 --modeac-rate 10 --modeac-spi 0.1
 ```
 
+#### Calibrated to real recordings
+
+The default scene is cleaner than a real receiver in ways that flatter some
+methods (interference cancellation cancelled ~17 dB of a synthetic reply but
+~13 dB of a strong real one). Four options, all off by default (default output
+and the pinned hashes are unchanged; each draws from random streams of its own,
+so turning one on does not move any other draw), close the measured gaps:
+
+| Option | Model | Measured on real captures |
+|---|---|---|
+| `--pulse-jitter AMP,RAD[,WANDER[,SHARE]]` | Each physical pulse (a merged 1 µs Mode S pulse counts as one; each Mode A/C pulse) gets a gain (1 + AMP·N(0,1))·e^(j·RAD·N(0,1)), independent pulse to pulse; plus, on SHARE of the aircraft, a phase random walk of WANDER rad/√µs across the reply. Same on every path | 0.06, 0.06, ~0.07, ~0.25 |
+| `--tx-offset-tail SHARE,MIN,MAX` | SHARE of the aircraft transmit at an offset uniform in [MIN, MAX] Hz instead of the Gaussian one (use with `--tx-offset-sd 13.5e3`) | 0.29, 33e3, 224e3 (see "Who is in the tail") |
+| `--modeac-fruit HZ[,LO,HI[,SLOPE]]` | Mode A/C replies from aircraft outside the traffic: Poisson times, random squawk or altitude, SNR density ∝ 10^(−SLOPE·dB/10) over [LO, HI] dB (SLOPE 1 = emitters spread evenly over the area, N(>P) ∝ 1/P; 0 = uniform in dB), one path | see the table below |
+| `--modes-fruit HZ[,LO,HI[,SLOPE]]` | The same for Mode S replies of aircraft outside the traffic: DF0 35%, DF11 35%, DF4 15%, DF17 15%, random addresses and content, right parity. Keep HI below the decode threshold (~6 dB): aircraft a decoder can follow belong in the traffic | |
+
+Fruit is annotated (`adsb:fruit: true`; Mode A/C fruit has `adsb:icao` 000000)
+and counted in the `adsb:mode_ac_fruit` / `adsb:mode_s_fruit` blocks. Each
+rendered message holds ~0.5 KB while planning (2.5× that at peak), and its
+annotation ~0.6 KB: 35,000 fruit replies per second cost ~1.3 GB of memory for
+30 s. Use `--no-meta` for long calibration scenes.
+
+**How the pulse numbers were measured.** [`scripts/iq-calib.py`](scripts/iq-calib.py)
+fits the complex amplitude of every physical pulse of strong isolated DF17s
+(SNR ≥ 30 dB, no other decoded frame within 150 µs, not clipped, at most 3 per
+aircraft) by least squares on the known pulse positions, after removing the
+frame's carrier and phase, and corrects for noise. On the Nov 30 capture (first
+30 s, 36 frames from 14 aircraft): amplitude sd 0.061 (p90 over aircraft 0.10),
+white phase 0.058 rad (from neighbouring pulses), amplitude lag-1 correlation
+−0.05 (independent pulse to pulse). The two halves of a merged 1 µs pulse are
+not independent (fitted separately they anticorrelate, −0.5: a fit artefact),
+so the unit is the physical pulse. Phase wander is per transponder: most
+aircraft have almost none (slow phase sd p50 0.03 rad over the reply), but
+~30% wander strongly (p90 0.31 rad); in an earlier pass without the per-aircraft
+cap, 29 of the 32 wandering frames came from one aircraft (one carrier offset). The Dec 14 captures
+(rx1, rx2; fewer strong frames, 7–8 aircraft) agree: amplitude 0.056–0.060,
+white phase 0.053–0.067 rad, 14–38% of aircraft wandering. On a synthetic scene
+the same fit returns what was set (0.06, 0.06, 0.035 → 0.061, 0.063, 0.034
+when every aircraft wanders) and ~0.005 without jitter. What the fit cannot
+remove is the within-pulse mismatch of an ideal rectangular pulse: the
+residual is −13.4 dB of the model on real replies and −27 to −30 dB on
+synthetic ones at the same SNR (−34 dB at higher SNR). That is the receiver's
+pulse shape (filtering, edges), which a cancellation can learn (the
+interference-cancellation prototype's FIR fit plateaued near 20 dB), while per-pulse jitter of 0.06 + 0.06 rad limits it to
+about −21 dB.
+
+**Calibration summary** (`iq-calib.py`, 30 s each, 2.4 MS/s; real = Nov 30
+capture, `rx2_20261130_192146.sc16`; synthetic = 150 aircraft around the same
+receiver, `--receiver 41.8825,-87.6441 --receiver-altitude 180 --full-scale -63`,
+cs16; "after" adds `--tx-offset-sd 13.5e3 --tx-offset-tail 0.29,33e3,224e3
+--pulse-jitter 0.06,0.06,0.07,0.25 --modes-fruit 3000,-6,6,0 --modeac-fruit
+32000,5,13,0`):
+
+| | Real | Synthetic before | Synthetic after |
+|---|---|---|---|
+| Mode S frames/s (decoded aircraft) | 420 (99) | 654 (137) | 648 (134) |
+| DF0 / DF4 / DF5 / DF11 / DF16 / DF17 per aircraft per s | 2.15 / 0.24 / 0.004 / 0.69 / 0.08 / 1.05 | 0 / 0.25 / 0.25 / 0.87 / 0 / 3.41 | same as before |
+| Mode A/C clean replies/s | 234 | 0 | 290 |
+| Mode A/C framing pairs/s (adsb-demod) | 9,085 | 1,025 | 6,365 |
+| Mode S preambles/s (adsb-demod) | 15,117 | 4,923 | 12,783 |
+| Decoded SNR p10 / p50 / p90 dB | 12.1 / 20.7 / 31.3 | 17.7 / 22.4 / 30.0 | 17.2 / 21.8 / 29.7 |
+| Carrier: main group sd, share > group + 30 kHz, tail median | 19.8 kHz, 0.31, +106 kHz | 106 kHz, 0.38 (and 0.38 below) | 17.2 kHz, 0.30, +95 kHz |
+| Mode S frames overlapping another decoded frame | 0.4% | 0.8% | 0.8% |
+| adsb-demod gated share | 0.146 | 0.027 | 0.096 |
+| Samples > noise + 6 / 10 / 20 dB | 0.127 / 0.060 / 0.013 | 0.072 / 0.050 / 0.027 | 0.129 / 0.066 / 0.025 |
+| 5 µs blocks > noise + 3 dB (weak energy) | 0.218 | 0.082 | 0.279 |
+| Pulse amplitude sd / white phase / wandering aircraft | 0.061 / 0.058 / 0.29 | 0.013 / 0.007 / 0 | 0.062 / 0.067 / 0.30 |
+| Pulse fit residual (shape mismatch) | −13.4 dB | −29.7 dB | −27.3 dB |
+
+The Dec 14 captures (higher gain: noise −33.7 dBFS) had 3,300–4,400 framing
+pairs/s, 239–261 clean Mode A/C replies/s, 0.13–0.14 weak-energy blocks and
+19–26% of aircraft in the carrier tail: framing-pair and gate counts depend on
+the gain, so compare recordings of similar noise level. The real channel is
+full of weak, unresolved energy (fruit): 97% of the framing pairs fail as
+garbled, 15,000 Mode S preambles/s for 420 decoded frames, and 22% of 5 µs
+blocks 3 dB over the noise, which the default scene lacks entirely. The fruit
+mix above was tuned by hand on 15 s scenes; it matches the preamble rate and
+the 6 and 10 dB occupancy, falls short on framing pairs (−30%) and gate
+occupancy, and overshoots the weak-energy blocks. Still open: the traffic mix
+(the generator has no DF0, DF16 or DF18 and too much DF5 and DF17 per aircraft;
+DF0 is the most common real format), the weak end of the decoded SNR
+distribution, and the receiver's pulse shape.
+
+```bash
+python3 scripts/iq-calib.py REAL.sc16@sc16q11 /tmp/scene.sigmf-data --seconds 30   # side by side
+```
+
 Open model extensions include aircraft attitude, antenna diversity, measured patterns by airframe, terrain reflections, intra-message frequency chirp, and the RTL-SDR's filter shape. The [MATLAB comparison](../bench/matlab/README.md) runs the MathWorks example on the same synthetic IQ and scores DF17 against SigMF truth.
 
 ### Tools and scripts
@@ -240,6 +326,7 @@ Open model extensions include aircraft attitude, antenna diversity, measured pat
 | [`scripts/check-ab.sh`](scripts/check-ab.sh) | A/B arbitration test: replay against ground truth, outages, live from two Beast servers (decisions repeat on replay), two IQ receivers against an independent count (CI) |
 | [`scripts/check-iq.sh`](scripts/check-iq.sh) | IQ generator test: determinism, formats, SigMF, and readsb decoding the files, scored against the truth (CI) |
 | [`scripts/iq-score.py`](scripts/iq-score.py) | Scores any decoder's output (Beast with timestamps, or `--raw` text) against an IQ file's truth, by SNR band and collisions |
+| [`scripts/iq-calib.py`](scripts/iq-calib.py) | Channel statistics of any IQ recording (traffic by DF, Mode A/C fruit, SNR, carrier spread, overlap, occupancy, per-pulse jitter), side by side, to calibrate `adsb-iqsynth` against real captures |
 | [`scripts/check-host.sh`](scripts/check-host.sh) | Report a machine's low-latency capabilities (NIC timestamps, AF_XDP, RDT, isolation, ...) |
 | [`scripts/tune-host.sh`](scripts/tune-host.sh) | Put a Linux benchmark host into a reproducible tuned state (dry-run by default), and revert it |
 | [`scripts/check-determinism.sh`](scripts/check-determinism.sh) | Prove the determinism contract: identical output across speeds, threading, and optimized vs naive builds |

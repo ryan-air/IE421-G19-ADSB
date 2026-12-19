@@ -13,12 +13,11 @@ const {pathToFileURL} = require('node:url');
 
 const maxRecording = 32 * 1024 ** 3;
 const loopback = '127.0.0.1';
-const beamSample = 'dec09-later-rx1.adsbrec';
-// The three-aircraft demo and the full RX1 decode share the same IQ timebase.
-const beamSampleHashes = new Map([
-  [53060, '36be006b113f2ebcaa1594f6a4755ba86c0d4496bd11594deee1fddfe96659bb'],
-  [2735763, 'b1f069689b4a0e41f80bc862fdb67a18df9e07ea5c630af3f004c88af3a0195c']
-]);
+const beamPresets = require('./beam-replay-presets.json');
+const beamSamples = new Map(beamPresets.map(p => [p.id, p]));
+// The full original RX1 decode has the same IQ clock as its packaged three-track clip.
+const knownSamples = [...beamPresets, {id: 'dec09-later', bytes: 2735763,
+  sha256: 'b1f069689b4a0e41f80bc862fdb67a18df9e07ea5c630af3f004c88af3a0195c'}];
 
 // Playback starts at the first published RX1 frame, which can follow silence in the IQ file.
 async function firstSampleSeconds(path) {
@@ -36,11 +35,12 @@ async function firstSampleSeconds(path) {
 }
 
 async function matchBeamSample(path) {
-  const expected = beamSampleHashes.get((await stat(path)).size);
-  if (!expected) return null;
-  const data = await readFile(path);
-  if (createHash('sha256').update(data).digest('hex') !== expected) return null;
-  return {recording: 'dec09-later', firstSampleSeconds: await firstSampleSeconds(path)};
+  const {size} = await stat(path);
+  const candidates = knownSamples.filter(sample => sample.bytes === size);
+  if (!candidates.length) return null;
+  const hash = createHash('sha256').update(await readFile(path)).digest('hex');
+  const match = candidates.find(sample => sample.sha256 === hash);
+  return match ? {recording: match.id, firstSampleSeconds: await firstSampleSeconds(path)} : null;
 }
 
 async function saveRecording(input, length, path) {
@@ -331,8 +331,11 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
     if (!req.is('application/octet-stream')) throw new Error('Choose an .adsbrec file.');
     await saveRecording(req, Number(req.get('Content-Length')), path);
   }));
-  app.post('/api/workbench/replay/beamforming', (req, res) => start(req, res, path =>
-    copyFile(join(__dirname, beamSample), path)));
+  app.post('/api/workbench/replay/beamforming', (req, res) => {
+    const preset = beamSamples.get(req.query.recording ?? 'dec09-later');
+    if (!preset) return res.status(400).json({error: 'Unknown beamforming recording.'});
+    return start(req, res, path => copyFile(join(__dirname, preset.file), path));
+  });
   app.post('/api/workbench/replay/run/:id', (req, res) => start(req, res, async (path) => {
     if (!/^[a-f0-9]{16}$/.test(req.params.id)) throw new Error('Choose a completed Workbench run.');
     const runUrl = workbenchOrigin + '/api/runs/' + req.params.id;

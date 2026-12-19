@@ -103,7 +103,13 @@ ends the replay. Importing the identical three-track file or the full reference 
 offers the toggle. Other recordings need a corresponding measured report and time
 alignment before the overlay can be enabled.
 
-AAL2814 and RPA4543 use a phase prediction updated every second. Over 12 scored
+Under **Replay and labs**, choose a **Beamforming pass** before playing. The
+recovered-window choices start a few seconds before the first newly scored
+window in each paired excerpt. Each has its own RX1 recording, radio clock,
+map fixes, candidate checks and RF measurements. The recorded lab also offers
+the per-window counts and exact added payloads for each choice.
+
+In the original 08:25:43 replay, AAL2814 and RPA4543 use a phase prediction updated every second. Over 12 scored
 windows each, the tracked beam added four and eleven replies respectively beyond
 either receiver, and missed two and four from the receiver union. ENY3429 retains
 its fixed-phase result of six additional replies. The overlay reads the

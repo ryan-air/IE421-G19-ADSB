@@ -1,4 +1,4 @@
-import {loadRecording} from './recordings.mjs';
+import {loadRecording, recordings} from './recordings.mjs';
 
 import {parseMeasurements, describeReply, windowSnr, windowStats, describeWindow, describeSite, drawPaths} from './replay-rf.mjs';
 
@@ -20,7 +20,9 @@ export function steeringLabel(row, seconds) {
   const fit = row.phaseFits[Math.floor(seconds - row.start)];
   const angle = -(fit.phaseRad + fit.rateRadPerSec * (seconds - fit.second));
   const degrees = Math.round(Math.atan2(Math.sin(angle), Math.cos(angle)) * 180 / Math.PI);
-  return 'Phase tracking · RX2 ' + degrees + '° · updated each second';
+  const source = fit.method === 'payload-pilots' ? ' · decoded-payload reference' :
+    fit.method === 'union-validated' ? ' · validated prior fit' : '';
+  return 'Phase tracking · RX2 ' + degrees + '° · updated each second' + source;
 }
 
 export function bindPassReplay(viewer) {
@@ -56,7 +58,8 @@ export function bindPassReplay(viewer) {
     }
     const {row, fixes, last, total, windowNew} = passAtTime(pass, seconds);
     const scored = row?.status === 'scored';
-    const outside = seconds < pass.trials[0].start ? 'Collecting phase references' : 'Scoring interval finished';
+    const outside = seconds < pass.trials[0].start ? 'Collecting phase references' :
+      seconds >= pass.trials.at(-1).end ? 'Scoring interval finished' : 'Between measured windows';
     el('window').textContent = row ? row.start + '–' + row.end + ' s · ' + steeringLabel(row, seconds) : outside;
     el('counts').textContent = row ? 'Full window: RX1 ' + row.rx1 + ' · RX2 ' + row.rx2 +
       ' · either ' + row.union + ' · magnitude ' + row.magnitude + ' · beam ' + (scored ? row.beam : '—') +
@@ -125,7 +128,8 @@ export function bindPassReplay(viewer) {
       if (generation !== current) return;
       let evidence;
       try {
-        const response = await fetch(new URL('./dec09-later-rf.jsonl', import.meta.url));
+        const file = recordings.find(item => item.id === beamPass.recording).file.replace('.json', '-rf.jsonl');
+        const response = await fetch(new URL(file, import.meta.url));
         if (!response.ok) throw Error('Could not load per-reply measurements.');
         evidence = parseMeasurements(await response.text(), data);
       } catch (error) {

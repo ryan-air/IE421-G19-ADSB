@@ -21,6 +21,7 @@ const managed = !values['without-workbench'];
 if (bundled && !managed) throw new Error('Choose either --with-workbench or --without-workbench.');
 const workbenchOrigin = process.env.GROUP05_IQ_WORKBENCH || (managed ? 'http://127.0.0.1:8765' : undefined);
 const panel = workbenchPanel(workbenchOrigin, managed);
+const beamPresets = JSON.parse(await readFile(new URL('./beam-replay-presets.json', import.meta.url), 'utf8'));
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const build = resolve(values['iq-build'] || join(root, 'core/build/release'));
 const tools = join(build, 'tools');
@@ -212,6 +213,9 @@ index = replaceOnce(index, '    <div id="controlPanel">', `
           <button type="button" id="beamforming-open" aria-haspopup="dialog">Beamforming Lab</button>
           ${managed ? '<button type="button" id="beam-replay-demo" disabled>Replay beamforming pass</button>' : ''}
         </div>
+        ${managed ? `<label class="beam-pass-choice">Beamforming pass
+          <select id="beam-pass-choice">${beamPresets.map(p => `<option value="${p.id}">${p.label}</option>`).join('')}</select>
+        </label>` : ''}
         <label class="group05-conflict-toggle"><input id="group05-controlled-conflict" type="checkbox"> Show controlled conflict (synthetic aircraft)</label>
       </details>
       <button type="button" id="beamforming-clear" hidden>Clear recorded pass</button>
@@ -324,7 +328,8 @@ if (bundled) {
   await symlink(modelDir, join(stage, 'public/models'), 'dir');
 }
 if (managed) {
-  await cp(join(root, 'bench/coherent/dec09-later-rx1.adsbrec'), join(stage, 'dec09-later-rx1.adsbrec'));
+  for (const {file} of beamPresets) await cp(join(root, 'bench/coherent', file), join(stage, file));
+  await cp(new URL('./beam-replay-presets.json', import.meta.url), join(stage, 'beam-replay-presets.json'));
   for (const file of ['workbench-launch.cjs', 'dashboard-replay.cjs']) {
     await cp(new URL('./' + file, import.meta.url), join(stage, file));
   }

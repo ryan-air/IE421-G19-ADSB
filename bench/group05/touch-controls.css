@@ -68,6 +68,9 @@
 #group05-tools, #import-rf > summary, #group05-playback, #beam-demo-error { padding: 9px 12px; }
 #group05-tools summary, #import-rf summary { color: var(--accent); font-weight: 650; cursor: pointer; }
 .group05-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 9px 0; }
+.beam-pass-choice { display: grid; gap: 3px; margin-bottom: 8px; }
+#beam-pass-choice { width: 100%; min-width: 0; }
+#group05-tools:has(#beam-replay-demo[hidden]) .beam-pass-choice { display: none; }
 .group05-conflict-toggle { display: flex; align-items: start; gap: 5px; }
 #group05-activity :is(button, select), .dialog-bar button, #group05-touch-controls button {
   padding: 6px 9px; border: 1px solid var(--edge); border-radius: 5px;

@@ -130,6 +130,72 @@ python3 bench/coherent/track_phase.py "$RX1" "$RX2" "$DEMOD" tracked.json \
 python3 bench/coherent/check_track_pass.py "$RX1" "$RX2" merged.json checked.json "$MATLAB" "$DEMOD"
 ```
 
+## Recovering windows with sparse shared replies
+
+Every one of the 35 skips above included a second with fewer than three usable
+shared pilots. In 23 windows all six lookbacks had zero accepted pilots. In 15
+windows neither individual receiver decoded the target during the window itself.
+The [window ledger](../results/phase-tracking/sparse-windows.csv) gives the original
+six pilot counts and the number of eligible seconds before and after the change.
+
+Keep each earlier accepted phase fit. For a missing second, use earlier clean
+DF17 payloads from either channel of the same aircraft to locate the recorded
+burst on both channels. Sample each bit's two pulse slots, subtract the slots
+and apply the decoded bit polarity. Average in 14 groups of eight bits. Search
+five timing offsets over ±1 sample, requiring the coherent group power relative
+to per-bit power, scaled by eight, to reach two on each channel. Require
+cross-channel coherence ≥0.65 and phase disagreement between burst halves
+≤0.35 rad. This checks for the decoded bit pattern even on the channel that
+did not decode the whole message. Fit the accepted phases using the original
+three-second lookback, three-pilot minimum and 0.6 concentration gate.
+
+If that fails, the final fallback uses six seconds of union-timed bursts with
+the original covariance gate. It requires at least five pilots. Fit all but the
+last two, require the training observations to span a second with ≤20° RMS
+error, and check both later predictions within 30°. The most recent check must
+be within 1.5 s. Both fallbacks exclude the final millisecond before the
+prediction boundary. No scored reply supplies its own steering weight.
+
+| December 9 recording label | New AAL2814 windows | RX1 or RX2 | Beam additions | Beam misses | MATLAB beam matches |
+|---|---:|---:|---:|---:|---:|
+| 08:22:14.997 | 1 | 26 | 3 | 0 | 3 |
+| 08:23:59.164 | 1 | 27 | 4 | 0 | 4 |
+| 08:27:27.497 | 7 | 196 | 3 | 14 | 3 |
+
+All nine needed the payload method. The original 61 window results repeated
+exactly. RPA4543 gained no complete windows. Of the remaining 26 across both
+aircraft, 19 had no eligible second and seven had one to five. The C++ decoder
+recovered none of the ten additions on the equal-window individual channels.
+MATLAB matched one addition on RX1 as well as the beam. In the newly qualified
+seconds using payload pilots, 17 subsequently received shared bursts passed the
+original phase-quality check. Their absolute prediction error had a median of
+13.5° and a 90th percentile of 30.5°.
+[Reply differences and candidate checks](../results/phase-tracking/sparse-replies.csv)
+
+Four further 1000000000-byte windows per channel start at 0, 312, 624 and 936
+seconds of the paired December 8 21:17:31.461 recording. Neither target ICAO
+decoded in either full individual stream in those excerpts. We also ran the same
+rule on the two aircraft with the most shared DF17 replies in the first 24 s of
+each excerpt. The eight control tracks went from 72 to 76 scored windows out of
+96. The four new windows contained 82 baseline replies, five MATLAB-confirmed
+additions and 13 beam misses. The ledgers list those aircraft separately, with each member's
+[IQ hashes and alignment](../results/phase-tracking/sparse-inputs.csv) and
+[full-excerpt receiver counts](../results/phase-tracking/sparse-traffic.csv).
+
+Use the following sequence on an extracted pair to reproduce a recovered-window
+replay. Set TOOLS to the directory containing the original release decoder,
+DEMOD to that decoder, and CARRIER to the carrier estimator. Use the capture
+label in the ledger and pass the chosen ICAOs with `--tracks` for other aircraft. Each clip uses RX1 frames with their original
+radio timestamps, including observed frames bracketing the measured windows.
+The candidate and RF measurements come from the original paired IQ.
+
+```sh
+python3 bench/coherent/track_phase.py "$RX1" "$RX2" "$DEMOD" study.json --capture "$LABEL" --sparse-pilots
+python3 bench/coherent/check_track_pass.py "$RX1" "$RX2" study.json checked.json "$MATLAB" "$DEMOD"
+python3 bench/coherent/build_sparse_replay.py "$RX1" "$RX2" checked.json "$TOOLS" pass.json rx1.adsbrec
+python3 bench/coherent/measure_pass.py "$RX1" "$RX2" pass.json "$DEMOD" pass-rf.jsonl --carrier "$CARRIER"
+```
+
 ## Reproduce
 
 Use the two CRC-verified members ending in

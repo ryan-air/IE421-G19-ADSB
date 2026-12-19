@@ -32,6 +32,84 @@ def fit_second(raw, shared, second, delay, floors):
     return fit
 
 
+def payload_phase(raw, event, delay):
+    """Use the decoded DF17 bits to separate the target's pulses from unrelated bursts."""
+    tick, payload, _ = event
+    bits = np.unpackbits(np.frombuffer(bytes.fromhex(payload), dtype=np.uint8))
+    polarity = 2. * bits - 1.
+    sample = tick / (CLOCK / RATE)
+    base = int(sample) - 3
+    if base + min(0, delay) < 0 or base + max(0, delay) + 300 > len(raw[0]):
+        return None
+    iq = [complex_samples(ch, base + shift, base + shift + 300)
+          for ch, shift in zip(raw, (0, delay))]
+    centers = sample - base + (8.25 + np.arange(112)) * (RATE / 1e6)
+    axis = np.arange(300)
+    best = None
+    for offset in (-1., -.5, 0., .5, 1.):
+        means, ratios = [], []
+        for channel in iq:
+            diff = polarity * (np.interp(centers + offset, axis, channel) -
+                               np.interp(centers + offset + 1.2, axis, channel))
+            groups = diff.reshape(14, 8).mean(axis=1)
+            means.append(groups)
+            power = np.mean(abs(diff)**2)
+            ratios.append(8 * np.mean(abs(groups)**2) / power if power else 0.)
+        # Noise has expected ratio one. Require the decoded pattern on both inputs.
+        weight = min(ratios)
+        if weight >= 2 and (best is None or weight > best[0]):
+            best = (weight, *means)
+    if best is None:
+        return None
+    _, a, b = best
+    products = b * a.conj()
+    z = products.sum()
+    coherence = abs(z) / np.sqrt(np.vdot(a, a).real * np.vdot(b, b).real)
+    split_error = abs(np.angle(products[:7].sum() * products[7:].sum().conj()))
+    if coherence >= .65 and split_error <= .35:
+        return float(np.angle(z))
+    return None
+
+
+def payload_fit(observations, second):
+    pilots = [(tick / CLOCK - second, angle) for tick, angle in observations
+              if (second - 3) * CLOCK <= tick < (second - .001) * CLOCK]
+    if len(pilots) < 3:
+        return None
+    times, angles = np.array(pilots).T
+    concentration = abs(np.mean(np.exp(1j * angles)))
+    if concentration < .6 or times[-1] == times[0]:
+        return None
+    rate, phase = np.polyfit(times, np.unwrap(angles), 1)
+    return dict(second=second, pilots=len(times), concentration=float(concentration),
+                phaseRad=float(phase), rateRadPerSec=float(rate), method='payload-pilots')
+
+
+def sparse_fit(raw, candidates, second, delay, floors):
+    """Fit earlier union-timed bursts and test the extrapolation on two later pilots."""
+    times, phases = [], []
+    for tick, _, _ in candidates:
+        if (second - 6) * CLOCK <= tick < (second - .001) * CLOCK:
+            sample = round(tick / 5)
+            bursts = [complex_samples(ch, sample + shift, sample + shift + 288)
+                      for ch, shift in zip(raw, (0, delay))]
+            measurement = phase_measurement(*bursts, *floors)
+            if measurement:
+                times.append(tick / CLOCK - second)
+                phases.append(measurement[0])
+    if len(times) < 5 or times[-1] < -1.5 or times[-3] - times[0] < 1:
+        return None
+    times = np.array(times)
+    phases = np.unwrap(phases)
+    rate, phase = np.polyfit(times[:-2], phases[:-2], 1)
+    error = np.angle(np.exp(1j * (phases - (phase + rate * times))))
+    if np.max(abs(error[-2:])) > np.deg2rad(30) or np.sqrt(np.mean(error[:-2]**2)) > np.deg2rad(20):
+        return None
+    # Keep the tested predictor. The last two observations are checks, not fit inputs.
+    return dict(second=second, pilots=len(times), phaseRad=float(phase), rateRadPerSec=float(rate),
+                method='union-validated', checkMaxDeg=float(np.rad2deg(np.max(abs(error[-2:])))))
+
+
 def phase_radians(row, sample_numbers):
     """RX2-minus-RX1 phase at each RX1 sample; extend edge fits only into decoder guards."""
     if 'phaseFits' not in row:
@@ -57,7 +135,7 @@ def tracked_window(raw, row, delay, floors):
     return output, begin * 5
 
 
-def evaluate(paths, demod, targets, label, work):
+def evaluate(paths, demod, targets, label, work, sparse_pilots=False):
     if paths[0].stat().st_size % 4 or paths[0].stat().st_size != paths[1].stat().st_size:
         raise ValueError('expected matched RX1/RX2 files containing whole sc16q11 samples')
     raw = [np.memmap(p, dtype='<i2', mode='r').reshape(-1, 2) for p in paths]
@@ -83,6 +161,12 @@ def evaluate(paths, demod, targets, label, work):
                   rate=RATE, rx2DelaySamples=delay, timingAnchors=len(offsets), tracks={})
     for key in targets:
         pilots = [e for e in shared if e[1][2:8] == key]
+        candidates = [e for e in full if e[1][2:8] == key] if sparse_pilots else []
+        observations = []
+        for event in candidates:
+            angle = payload_phase(raw, event, delay)
+            if angle is not None:
+                observations.append((event[0], angle))
         trials = []
         report['tracks'][key] = dict(trials=trials)
         for start in range(START, START + TRIALS*WINDOW, WINDOW):
@@ -91,8 +175,16 @@ def evaluate(paths, demod, targets, label, work):
             count, concentration, _ = calibrate(raw, pilots, start, delay, floors)
             base = [e for e in full if e[1][2:8] == key and start*CLOCK <= e[0] < end*CLOCK]
             fits = [fit_second(raw, pilots, sec, delay, floors) for sec in range(start, end)]
+            original_fits = fits
+            if sparse_pilots and not all('phaseRad' in fit for fit in fits):
+                fits = [fit if 'phaseRad' in fit else
+                        payload_fit(observations, fit['second']) or
+                        sparse_fit(raw, candidates, fit['second'], delay, floors) or fit
+                        for fit in original_fits]
             row = dict(start=start, end=end, fixedPilots=count, fixedConcentration=round(concentration, 3),
                        phaseFits=fits, union=len(base), status='insufficient phase calibration')
+            if sparse_pilots:
+                row['originalEligibleSeconds'] = sum('phaseRad' in fit for fit in original_fits)
             trials.append(row)
             if not all('phaseRad' in fit for fit in fits):
                 continue
@@ -156,6 +248,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ['rx1','rx2','demod','output']:
         parser.add_argument(name, type=Path)
+    parser.add_argument('--sparse-pilots', action='store_true', help='use payload-timed pilots and a validated six-second fallback')
     parser.add_argument('--capture', required=True)
     parser.add_argument('--tracks', nargs='+', default=['A082AC','A50192'])
     parser.add_argument('--reference', type=Path, help='original fixed-phase report to verify and update')
@@ -164,7 +257,7 @@ if __name__ == '__main__':
     if bool(args.reference) != bool(args.replay_output):
         parser.error('--reference and --replay-output must be used together')
     with tempfile.TemporaryDirectory() as tmp:
-        result = evaluate([args.rx1,args.rx2],args.demod.resolve(),args.tracks,args.capture,Path(tmp))
+        result = evaluate([args.rx1,args.rx2],args.demod.resolve(),args.tracks,args.capture,Path(tmp),args.sparse_pilots)
         if args.reference:
             merged = update_reference(json.loads(args.reference.read_text()), result, [args.rx1,args.rx2],
                                       args.demod.resolve(), Path(tmp))

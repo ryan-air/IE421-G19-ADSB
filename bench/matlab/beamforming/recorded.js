@@ -19,7 +19,7 @@ import {parseMeasurements, reception, receivedHz, strongFit, windowStats} from '
     el('results').hidden = true;
     const total = track.trials.reduce((sum, r) => sum + r.union, 0);
     el('pass-baseline').textContent = total + ' distinct replies decoded by RX1 or RX2 across ' +
-      track.trials.length + ' test windows. The simulated array controls are separate from this recorded comparison.';
+      track.trials.length + (track.trials.length === 1 ? ' test window.' : ' test windows.') + ' The simulated array controls are separate from this recorded comparison.';
     el('steer-pass').disabled = false;
   }
 
@@ -88,19 +88,24 @@ import {parseMeasurements, reception, receivedHz, strongFit, windowStats} from '
   function showResults() {
     const rows = report.tracks[selector.value].trials;
     const scored = rows.filter(r => r.status === 'scored');
-    const phaseLabel = r => r.phaseFits ? 'Tracked · 1 s updates' : r.rx2AppliedDeg + '°';
+    const phaseLabel = r => {
+      if (!r.phaseFits) return r.rx2AppliedDeg + '°';
+      const extra = r.phaseFits.filter(fit => fit.method).length;
+      return extra ? 'Tracked · ' + extra + '/6 updates used fallback pilots' : 'Tracked · 1 s updates';
+    };
     const added = scored.flatMap(r => r.additions);
     const beamLost = scored.reduce((sum,r) => sum + r.missedByBeam, 0);
     const baseline = scored.reduce((sum,r) => sum + r.union, 0);
-    el('pass-summary').textContent = added.length + ' additional replies over the ' + baseline +
-      ' decoded by either channel in ' + scored.length + ' scored windows.';
+    el('pass-summary').textContent = added.length + (added.length === 1 ? ' additional reply' : ' additional replies') +
+      ' over the ' + baseline + ' decoded by either channel in ' + scored.length +
+      (scored.length === 1 ? ' scored window.' : ' scored windows.');
     const alsoSingle = added.filter(e => e.windowedSingle).length;
     const matlabMatches = added.filter(e => e.matlab?.beam).length;
     const matlabSingles = added.filter(e => e.matlab?.rx1 || e.matlab?.rx2).length;
-    el('pass-check').textContent = matlabMatches + ' of the additions were also decoded by MATLAB on the combined IQ, and ' + matlabSingles + ' on individual IQ. ' +
+    el('pass-check').textContent = 'MATLAB decoded ' + matlabMatches + ' of the additions on combined IQ and ' + matlabSingles + ' on individual IQ. ' +
       'Magnitude combining recovered ' + added.filter(e => e.alsoMagnitude).length +
       ' of the additions. A second individual-channel run with the same windows and scaling recovered ' +
-      alsoSingle + '. The steered beam missed ' + beamLost + ' baseline replies.';
+      alsoSingle + '. The steered beam missed ' + beamLost + (beamLost === 1 ? ' baseline reply.' : ' baseline replies.');
     el('pass-rows').replaceChildren();
     for (const r of rows) {
       const row = el('pass-rows').insertRow();

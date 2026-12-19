@@ -54,3 +54,25 @@ test('replay includes only this aircraft’s elapsed replies, including ties at 
   assert.equal(repliesThrough(events, 12, 12), 4);
   assert.equal(repliesThrough([], 12, 12), 0);
 });
+
+test('recovered windows match their own RX1 clips, IQ clock and exact gain/loss counts', async () => {
+  const presets = JSON.parse(await readFile(new URL('./beam-replay-presets.json', import.meta.url)));
+  for (const preset of presets.slice(1)) {
+    const file = new URL('../coherent/' + preset.file, import.meta.url);
+    const clock = await matchBeamSample(file);
+    assert.equal(clock.recording, preset.id);
+    const report = JSON.parse(await readFile(new URL('../matlab/beamforming/' + preset.id + '.json', import.meta.url)));
+    for (const pass of Object.values(report.tracks)) {
+      assert.ok(clock.firstSampleSeconds <= pass.trials[0].start);
+      for (const row of pass.trials) {
+        assert.ok(row.originalEligibleSeconds < 6);
+        assert.equal(row.phaseFits.filter(fit => Number.isFinite(fit.phaseRad)).length, 6);
+        assert.equal(row.beam, row.union + row.additions.length - row.missedByBeam);
+        for (const e of row.additions) {
+          assert.equal(typeof e.matlab.beam, 'boolean');
+          assert.equal(passAtTime(pass, e.tick/12e6).last.payload, e.payload);
+        }
+      }
+    }
+  }
+});

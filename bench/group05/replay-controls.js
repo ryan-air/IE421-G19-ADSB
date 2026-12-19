@@ -103,7 +103,7 @@
     demo.disabled = true;
     demoError.hidden = true;
     try {
-      const response = await fetch(api + '/beamforming', {method: 'POST', headers});
+      const response = await fetch(api + '/beamforming?recording=' + encodeURIComponent(document.getElementById('beam-pass-choice').value), {method: 'POST', headers});
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
       hideRF();

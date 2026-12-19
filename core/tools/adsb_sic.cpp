@@ -754,12 +754,12 @@ int main(int argc, char** argv) {
   // Additions: pass-2 and erasure frames with no pass-1 frame (or earlier
   // addition) of the same bytes within --duplicate-us.
   const double dup = dup_us * spu;
-  auto by_pos = [](const DemodFrame& x, const DemodFrame& y) { return x.sample_pos < y.sample_pos; };
+  auto by_pos = [](const DemodFrame& fa, const DemodFrame& fb) { return fa.sample_pos < fb.sample_pos; };
   std::stable_sort(f1.begin(), f1.end(), by_pos);
   std::vector<std::pair<DemodFrame, bool>> cand;  // frame, from the erasure search
   for (const auto& g : f2) cand.emplace_back(g, false);
   for (const auto& g : fe) cand.emplace_back(g, true);
-  std::stable_sort(cand.begin(), cand.end(), [](const auto& x, const auto& y) { return x.first.sample_pos < y.first.sample_pos; });
+  std::stable_sort(cand.begin(), cand.end(), [](const auto& ca, const auto& cb) { return ca.first.sample_pos < cb.first.sample_pos; });
   std::vector<DemodFrame> adds;
   std::size_t dups = 0, add_erasure = 0, add_pass2 = 0;
   auto near = [&](const std::vector<DemodFrame>& v, const DemodFrame& g) {

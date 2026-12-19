@@ -21,6 +21,9 @@ class MapCaptureTest(unittest.TestCase):
         self.assertEqual(classify("unknown.bin", frame * 2)["kind"], "beast")
         self.assertEqual(classify("unknown.dat", frame + b"padding")["kind"], "iq")
         self.assertEqual(classify("20261208T211731.461248969_rx2.dat", b"")["rate"], 2400000)
+        rtl = "20261214T192114.916818175_RX_RTLSDR1.dat"
+        self.assertEqual(classify(rtl, b""), {"kind": "iq", "format": "cu8", "rate": 2400000})
+        self.assertEqual(str(named_capture_day(rtl)), "2026-12-14")
         self.assertNotIn("rate", classify("other_rx2.dat", b""))
 
     def test_mislabeled_tar_and_regular_members(self):

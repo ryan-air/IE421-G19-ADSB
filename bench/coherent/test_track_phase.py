@@ -5,9 +5,16 @@ import unittest
 import numpy as np
 
 from track_phase import CLOCK, RATE, payload_fit, payload_phase, phase_radians
+from track_pass import trial_starts
 
 
 class TrackPhaseTest(unittest.TestCase):
+    def test_full_span_keeps_complete_windows_with_decoder_guards(self):
+        samples = round(288.58 * RATE)
+        self.assertEqual(list(trial_starts(samples)), list(range(24, 96, 6)))
+        self.assertEqual(list(trial_starts(samples, True)), list(range(24, 288, 6)))
+        self.assertEqual(trial_starts(288 * RATE, True)[-1], 276)
+
     def test_independent_fits_switch_at_the_first_sample_of_each_second(self):
         row = dict(start=24, phaseFits=[dict(phaseRad=.2, rateRadPerSec=.5),
                                         dict(phaseRad=-1., rateRadPerSec=-.25)])

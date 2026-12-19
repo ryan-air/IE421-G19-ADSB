@@ -286,6 +286,25 @@ class App:
         self.runs = {}
         self.lock = Lock()
 
+    def prepared_run(self, run_id):
+        if not re.fullmatch(r"[0-9a-f]{16}", run_id):
+            return None
+        directory = self.output / run_id
+        try:
+            metadata = json.loads((directory / "prepared.json").read_text())
+            channels = metadata["channels"]
+            if not isinstance(metadata["label"], str) or not isinstance(channels, list) or len(channels) not in (1, 2):
+                return None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        files = ["scenario.adsbrec", "beam.json"]
+        if len(channels) == 2:
+            files.append("rx2.adsbrec")
+        if not all((directory / name).is_file() for name in files):
+            return None
+        return dict(id=run_id, label=metadata["label"], channels=channels, captureDay=metadata.get("captureDay"),
+                    files=files, mapStatus="ready", beamStatus="ready", status="ready", stage="Analysis complete")
+
     def start(self, data):
         options = configure(data)
         if options["readsb"] and not self.readsb:
@@ -668,6 +687,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/dashboard":
             origins = (self.app.dashboard_origin or "").split()
             return self.respond({"origin": origins[0] if origins else None})
+        if path == "/api/prepared-recordings":
+            runs = [self.app.prepared_run(path.name) for path in self.app.output.iterdir() if path.is_dir()]
+            return self.respond(sorted((run for run in runs if run), key=lambda run: (run["label"], run["id"])))
         if path == "/api/schema":
             return self.respond({"maxIQ": MAX_IQ_BYTES, "maxMeta": MAX_META_BYTES,
                                  "dashboardOrigin": (self.app.dashboard_origin or "").split(" ")[0],
@@ -683,7 +705,9 @@ class Handler(BaseHTTPRequestHandler):
             with self.app.lock:
                 state = self.app.runs.get(run_id)
                 snapshot = json.loads(json.dumps(state))
-            if state is not None:
+            if snapshot is None:
+                snapshot = self.app.prepared_run(run_id)
+            if snapshot is not None:
                 if filename is None:
                     return self.respond(snapshot)
                 if filename in snapshot["files"] or (filename == "beam.json" and snapshot.get("beamStatus") == "ready"):

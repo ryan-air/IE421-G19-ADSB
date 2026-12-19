@@ -8,7 +8,12 @@
   <main>
     <div class="heading"><div><h1>Analyze a recording</h1><p>Choose simultaneous complex IQ from two channels to measure a steered beam. One channel gives individual reply measurements.</p></div></div>
     <div class="layout">
-      <form id="beam-form" class="card report"><fieldset id="beam-inputs">
+      <form id="beam-form" class="card report">
+        <fieldset id="prepared" hidden><legend>Prepared recordings</legend>
+          <label>Recording<select id="prepared-choice"></select></label>
+          <button type="button" id="open-prepared">Open recording</button>
+        </fieldset>
+        <fieldset id="beam-inputs">
         <legend>Recording inputs</legend>
         <label>File type<select id="kind"><option value="raw">Raw complex IQ</option><option value="sigmf">SigMF</option></select></label>
         <p id="file-help" class="caption"></p>
@@ -28,6 +33,7 @@
         <div id="result" hidden>
           <p id="coverage"></p>
           <a id="download" download="beam.json">Download measurement report</a>
+          <a id="rx2-download" download="rx2.adsbrec" hidden>Download RX2 map replay</a>
           <div id="tracks" hidden>
             <label>Aircraft<select id="aircraft"></select></label>
             <label id="follow-control" hidden><span><input type="checkbox" id="follow" checked> Follow replay</span></label>

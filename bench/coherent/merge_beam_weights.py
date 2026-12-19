@@ -69,6 +69,8 @@ def publish(report_path, studies, output):
     lookups = [{(w['icao'],w['start'],w['end']):w for w in s['windows']} for s in studies]
     for icao, track in report['tracks'].items():
         for row in track['trials']:
+            if row['status'] != 'scored':
+                continue
             key = (icao, row['start'], row['end'])
             events = compare_window([lookup[key] for lookup in lookups], ratios)
             equal_adds = {(e['tick'],e['payload']) for e in events if e['equal'] and not (e['rx1'] or e['rx2'])}

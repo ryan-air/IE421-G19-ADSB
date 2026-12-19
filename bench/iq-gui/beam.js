@@ -176,6 +176,8 @@ async function results(id) {
     ' · ' + fmt(report.rate) + ' samples/s' +
     (report.timing ? ' · RX2 delay ' + report.timing.rx2DelaySamples + ' samples (' + report.timing.source + ')' : '');
   el('download').href = url + '/beam.json';
+  el('rx2-download').hidden = !state.files.includes('rx2.adsbrec');
+  el('rx2-download').href = url + '/rx2.adsbrec';
   if (embeddedReplay) {
     el('result-title').textContent = 'Aircraft RF measurements';
     el('recording-summary').append(el('status'), el('coverage'), el('download'));
@@ -190,14 +192,15 @@ async function results(id) {
   }
 }
 
-async function run(existing) {
+async function run(existing, replay = false) {
   el('result').hidden = true;
   try {
     const request = existing ? null : upload();
     el('beam-inputs').disabled = true;
+    el('prepared').disabled = true;
     el('status').textContent = existing ? 'Loading analysis…' : 'Uploading IQ to the local analyzer…';
     const id = existing || (await json('/api/beam', request)).id;
-    if (!existing) {
+    if (!existing || replay) {
       history.replaceState(null, '', '?run=' + id);
       if (dashboardOrigin) parent.postMessage({type:'group05-import-start', run:id}, dashboardOrigin);
       else if (window === parent) {
@@ -212,6 +215,7 @@ async function run(existing) {
     el('status').textContent = error.message;
   } finally {
     el('beam-inputs').disabled = false;
+    el('prepared').disabled = false;
   }
 }
 el('follow-control').hidden = !embeddedReplay;
@@ -237,4 +241,11 @@ window.addEventListener('message', e => {
   renderPlayback();
 });
 if (params.get('view') === 'results') document.body.classList.add('beam-results-only');
+if (params.get('view') !== 'results') {
+  json('/api/prepared-recordings').then(runs => {
+    for (const {id, label} of runs) el('prepared-choice').add(new Option(label, id));
+    el('prepared').hidden = !runs.length;
+  }).catch(() => {});
+  el('open-prepared').onclick = () => run(el('prepared-choice').value, true);
+}
 if (/^[0-9a-f]{16}$/.test(id || '')) run(id);

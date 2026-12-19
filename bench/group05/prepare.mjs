@@ -7,7 +7,7 @@ import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {validateSite} from '../matlab/beamforming/site-trace.mjs';
-import {workbenchPanel} from './workbench-panel.mjs';
+import {playbackSpeedSelect, workbenchPanel} from './workbench-panel.mjs';
 
 const {values, positionals: [source, destination, socket = 'ws://127.0.0.1:8080/gateway/ws', extra]} = parseArgs({
   options: {'with-workbench': {type: 'boolean'}, 'without-workbench': {type: 'boolean'}, 'iq-build': {type: 'string'}, 'beam-site': {type: 'string'}},
@@ -211,6 +211,7 @@ index = replaceOnce(index, '    <div id="controlPanel">', `
           ${workbenchOrigin ? '<button type="button" id="group05-iq-open" aria-haspopup="dialog">IQ Workbench</button>' : ''}
           ${managed ? '<button type="button" id="dashboard-import" aria-haspopup="dialog">Import recording</button>' : ''}
           <button type="button" id="beamforming-open" aria-haspopup="dialog">Beamforming Lab</button>
+          <button type="button" id="helicopter-open" disabled>Helicopter demo map</button>
           ${managed ? '<button type="button" id="beam-replay-demo" disabled>Replay beamforming pass</button>' : ''}
         </div>
         ${managed ? `<label class="beam-pass-choice">Beamforming pass
@@ -219,6 +220,25 @@ index = replaceOnce(index, '    <div id="controlPanel">', `
         <label class="group05-conflict-toggle"><input id="group05-controlled-conflict" type="checkbox"> Show controlled conflict (synthetic aircraft)</label>
       </details>
       <button type="button" id="beamforming-clear" hidden>Clear recorded pass</button>
+      <section id="helicopter-demo" aria-labelledby="helicopter-title" hidden>
+        <header><h2 id="helicopter-title">Helicopter passes</h2><button id="helicopter-close" aria-label="Exit helicopter demo">Close</button></header>
+        <p>Dec 14 · Chicago · recorded flight paths</p>
+        <div id="helicopter-tracks"></div>
+        <div class="helicopter-playback">
+          <label for="helicopter-time">Recording time</label>
+          <span id="helicopter-clock" role="timer"></span>
+          <input id="helicopter-time" type="range" step="any">
+          <button type="button" id="helicopter-play">Play</button>
+          <label><input id="helicopter-loop" type="checkbox"> Loop</label>
+          ${playbackSpeedSelect('helicopter-speed')}
+        </div>
+        <p class="helicopter-legend"><span class="cv">━ Constant velocity</span> <span class="turn">┄ Turn-aware</span><br>
+          <span class="weighted">◆ Unequal-weight addition</span><br><span class="equal">● Equal-weight addition</span></p>
+        <label for="helicopter-event">Inspect a forecast or extra reply</label>
+        <select id="helicopter-event"><option value="">Both tracks · overview</option></select>
+        <div class="helicopter-nav"><button id="helicopter-overview">Fit both tracks</button><button id="helicopter-next">Next event →</button></div>
+        <output id="helicopter-detail" aria-live="polite"></output>
+      </section>
       ${panel}
     </div>
     </div>
@@ -329,6 +349,7 @@ if (bundled) {
 }
 if (managed) {
   for (const {file} of beamPresets) await cp(join(root, 'bench/coherent', file), join(stage, file));
+  await cp(new URL('./playback-rates.cjs', import.meta.url), join(stage, 'playback-rates.cjs'));
   await cp(new URL('./beam-replay-presets.json', import.meta.url), join(stage, 'beam-replay-presets.json'));
   for (const file of ['workbench-launch.cjs', 'dashboard-replay.cjs']) {
     await cp(new URL('./' + file, import.meta.url), join(stage, file));

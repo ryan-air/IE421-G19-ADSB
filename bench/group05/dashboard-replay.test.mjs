@@ -46,3 +46,72 @@ test('a replay tab reconnects to the usual gateway after the recording is closed
     client.close();
   }
 });
+
+test('managed recordings can pause, seek both ways, and restart after EOF',
+  {skip:!process.env.ADSB_BUILD}, async t => {
+    const {createReadStream} = await import('node:fs');
+    const {stat} = await import('node:fs/promises');
+    const {resolve} = await import('node:path');
+    const routes = new Map();
+    const app = Object.fromEntries(['get','post','delete'].map(method =>
+      [method, (path, handler) => routes.set(method + ' ' + path, handler)]));
+    const origin = 'http://127.0.0.1:8001';
+    registerReplay(app, {
+      dashboardPort:8001, addressFile:fileURLToPath(new URL('./track-adapter.js', import.meta.url)),
+      gatewayModule:fileURLToPath(new URL('../../gateway/src/gateway.mjs', import.meta.url)),
+      publisher:resolve(process.env.ADSB_BUILD, 'tools/adsb-publish'),
+    });
+    const path = new URL('../coherent/dec09-later-rx1.adsbrec', import.meta.url);
+    const headers = {Origin:origin, 'X-IQ-Workbench':'1', 'Content-Length':String((await stat(path)).size)};
+    const base = '/api/workbench/replay';
+    async function call(route, req = {}) {
+      const res = {code:200, status(n) { this.code = n; return this; }, json(body) { this.body = body; },
+        sendStatus(n) { this.code = n; }};
+      req.get = name => headers[name];
+      await routes.get(route)(req, res);
+      assert.ok(res.code < 300, JSON.stringify(res.body));
+      return res.body;
+    }
+    const upload = createReadStream(path);
+    upload.is = type => type === 'application/octet-stream';
+    let state = await call('post ' + base, upload);
+    t.after(() => call('delete ' + base));
+    const command = (action, query = {}) => call('post ' + base + '/:id/control/:action',
+      {params:{id:state.replayId, action}, query});
+    const seek = async (ms, paused) => { state = await command('seek', {ms:String(ms), paused:paused ? '1' : '0'}); };
+    await seek(1000, true);
+    assert.equal(state.paused, true);
+    assert.equal(state.positionMs, 1000);
+    assert.equal((await command('pause')).positionMs, 1000);
+    await command('resume');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.ok((await command('pause')).positionMs > 1050);
+    const frozen = await command('pause');
+    for (const rate of [0.25, 0.5, 1, 2, 4, 8]) {
+      const changed = await command('speed', {rate:String(rate)});
+      assert.equal(changed.rate, rate);
+      assert.equal(changed.paused, true);
+      assert.equal(changed.positionMs, frozen.positionMs);
+    }
+    const fast = await command('resume');
+    await new Promise(resolve => setTimeout(resolve, 160));
+    const slow = await command('speed', {rate:'0.25'});
+    assert.equal(slow.replayId, fast.replayId);
+    assert.equal(slow.paused, false);
+    const fastDelta = slow.positionMs - fast.positionMs;
+    assert.ok(Math.abs(fastDelta - 8 * (slow.startedAtMs - fast.startedAtMs)) < 150);
+    await new Promise(resolve => setTimeout(resolve, 220));
+    const stopped = await command('pause');
+    const slowDelta = stopped.positionMs - slow.positionMs;
+    assert.ok(slowDelta > 0 && Math.abs(slowDelta - .25 * (stopped.startedAtMs - slow.startedAtMs)) < 40);
+    await seek(0, true);
+    assert.equal(state.positionMs, 0);
+    assert.equal(state.rate, 0.25);
+    await seek(state.durationMs, false);
+    assert.ok((await command('pause')).ended);
+    assert.equal((await command('speed', {rate:'4'})).rate, 4);
+    await seek(0, false);
+    assert.equal(state.ended, false);
+    assert.equal(state.rate, 4);
+    assert.equal(state.paused, false);
+  });

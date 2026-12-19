@@ -8,19 +8,49 @@ import {parseMeasurements, reception, receivedHz, strongFit, windowStats} from '
   const reports = new Map();
   let report;
 
-  function choose(key) {
+  function showForecasts(track) {
+    el('kalman').hidden = !track.kalman;
+    const table = el('kalman-rows');
+    table.replaceChildren();
+    const trialsTable = el('kalman-trials');
+    trialsTable.replaceChildren();
+    if (!track.kalman) return;
+    const classified = track.kalman.some(({counts}) => [...counts.lower, ...counts.higher].some(([, n]) => n));
+    el('kalman-summary').textContent = track.callsign + (classified
+      ? ' · Forecasts scored separately on each receiver.'
+      : ' · No forecast qualified for the standard course-change groups on any receiver.');
+    for (const {receiver, counts, trials} of track.kalman) {
+      for (const [group, label] of [['lower','Lower'], ['higher','Higher'], ['unclassified','Unclassified']]) {
+        const row = table.insertRow();
+        const scores = counts[group].map(([hits, n]) => n ? hits + ' / ' + n : '—');
+        for (const value of [receiver, label, ...scores]) row.insertCell().textContent = value;
+      }
+      for (const t of trials) {
+        const row = trialsTable.insertRow();
+        const errors = [t.constantVelocityErrorM, t.turnAwareErrorM].map(m => Number.isFinite(m) ? m.toFixed(1) : '—');
+        for (const value of [receiver, (t.cutoffMs / 1000).toFixed(3), (t.targetMs / 1000).toFixed(3), ...errors]) {
+          row.insertCell().textContent = value;
+        }
+      }
+    }
+    el('kalman-details').hidden = !trialsTable.rows.length;
+  }
+
+  function choose(key, steered = false) {
     if (!report.tracks[key]) return;
     selector.value = key;
     for (const row of el('comparison-rows').rows) {
       row.classList.toggle('selected', row.dataset.recording === capture.value && row.dataset.track === key);
     }
     const track = report.tracks[key];
+    showForecasts(track);
     selection++;
     el('results').hidden = true;
     const total = track.trials.reduce((sum, r) => sum + r.union, 0);
     el('pass-baseline').textContent = total + ' distinct replies decoded by RX1 or RX2 across ' +
       track.trials.length + (track.trials.length === 1 ? ' test window.' : ' test windows.') + ' The simulated array controls are separate from this recorded comparison.';
     el('steer-pass').disabled = false;
+    if (steered || track.kalman) showResults();
   }
 
   const evidence = new Map();
@@ -155,7 +185,7 @@ import {parseMeasurements, reception, receivedHz, strongFit, windowStats} from '
     showMeasurements();
   }
 
-  function selectRecording(id, requestedTrack) {
+  function selectRecording(id, requestedTrack, steered = false) {
     capture.value = id;
     report = reports.get(id);
     el('capture').textContent = report.capture + ' · 2.4 MS/s paired recording';
@@ -163,7 +193,7 @@ import {parseMeasurements, reception, receivedHz, strongFit, windowStats} from '
     for (const [key, track] of Object.entries(report.tracks)) {
       selector.add(new Option((track.callsign || 'Aircraft') + ' · ' + key, key));
     }
-    choose(Object.hasOwn(report.tracks, requestedTrack) ? requestedTrack : selector.value);
+    choose(Object.hasOwn(report.tracks, requestedTrack) ? requestedTrack : selector.value, steered);
   }
 
   function comparison() {
@@ -171,6 +201,7 @@ import {parseMeasurements, reception, receivedHz, strongFit, windowStats} from '
     for (const {id, label} of recordings) {
       for (const [key, track] of Object.entries(reports.get(id).tracks)) {
         const s = summarizePass(track);
+        const scored = track.trials.filter(r => r.status === 'scored');
         if (id !== originalRecording) {
           baseline += s.baseline;
           allBaseline += s.allBaseline;
@@ -186,15 +217,14 @@ import {parseMeasurements, reception, receivedHz, strongFit, windowStats} from '
         const button = document.createElement('button');
         button.textContent = track.callsign || key;
         button.onclick = () => {
-          selectRecording(id, key);
-          showResults();
+          selectRecording(id, key, true);
           el('pass-detail').scrollIntoView({block:'start'});
         };
         row.insertCell().append(button);
         for (const value of [s.scored + ' / ' + s.attempted, s.baseline, s.scored ? s.newReplies : '—',
           s.baseline ? (100 * s.newReplies / s.baseline).toFixed(1) + '%' : '—',
           s.scored ? s.beyondMagnitude : '—', s.scored ? s.corroborated : '—', s.scored ? s.lost : '—',
-          track.trials.every(r => r.weighted) ? track.trials.reduce((n,r) => n+r.weighted.missed, 0) : '—']) {
+          scored.length && scored.every(r => r.weighted) ? scored.reduce((n,r) => n+r.weighted.missed, 0) : '—']) {
           row.insertCell().textContent = value;
         }
       }
@@ -216,8 +246,8 @@ import {parseMeasurements, reception, receivedHz, strongFit, windowStats} from '
     comparison();
     const params = new URLSearchParams(location.search);
     const id = params.get('recording');
-    selectRecording(reports.has(id) ? id : originalRecording, params.get('track'));
-    if (params.has('track')) showResults();
+    selectRecording(reports.has(id) ? id : originalRecording, params.get('track'), params.has('track'));
+    if (Object.hasOwn(report.tracks, params.get('track'))) el('pass-detail').scrollIntoView({block:'start'});
     capture.disabled = selector.disabled = false;
     capture.onchange = () => selectRecording(capture.value);
     selector.onchange = () => choose(selector.value);

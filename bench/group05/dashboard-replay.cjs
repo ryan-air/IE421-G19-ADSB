@@ -1,7 +1,7 @@
 const {createHash, randomUUID} = require('node:crypto');
 const {spawn} = require('node:child_process');
 const {createWriteStream, readFileSync, rmSync} = require('node:fs');
-const {access, copyFile, mkdtemp, open, readFile, rm, stat} = require('node:fs/promises');
+const {access, copyFile, link, mkdtemp, open, readFile, rm, stat} = require('node:fs/promises');
 const http = require('node:http');
 const https = require('node:https');
 const {tmpdir} = require('node:os');
@@ -13,11 +13,14 @@ const {pathToFileURL} = require('node:url');
 
 const maxRecording = 32 * 1024 ** 3;
 const loopback = '127.0.0.1';
+const playbackRates = require('./playback-rates.cjs');
 const beamPresets = require('./beam-replay-presets.json');
 const beamSamples = new Map(beamPresets.map(p => [p.id, p]));
-// The full original RX1 decode has the same IQ clock as its packaged three-track clip.
+// Full RX1 replays share their matching excerpt's sample zero.
 const knownSamples = [...beamPresets, {id: 'dec09-later', bytes: 2735763,
-  sha256: 'b1f069689b4a0e41f80bc862fdb67a18df9e07ea5c630af3f004c88af3a0195c'}];
+  sha256: 'b1f069689b4a0e41f80bc862fdb67a18df9e07ea5c630af3f004c88af3a0195c'},
+  {id: 'dec14-192114', bytes: 4496741,
+    sha256: 'f4d85254bf9f19582897a4eb2117c0ed4019aad20ddd34f6b83a32abf18f02bf'}];
 
 // Playback starts at the first published RX1 frame, which can follow silence in the IQ file.
 async function firstSampleSeconds(path) {
@@ -64,9 +67,12 @@ function startPublisher(replay, publisher) {
   const child = spawn(publisher, [
     replay.path, '--feed', loopback + ':' + port, '--bind', loopback,
     '--retransmit-port', '0', '--snapshot-port', '0',
-    '--speed', '1', '--no-flush'
-  ], {stdio: ['ignore', 'pipe', 'pipe'], env: {...process.env, ADSB_FORECAST_OBSERVATIONS: '1'}});
+    '--speed', String(replay.rate), '--no-flush', '--dashboard-clock', '--start-ns', String(Math.round(replay.positionMs * 1e6)),
+    ...(replay.paused ? ['--start-paused'] : [])
+  ], {stdio: ['pipe', 'pipe', 'pipe'], env: {...process.env, ADSB_FORECAST_OBSERVATIONS: '1'}});
   replay.child = child;
+  child.stdin.on('error', error => replay.onCommand?.(error));
+  child.once('close', () => replay.onCommand?.(new Error('The replay publisher closed.')));
   let errorOutput = '';
   child.stderr.setEncoding('utf8').on('data', (chunk) => {
     errorOutput = (errorOutput + chunk).slice(-1000);
@@ -89,13 +95,22 @@ function startPublisher(replay, publisher) {
       if (line.startsWith('forecast ')) { replay.gateway.forecastObservations.accept(line); return; }
       const duration = /^recording duration_ns (\d+)$/.exec(line);
       if (duration) replay.durationMs = Number(duration[1]) / 1e6;
+      const state = /^playback (paused|playing|ended) (\d+) ([\d.]+)$/.exec(line);
+      if (state) {
+        replay.positionMs = Number(state[2]) / 1e6;
+        replay.rate = Number(state[3]);
+        replay.paused = state[1] === 'paused';
+        replay.ended = state[1] === 'ended';
+        replay.startedAtMs = Date.now();
+        clearTimeout(timeout);
+        resolve();
+        replay.onCommand?.();
+        return;
+      }
       const match = /^session\s+\S+\s+feed\s+\S+\s+retransmit\s+127\.0\.0\.1:(\d+)\s+snapshot\s+127\.0\.0\.1:(\d+)/.exec(line);
       if (!match) return;
-      clearTimeout(timeout);
-      replay.startedAtMs = Date.now();
       replay.gateway.feed.opts.retransmit.port = Number(match[1]);
       replay.gateway.feed.opts.snapshot.port = Number(match[2]);
-      resolve();
     });
   });
 }
@@ -217,7 +232,11 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
     return false;
   }
 
-  async function start(req, res, getRecording, importedIQ = false) {
+  function playbackState(replay) {
+    return {replayId:replay.id, positionMs:replay.positionMs, startedAtMs:replay.startedAtMs,
+      rate:replay.rate, paused:replay.paused, ended:Boolean(replay.ended), durationMs:replay.durationMs};
+  }
+  async function start(req, res, getRecording, importedIQ = false, positionMs = 0, paused = false, rate = 1) {
     if (!authorized(req, res)) return;
     if (busy) return res.status(409).json({error: 'A replay request is already in progress.'});
     busy = true;
@@ -226,8 +245,9 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
         throw new Error('Build adsb-publish in the dashboard’s configured IQ build directory.');
       });
       const dir = await mkdtemp(join(tmpdir(), 'spring-feed-replay-'));
-      pending = {dir, path: join(dir, 'recording.adsbrec')};
+      pending = {id:randomUUID(), dir, path:join(dir, 'recording.adsbrec'), positionMs, paused, importedIQ, rate};
       const captureDay = await getRecording(pending.path);
+      pending.captureDay = captureDay;
       const beamPass = await matchBeamSample(pending.path);
       const iqStartSeconds = importedIQ ? await firstSampleSeconds(pending.path) : null;
       const {Gateway} = await import(pathToFileURL(gatewayModule).href);
@@ -254,10 +274,10 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
       active = pending;
       pending = undefined;
       await dispose(previous);
-      active.closed.then(() => rm(dir, {recursive: true, force: true})).catch(console.error);
+      // Keep the prepared file until replacement or Stop so even an ended replay can seek.
       res.status(201).json({
         websocketUrl: 'ws://127.0.0.1:' + active.gateway.address().port + '/gateway/map/ws',
-        startedAtMs: active.startedAtMs, durationMs: active.durationMs, beamPass, iqStartSeconds
+        ...playbackState(active), beamPass, iqStartSeconds
       });
     } catch (error) {
       await dispose(pending).catch(console.error);
@@ -339,6 +359,7 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
   app.post('/api/workbench/replay/run/:id', (req, res) => start(req, res, async (path) => {
     if (!/^[a-f0-9]{16}$/.test(req.params.id)) throw new Error('Choose a completed Workbench run.');
     const runUrl = workbenchOrigin + '/api/runs/' + req.params.id;
+    let captureDay;
     // Replay becomes available independently of carrier fitting and phase calibration.
     for (;;) {
       const info = await fetch(runUrl, {redirect:'error', signal:AbortSignal.timeout(10_000)});
@@ -346,6 +367,7 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
       const state = await info.json();
       if (state.mapStatus !== 'running') {
         if (state.mapStatus === 'error') throw new Error(state.mapError);
+        captureDay = state.captureDay;
         break;
       }
       if (res.destroyed) throw new Error('Replay request closed.');
@@ -359,7 +381,54 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
       throw new Error('This Workbench run has no exported recording.');
     }
     await saveRecording(Readable.fromWeb(response.body), Number(response.headers.get('content-length')), path);
+    return captureDay;
   }, true));
+  app.post('/api/workbench/replay/:id/control/:action', async (req, res) => {
+    if (!authorized(req, res)) return;
+    if (busy) return res.status(409).json({error:'A replay request is in progress.'});
+    const replay = active;
+    if (!replay || replay.id !== req.params.id) return res.status(409).json({error:'This recording has been replaced.'});
+    const action = req.params.action;
+    if (action === 'seek') {
+      const offset = Number(req.query.ms);
+      if (!Number.isFinite(offset) || offset < 0 || offset > replay.durationMs || !['0','1'].includes(req.query.paused))
+        return res.status(400).json({error:'Invalid replay position.'});
+      return start(req, res, async path => {
+        await link(replay.path, path);
+        return replay.captureDay;
+      }, replay.importedIQ, offset, req.query.paused === '1', replay.rate);
+    }
+    let command;
+    const rate = Number(req.query.rate);
+    if (action === 'speed') {
+      const index = playbackRates.indexOf(rate);
+      if (index < 0) return res.status(400).json({error:'Unsupported playback speed.'});
+      if (replay.ended) replay.rate = rate;
+      if (replay.rate === rate) return res.json(playbackState(replay));
+      command = String(index);
+    } else {
+      if (action !== 'pause' && action !== 'resume') return res.status(400).json({error:'Unknown playback control.'});
+      if (replay.ended || replay.paused === (action === 'pause')) return res.json(playbackState(replay));
+      command = action === 'pause' ? 'P' : 'R';
+    }
+    busy = true;
+    try {
+      await new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('Publisher did not acknowledge playback control.')), 5000);
+        replay.onCommand = error => { clearTimeout(timeout); error ? reject(error) : resolve(); };
+        replay.child.stdin.write(command);
+      });
+      // EOF can arrive while a speed command is in flight. Retain the choice for Replay.
+      if (replay.ended && action === 'speed') replay.rate = rate;
+      res.json(playbackState(replay));
+    } catch (error) {
+      res.status(409).json({error:error.message});
+    } finally {
+      replay.onCommand = null;
+      busy = false;
+    }
+  });
+
   app.delete('/api/workbench/replay', async (req, res) => {
     if (!authorized(req, res)) return;
     if (busy) return res.status(409).json({error: 'A replay request is already in progress.'});

@@ -31,6 +31,39 @@ retains the measured results. The CLI below also handles larger recordings.
 Pass `--carrier` for carrier fits and, for raw IQ, `--center-hz` to record the
 tuned frequency.
 
+### Open a large local capture on the dashboard
+
+For captures above the upload limit, prepare the recordings from disk. This
+example uses the December 14 three-stream ZIP and the default dashboard build.
+Run the commands from the project root with the dashboard prepared.
+
+```sh
+capture=20261214T192114.916818175
+raw=data/local-recordings/$capture
+mkdir -p "$raw"
+unzip -n "${capture}_3rx_4kvideo_helicopters-selected.zip" -d "$raw"
+tools=core/build/manual-run/core/tools
+runs=core/build/spring-dashboard-bundle/workbench-runs
+python3 bench/iq-gui/prepare_recording.py "$raw/${capture}_rx1.dat" \
+  --rx2 "$raw/${capture}_rx2.dat" --format sc16q11 --rate 2400000 \
+  --label 'December 14 · RX1 + RX2' --capture-day 2026-12-14 --tools "$tools" --output "$runs"
+python3 bench/iq-gui/prepare_recording.py "$raw/${capture}_RX_RTLSDR1.dat" \
+  --format cu8 --rate 2400000 --label 'December 14 · RTL-SDR' \
+  --capture-day 2026-12-14 --tools "$tools" --output "$runs"
+```
+
+Choose **Replay and labs → Import recording → Prepared recordings** on the
+dashboard. Open the pair for RX1 map playback with both channels' per-reply
+SNR, phase steering and carrier offsets. The RTL-SDR entry has its own map
+and RF measurements. The map supplies the usual aircraft selection, conflict
+display and Kalman forecasts. In the standalone Workbench, use its configured
+`--output` directory for `--output` above.
+
+The preparation command prints the completed run directory. It includes an
+ADSBREC replay, Beast frames, decoded JSONL and six-second forecast scores
+for each input. The first channel's replay is named `scenario.adsbrec`.
+Prepared entries remain available after restarting the Workbench.
+
 ## Measure individual channels and a steered sum
 
 Build the receiver tools once. Use Python 3 with NumPy. Orientation fitting

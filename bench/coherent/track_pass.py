@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -125,12 +126,23 @@ def calibrate(raw, pilots, start, delay, noise):
     return len(phases), float(abs(z)), float(np.angle(z))
 
 
-def evaluate(rx1, rx2, tools, work, label):
+def trial_starts(samples, full_span=False):
+    # Leave IQ for the decoder guard after the last complete scoring window.
+    available = (samples - round(.03 * RATE) - START * RATE) // (WINDOW * RATE)
+    count = available if full_span else TRIALS
+    if count < 1 or count > available:
+        raise ValueError("recording is too short for the requested six-second windows")
+    return range(START, START + count * WINDOW, WINDOW)
+
+
+def evaluate(rx1, rx2, tools, work, label, targets=None, full_span=False):
     paths = (rx1, rx2)
     demod = tools / "adsb-demod"
+    inputs = [sha(p) for p in paths]
     raw = [np.memmap(p, dtype="<i2", mode="r").reshape(-1, 2) for p in paths]
-    if len(raw[0]) != len(raw[1]) or len(raw[0]) < (START + WINDOW*TRIALS + .03)*RATE:
-        raise ValueError("need at least 97 seconds of continuous equal-length paired IQ")
+    if len(raw[0]) != len(raw[1]):
+        raise ValueError("need equal-length paired IQ")
+    starts = trial_starts(len(raw[0]), full_span)
     single = []
     for ch, path in zip(CHANNELS, paths):
         out = work / (ch + ".beast")
@@ -138,7 +150,7 @@ def evaluate(rx1, rx2, tools, work, label):
         single.append(frames(out))
     ab = union(*single)
     full = indexed(ab)
-    tracks, names = tracks_from_union(tools, work, ab)
+    tracks, names = tracks_from_union(tools, work, ab, math.inf if targets else START)
     second = indexed(single[1])
     shared = defaultdict(list)
     deltas = []
@@ -153,16 +165,18 @@ def evaluate(rx1, rx2, tools, work, label):
     delay = round(float(np.median(deltas))/5)
     scores = Counter({icao: sum(t < START*CLOCK for t, _, _ in events) for icao, events in shared.items()
                       if any(f[0] < START and f[3] > 1000 for f in tracks[icao])})
-    selected = [icao for icao, n in sorted(scores.items(), key=lambda pair: (-pair[1], pair[0]))[:3] if n >= 3]
+    selected = targets or [icao for icao, n in sorted(scores.items(), key=lambda pair: (-pair[1], pair[0]))[:3] if n >= 3]
+    if targets and any(not re.fullmatch('[0-9A-F]{6}', key) or not tracks.get(key) for key in targets):
+        raise ValueError("each requested ICAO address needs a decoded airborne position")
     if not selected:
         raise ValueError("no airborne calibration tracks")
     report = {"capture": label, "rate": RATE, "start": START, "window": WINDOW,
               "timingAnchors":len(deltas), "rx2DelaySamples":delay,
-              "inputs": [sha(p) for p in paths], "decoderSha256": sha(demod),
-              "tracks": {key: {"callsign": names.get(key, ""), "calibrationShared": scores[key],
+              "inputs": inputs, "decoderSha256": sha(demod),
+              "tracks": {key: {"callsign": names.get(key, ""), "calibrationShared": sum(t < START*CLOCK for t, _, _ in shared[key]),
                                 "fixes": tracks[key], "trials": []} for key in selected}}
-    print("Selected from first 24 s:", selected, flush=True)
-    for start in range(START, START + TRIALS*WINDOW, WINDOW):
+    print("Study tracks:", selected, flush=True)
+    for start in starts:
         end = start + WINDOW
         begin = start*RATE - RATE//50
         stop = end*RATE + RATE//50
@@ -207,7 +221,9 @@ if __name__ == "__main__":
     for name in ("rx1", "rx2", "tools", "output"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--capture", required=True, help="capture identifier and start label")
+    parser.add_argument("--tracks", nargs="+", type=str.upper, help="specific ICAO addresses to score")
+    parser.add_argument("--full-span", action="store_true", help="score all complete windows after calibration")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        result = evaluate(args.rx1, args.rx2, args.tools.resolve(), Path(tmp), args.capture)
+        result = evaluate(args.rx1, args.rx2, args.tools.resolve(), Path(tmp), args.capture, args.tracks, args.full_span)
     args.output.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")

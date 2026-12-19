@@ -14,10 +14,15 @@
 // subscriber that recovered correctly reproduces exactly (adsb-feed-cli).
 
 #include "adsb/feed/forecast_observations.hpp"
+#include <algorithm>
+#include <cmath>
 #include <csignal>
+#include <iterator>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <poll.h>
+#include <unistd.h>
 #include <string>
 #include <thread>
 
@@ -41,6 +46,61 @@ using namespace adsb::feed;
 std::atomic<bool> g_stop{false};
 void on_signal(int) { g_stop.store(true); }
 
+// The dashboard restarts a fresh feed session for a seek. Decode its prefix
+// without pacing so the gateway has the aircraft book and forecast history.
+struct DashboardClock {
+  std::uint64_t offset = 0, anchor = 0, last_poll = 0;
+  bool enabled = false, paused = false;
+  double rate = 1.0;
+  static constexpr double rates[] = {0.25, 0.5, 1, 2, 4, 8};
+
+  std::uint64_t position(std::uint64_t now) const {
+    return offset + (paused ? 0 : static_cast<std::uint64_t>((now - anchor) * rate));
+  }
+
+  void report(const char* state, std::uint64_t ns) const {
+    std::printf("playback %s %llu %.2f\n", state, static_cast<unsigned long long>(ns), rate);
+    std::fflush(stdout);
+  }
+  void ready() {
+    if (anchor) return;
+    anchor = mono_ns();
+    report(paused ? "paused" : "playing", offset);
+  }
+  template <class PollFeed>
+  void wait_until(std::uint64_t target, PollFeed poll_feed) {
+    if (target <= offset && !anchor) return;
+    ready();
+    while (!g_stop.load(std::memory_order_relaxed)) {
+      const auto now = mono_ns();
+      const auto cursor = position(now);
+      // Even a busy recording running behind real time must accept controls.
+      const bool due = !paused && cursor >= target;
+      if (due && now - last_poll < 5'000'000) return;
+      last_poll = now;
+      poll_feed();
+      pollfd input{STDIN_FILENO, POLLIN, 0};
+      int wait_ms = 10;
+      if (due) wait_ms = 0;
+      else if (!paused) wait_ms = static_cast<int>(std::min(10.0, std::ceil((target - cursor) / (rate * 1e6))));
+      if (::poll(&input, 1, wait_ms) <= 0) {
+        if (due) return;
+        continue;
+      }
+      char command;
+      if (::read(STDIN_FILENO, &command, 1) != 1) { g_stop.store(true); return; }
+      const bool change_rate = command >= '0' && command <= '5';
+      if (!change_rate && command != 'P' && command != 'R') continue;
+      const auto instant = mono_ns();
+      offset = std::min(target, position(instant));
+      anchor = instant;
+      if (change_rate) rate = rates[command - '0'];
+      else paused = command == 'P';
+      report(paused ? "paused" : "playing", offset);
+    }
+  }
+};
+
 [[noreturn]] void usage(int code) {
   std::fprintf(code ? stderr : stdout,
                "usage: adsb-publish FILE.adsbrec [options]\n"
@@ -60,6 +120,9 @@ void on_signal(int) { g_stop.store(true); }
                "  --linger S              keep serving recovery for S seconds after the end (default 2)\n"
                "replay:\n"
                "  --speed max|N           max, or N x original speed (default 1 = real time)\n"
+               "  --dashboard-clock       stdin: P/R pause/resume, 0..5 select 0.25x/0.5x/1x/2x/4x/8x\n"
+               "  --start-ns N            fast-forward dashboard replay N ns from first frame\n"
+               "  --start-paused          pause dashboard replay at its start offset\n"
                "  --busy-wait             pace by spinning (precise timing, uses a core)\n"
                "  --no-flush              do not expire the remaining tracks at the end\n"
                "  --cpus P,R              pin publisher and recovery threads (Linux only)\n"
@@ -136,6 +199,7 @@ int main(int argc, char** argv) {
   rcfg.snapshot_port = 41902;
   LossConfig feed_loss;
   double speed = 1.0, linger_s = 2.0;
+  DashboardClock dashboard;
   bool busy_wait = false, flush_at_end = true;
   int pub_cpu = -1, rec_cpu = -1;
 
@@ -167,6 +231,9 @@ int main(int argc, char** argv) {
       rcfg.recovery.ring_capacity = parse_u64(val());
       if (!rcfg.recovery.ring_capacity || rcfg.recovery.ring_capacity > RetransmitStore::kMaxCapacity) usage(1);
     }
+    else if (a == "--dashboard-clock") dashboard.enabled = true;
+    else if (a == "--start-ns") dashboard.offset = parse_u64(val());
+    else if (a == "--start-paused") dashboard.paused = true;
     else if (a == "--linger") linger_s = std::strtod(val().c_str(), nullptr);
     else if (a == "--speed") {
       const std::string v = val();
@@ -185,7 +252,10 @@ int main(int argc, char** argv) {
     else if (path.empty()) path = a;
     else usage(1);
   }
-  if (path.empty()) usage(1);
+  if (path.empty() || (!dashboard.enabled && (dashboard.offset || dashboard.paused)) ||
+      (dashboard.enabled && std::find(std::begin(DashboardClock::rates), std::end(DashboardClock::rates), speed)
+                             == std::end(DashboardClock::rates))) usage(1);
+  dashboard.rate = speed;
   if (session_id.empty()) {
     const protocol::Session s = unique_session('P');
     session_id.assign(s.begin(), s.end());
@@ -198,6 +268,10 @@ int main(int argc, char** argv) {
   std::string err;
   if (!rd.open(path, &err)) {
     std::fprintf(stderr, "adsb-publish: %s\n", err.c_str());
+    return 1;
+  }
+  if (dashboard.offset > rd.duration_ns()) {
+    std::fprintf(stderr, "Start offset exceeds recording duration.\n");
     return 1;
   }
   state::EngineConfig ecfg;
@@ -285,7 +359,13 @@ int main(int argc, char** argv) {
       first_rx = r.rx_ns;
       sink.forecast.clock_anchor(first_rx, rd.info().start_wall_ns);
     }
-    if (speed > 0.0) {
+    if (dashboard.enabled) {
+      dashboard.wait_until(r.rx_ns - first_rx, [&] {
+        pub.poll();
+        if (sink.conf) conflated.poll_publisher();
+      });
+      if (g_stop.load()) break;
+    } else if (speed > 0.0) {
       const std::uint64_t target =
           wall0 + static_cast<std::uint64_t>(static_cast<double>(r.rx_ns - first_rx) / speed);
       for (;;) {
@@ -309,6 +389,10 @@ int main(int argc, char** argv) {
   }
   if (flush_at_end && last_rx != 0 && !g_stop.load()) {
     engine->advance(last_rx + engine->config().track_timeout_ns + 2'000'000'000ULL, sink);
+  }
+  if (dashboard.enabled) {
+    dashboard.ready();
+    dashboard.report("ended", rd.duration_ns());
   }
   pub.end_session();
   if (sink.conf) conflated.end_session();  // sends what is pending, then ends

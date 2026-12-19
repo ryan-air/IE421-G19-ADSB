@@ -43,3 +43,28 @@ test('opening the panel twice preserves one experiment without accessing the tra
   open.click();
   assert.deepEqual(loads, ['http://127.0.0.1:8765/']);
 });
+
+test('launch and restored recording links wait for a playback action', async () => {
+  const {readFile} = await import('node:fs/promises');
+  const source = await readFile(new URL('./replay-controls.js', import.meta.url), 'utf8');
+  const run = '1234567890abcdef';
+  for (const search of ['', '?replay=1', '?demo=helicopters', '?run=invalid', '?run=' + run]) {
+    const elements = new Map();
+    const frame = {dataset:{src:'http://127.0.0.1:8765/'}, addEventListener() {}, contentWindow:{postMessage() {}}};
+    const document = {getElementById(id) {
+      if (!elements.has(id)) elements.set(id, {hidden:true, querySelector:() => frame, addEventListener() {}});
+      return elements.get(id);
+    }};
+    const requests = [];
+    runInNewContext(source, {document, window:{addEventListener() {}}, location:{search}, URL, URLSearchParams,
+      fetch: async url => { requests.push(url); throw Error('Test request captured'); }});
+    const play = document.getElementById('group05-play-linked-run');
+    assert.deepEqual(requests, []);
+    const valid = search === '?run=' + run;
+    assert.equal(play.hidden, !valid);
+    if (valid) {
+      await play.onclick();
+      assert.deepEqual(requests, ['/api/workbench/replay/run/' + run]);
+    }
+  }
+});

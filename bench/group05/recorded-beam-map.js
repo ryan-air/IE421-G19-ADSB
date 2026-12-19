@@ -1,5 +1,12 @@
 // Group 05 owns its live track entities. Keep this historical overlay distinct.
 function bindRecordedBeamMap(viewer) {
+  const helicopter = document.getElementById('helicopter-open');
+  if (helicopter) import('./beamforming/helicopter-map.mjs').then(({bindHelicopterMap}) => {
+    bindHelicopterMap(viewer, helicopter);
+  }).catch(error => {
+    helicopter.textContent = 'Helicopter demo unavailable';
+    helicopter.title = error.message;
+  });
   let generation = 0;
   const indicator = viewer.selectionIndicator.viewModel;
   const project = indicator.computeScreenSpacePosition;
@@ -24,6 +31,7 @@ function bindRecordedBeamMap(viewer) {
   if (demo) import('./beamforming/pass-replay.mjs').then(({bindPassReplay}) => {
     bindPassReplay(viewer);
     demo.disabled = false;
+    window.dispatchEvent(new Event('beam-replay-ready'));
   }).catch(error => {
     const status = document.getElementById('beam-demo-error');
     status.textContent = 'Beamforming replay unavailable. ' + error.message;

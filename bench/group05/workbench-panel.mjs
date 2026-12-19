@@ -1,3 +1,10 @@
+import playbackRates from './playback-rates.cjs';
+
+export function playbackSpeedSelect(id) {
+  const options = playbackRates.map(rate => `<option value="${rate}"${rate === 1 ? ' selected' : ''}>${rate}×</option>`);
+  return `<label for="${id}">Playback speed</label><select id="${id}">${options.join('')}</select>`;
+}
+
 // Optional experiment panel. The dashboard owns the map and its track source.
 export function workbenchPanel(origin, replay = false) {
   if (!origin) return '';
@@ -22,6 +29,7 @@ export function workbenchPanel(origin, replay = false) {
       </form>
       <iframe title="Analyze a recording" data-src="${origin}/beam.html" referrerpolicy="no-referrer"></iframe>
     </dialog>
+    <button type="button" id="group05-play-linked-run" hidden>Play saved recording</button>
     <output id="beam-demo-error" hidden></output>
     <details id="import-rf" hidden open>
       <summary>Recording analysis</summary>
@@ -30,7 +38,12 @@ export function workbenchPanel(origin, replay = false) {
     </details>
     <div id="group05-playback" hidden>
       <div class="playback-time"><span>Replay</span><span id="group05-replay-time"></span></div>
-      <progress id="group05-replay-progress" aria-label="Recording playback"></progress>
+      <input id="group05-replay-progress" type="range" min="0" step="any" aria-label="Recording playback">
+      <div class="playback-actions">
+        <button type="button" id="group05-replay-toggle">Pause</button>
+        <label><input type="checkbox" id="group05-replay-loop"> Loop</label>
+      </div>
+      <div class="playback-speed">${playbackSpeedSelect('group05-replay-speed')}</div>
       <section id="beam-replay-panel" hidden aria-label="Recorded beamforming">
         <label><input type="checkbox" id="beam-replay-toggle"> Show measured beamforming</label>
         <div id="beam-replay-details" hidden>
@@ -48,7 +61,6 @@ export function workbenchPanel(origin, replay = false) {
           </div>
         </div>
       </section>
-      <button type="button" id="group05-repeat-replay" hidden>Replay recording</button>
       <button type="button" id="group05-stop-replay" hidden>Return to usual feed</button>
     </div>` : ''}
     <script>

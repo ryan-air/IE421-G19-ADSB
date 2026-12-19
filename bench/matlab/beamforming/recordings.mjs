@@ -5,6 +5,8 @@ export const recordings = [
   {id: 'dec08-start', label: 'Dec 8 · 21:17:31', file: 'dec08-start.json'},
   {id: 'dec08-middle', label: 'Dec 8 · 21:27:11', file: 'dec08-middle.json'},
   {id: 'dec09-later', label: 'Dec 9 · 08:25:43', file: 'dec09-later.json'},
+  {id: 'dec14-192114', label: 'Dec 14 · 19:21:14', file: 'dec14-192114.json'},
+  {id: 'dec14-helicopters', label: 'Dec 14 · N4174L and N145MC', file: 'dec14-helicopters.json'},
   {id: 'dec09-sparse-082214', label: 'Dec 9 · 08:22:14 · recovered windows', file: 'dec09-sparse-082214.json'},
   {id: 'dec09-sparse-082359', label: 'Dec 9 · 08:23:59 · recovered windows', file: 'dec09-sparse-082359.json'},
   {id: 'dec09-sparse-082727', label: 'Dec 9 · 08:27:27 · recovered windows', file: 'dec09-sparse-082727.json'},

@@ -58,6 +58,13 @@ function replaceOnce(text, needle, replacement) {
   return text.replace(needle, () => replacement);
 }
 
+function replaceSection(text, start, end, replacement) {
+  const from = text.indexOf(start);
+  const to = text.indexOf(end, from);
+  if (from < 0 || to < 0) throw new Error('unsupported Group 05 revision: ' + start);
+  return replaceOnce(text, text.slice(from, to), replacement);
+}
+
 let renderer = await load('public/atc_collision_tracker.js');
 renderer = replaceOnce(renderer, 'baseLayerPicker: false',
   `baseLayer: window.CESIUM_ION_TOKEN ? undefined : ${imagery},
@@ -65,18 +72,22 @@ renderer = replaceOnce(renderer, 'baseLayerPicker: false',
   navigationInstructionsInitiallyVisible: false,
   baseLayerPicker: false`);
 renderer = replaceOnce(renderer, '\nviewer.camera.flyTo({',
-  '\nbindGroup05TouchControls(viewer);\nbindRecordedBeamMap(viewer);\n\nviewer.camera.flyTo({');
+  '\nbindGroup05TouchControls(viewer);\n\nviewer.camera.flyTo({');
 renderer = replaceOnce(renderer, 'duration: 2', 'duration: 0');
 renderer = replaceOnce(renderer, 'fromDegrees(-87.6298, 41.8781, 15000)',
   'fromDegrees(-87.6298, 41.8781, 45000)');
+// Keep Group 05's designator table and lookup, replacing its fixed multiselect.
+renderer = replaceSection(renderer, 'let selectedTypes =', 'const icao_lookup', '');
+renderer = replaceSection(renderer, '// ============ Aircraft Type Filter', 'function getAircraftCategory(', '');
+renderer = replaceSection(renderer, 'function applyTypeFilter()', '// ============ Parameters Tuning', '');
 renderer = replaceOnce(renderer, 'aircraftStates.push(...generateTestAircraft(50)); // more realistic congestion',
   `// Group 09: use received snapshots and deletes without advancing event positions locally.
 const canPredict = a => !a.on_ground && a.track !== null && a.gs > 0 && a.baro_rate !== null;
-const classOf = a => {
-  const exact = getAircraftCategory(a.icaoType);
-  if (exact !== 'Unknown') return exact;
-  return ['Light Aircraft', 'Rotary Wing'].includes(a.emitterClass) ? a.emitterClass : 'Unknown';
-};
+const typeFilter = bindAircraftFilter(document.getElementById('aircraft-filter'), getAircraftCategory, applyTypeFilter);
+const {classOf, matches: matchesType} = typeFilter;
+// Measured fixes can precede the first positioned feed track.
+const updateBeamVisibility = bindRecordedBeamMap(viewer, hex =>
+  aircraftEntities.get(hex)?.show ?? matchesType({emitterClass: 'Unknown'}));
 const control = document.getElementById('group05-controlled-conflict');
 control.checked = new URLSearchParams(location.search).get('conflict') === '1';
 let receivedTracks = [];
@@ -85,13 +96,11 @@ import('./kalman-panel.mjs').then(({ setupGroup05Kalman }) => {
   kalman = setupGroup05Kalman(viewer);
   updateKalmanTracks();
 }).catch(error => console.error('Could not initialize Kalman forecasts', error));
-typeFilterSelect.addEventListener('change', updateKalmanTracks);
 function updateKalmanTracks() {
-  kalman?.update(receivedTracks, a => selectedTypes.has('Show All') || selectedTypes.has(classOf(a)), classOf);
+  kalman?.update(receivedTracks, matchesType, classOf);
 }
 window.group05Tracks.connect(tracks => {
   receivedTracks = tracks;
-  updateKalmanTracks();
   renderTracks();
 }, tracks => {
   const positions = tracks.map(a => Cesium.Cartesian3.fromDegrees(a.lon, a.lat, a.alt_baro * 0.3048));
@@ -116,15 +125,25 @@ function renderTracks() {
   aircraftStates.splice(0, aircraftStates.length, ...tracks);
   updateEntities();
   applyTypeFilter();
+}
+function applyTypeFilter() {
+  typeFilter.update(aircraftStates);
+  for (const ac of aircraftStates) {
+    const visible = matchesType(ac);
+    const model = aircraftEntities.get(ac.hex);
+    const cone = coneEntities.get(ac.hex + '_cone');
+    for (const entity of [model, cone]) {
+      if (!entity) continue;
+      entity.show = visible;
+      if (!visible && viewer.selectedEntity === entity) viewer.selectedEntity = undefined;
+      if (!visible && viewer.trackedEntity === entity) viewer.trackedEntity = undefined;
+    }
+  }
+  updateBeamVisibility();
+  updateKalmanTracks();
   detectCollisions();
   viewer.scene.requestRender();
 }`);
-renderer = replaceOnce(renderer, 'const type = getAircraftCategory(ac.icaoType);', 'const type = classOf(ac);');
-renderer = replaceOnce(renderer, 'const isVisible = selectedTypes.has(type);',
-  'const isVisible = selectedTypes.has("Show All") || selectedTypes.has(type);');
-renderer = replaceOnce(renderer, '    // If "Show All" is selected, select all options\n    Array.from(typeFilterSelect.options).forEach(opt => opt.selected = true);\n    selectedTypes = new Set(Array.from(typeFilterSelect.options).map(opt => opt.value));',
-  '    selectedTypes = new Set(["Show All"]);');
-renderer = replaceOnce(renderer, 'new Set(["Large Jet",', 'new Set(["Show All", "Large Jet",');
 renderer = replaceOnce(renderer, 'const future = predictFuturePosition(ac);', 'const moving = canPredict(ac);\n    const future = moving ? predictFuturePosition(ac) : pos;');
 renderer = replaceOnce(renderer, 'const velECEF  = getVelocityMeterSec(ac);',
   'let coneCenter, quat;\n    if (moving) {\n    const velECEF  = getVelocityMeterSec(ac);');
@@ -161,19 +180,14 @@ renderer = renderer.slice(0, cpaStart) + `function cpa(a, b) {
 }
 ` + renderer.slice(cpaEnd);
 renderer = replaceOnce(renderer, 'const grid = buildGrid(aircraftStates);',
-  'const grid = new Map([[0, aircraftStates.filter(canPredict)]]);');
-renderer = replaceOnce(renderer, 'const typeA = getAircraftCategory(A.icaoType);\n    const typeB = getAircraftCategory(B.icaoType);',
-  'const typeA = classOf(A);\n    const typeB = classOf(B);');
-renderer = replaceOnce(renderer, 'getAircraftCategory(A.icaoType)} ⇄ ${getAircraftCategory(B.icaoType)',
-  'classOf(A)} ⇄ ${classOf(B)');
+  'const grid = new Map([[0, aircraftStates.filter(a => canPredict(a) && matchesType(a))]]);');
+renderer = replaceSection(renderer, '// Skip if either aircraft\'s type', 'if (getVertSepFt(A, B)', '');
 renderer = replaceOnce(renderer, 'const { t, d, diverging } = cpa(A, B);\n    if (diverging) continue;',
   `if (Boolean(A.demo) !== Boolean(B.demo)) continue;
     const closest = cpa(A, B);
     if (!closest || closest.d > params.maxHorizSepNM * 1852) continue;
     const {t, d} = closest;`);
 renderer = replaceOnce(renderer, '${(score * 100).toFixed(1)}% risk', '${(score * 100).toFixed(1)}% score');
-renderer = replaceOnce(renderer, 'if (!selectedTypes.has(typeA) || !selectedTypes.has(typeB)) continue;',
-  'if (!selectedTypes.has("Show All") && (!selectedTypes.has(typeA) || !selectedTypes.has(typeB))) continue;');
 const oldCamera = renderer.indexOf('// Function to track camera to a specific aircraft');
 const mainLogic = renderer.indexOf('// ============ Main Logic', oldCamera);
 if (oldCamera < 0 || mainLogic < 0) throw new Error('unsupported Group 05 conflict panel');
@@ -198,7 +212,7 @@ renderer = renderer.slice(0, loop) + renderer.slice(loopEnd + '}, 2000);'.length
 let index = await load('public/index.html');
 index = replaceOnce(index, '<meta charset="UTF-8">',
   '<meta charset="UTF-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1">');
-index = replaceOnce(index, '</style>', '</style>\n  <link rel="stylesheet" href="touch-controls.css?v=4">');
+index = replaceOnce(index, '</style>', '</style>\n  <link rel="stylesheet" href="touch-controls.css?v=5">');
 index = replaceOnce(index, '    <div id="collisionBox">', `    <div id="group05-map-ui">
     <div id="group05-traffic">
     <div id="collisionBox">`);
@@ -244,8 +258,11 @@ index = replaceOnce(index, '    <div id="controlPanel">', `
     </div>
     <div id="group05-map-dock">
     <div id="controlPanel" hidden>`);
-index = replaceOnce(index, '        </select>\n    </div>',
-  `        </select>
+index = replaceSection(index, '        <h3>Aircraft Type Filter</h3>', '    <script src="config-fetch.js">',
+  `        <h3 id="aircraft-filter-heading">Aircraft Type Filter</h3>
+        <div id="aircraft-filter" role="group" aria-labelledby="aircraft-filter-heading">
+          <div><span></span><button type="button">Show All</button></div>
+        </div>
     </div>
     <div id="group05-touch-controls" role="group" aria-label="Map controls">
       <button type="button" data-camera="zoomIn" aria-label="Zoom in">+</button>
@@ -257,10 +274,9 @@ index = replaceOnce(index, '        </select>\n    </div>',
       <button type="button" aria-controls="controlPanel" aria-expanded="false">Settings</button>
     </div>
     </div>
-    </div>`);
-index = replaceOnce(index, 'id="typeFilterSelect" multiple size="6"', 'id="typeFilterSelect" multiple size="7"');
-index = replaceOnce(index, '<option value="Military">Military</option>',
-  '<option value="Military">Military</option>\n            <option>Unknown</option>');
+    </div>
+
+`);
 index = replaceOnce(index, '<script src="config-fetch.js"></script>',
   `<dialog id="beamforming-panel" class="dashboard-dialog" aria-labelledby="beamforming-title">
       <form method="dialog" class="dialog-bar"><strong id="beamforming-title">Beamforming Lab</strong><button>Return to map</button></form>
@@ -273,6 +289,7 @@ index = replaceOnce(index, '<script src="config-fetch.js"></script>',
     <script src="live-feed.js"></script>
     <script src="gateway-address.js"></script>
     <script src="conflict-notices.js"></script>
+    <script src="aircraft-filter.js"></script>
     <script src="track-adapter.js"></script>
     <script src="config-fetch.js"></script>`);
 let server = await load('server.js');
@@ -359,7 +376,7 @@ if (managed) {
 await cp(join(source, 'package.json'), join(stage, 'package.json'));
 await cp(join(source, 'public/config-fetch.js'), join(stage, 'public/config-fetch.js'));
 await cp(new URL('./track-adapter.js', import.meta.url), join(stage, 'public/track-adapter.js'));
-for (const asset of ['touch-controls.css', 'touch-controls.js', 'conflict-notices.js', 'beamforming-panel.js', 'recorded-beam-map.js']) {
+for (const asset of ['touch-controls.css', 'touch-controls.js', 'conflict-notices.js', 'aircraft-filter.js', 'beamforming-panel.js', 'recorded-beam-map.js']) {
   await cp(new URL('./' + asset, import.meta.url), join(stage, 'public', asset));
 }
 await cp(join(root, 'bench/matlab/beamforming'), join(stage, 'public/beamforming'), {recursive: true});

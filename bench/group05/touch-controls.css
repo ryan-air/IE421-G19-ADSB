@@ -91,6 +91,22 @@
 #import-map-status { margin: 0 12px 8px; }
 #group05-map-ui #controlPanel { width: 100%; }
 #controlPanel label { gap: 8px; }
+#aircraft-filter { font-variant-numeric: tabular-nums; }
+#aircraft-filter > div { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+#aircraft-filter button {
+  padding: 5px 10px; border: 1px solid var(--edge); border-radius: 5px;
+  background: var(--control); color: var(--ink); font: inherit; cursor: pointer;
+}
+#aircraft-filter button:disabled { opacity: .6; cursor: default; }
+#controlPanel #aircraft-filter label {
+  min-height: 30px; margin: 0; padding: 0 7px; border-radius: 4px;
+  justify-content: flex-start; cursor: pointer;
+}
+#aircraft-filter label[hidden] { display: none; }
+#aircraft-filter label:hover { background: var(--control); }
+#aircraft-filter label:has(:checked) { background: #39352a; color: var(--accent); }
+#controlPanel #aircraft-filter input { margin: 0; cursor: pointer; }
+#aircraft-filter label span { margin-left: auto; }
 #group05-touch-controls {
   flex: none; display: grid; grid-template-columns: repeat(4, 44px);
   gap: 4px; padding: 4px; border-radius: 8px; background: var(--panel);

@@ -55,7 +55,9 @@ struct DashboardClock {
   static constexpr double rates[] = {0.25, 0.5, 1, 2, 4, 8};
 
   std::uint64_t position(std::uint64_t now) const {
-    return offset + (paused ? 0 : static_cast<std::uint64_t>((now - anchor) * rate));
+    if (paused) return offset;
+    const auto elapsed_ns = static_cast<double>(now - anchor);
+    return offset + static_cast<std::uint64_t>(elapsed_ns * rate);
   }
 
   void report(const char* state, std::uint64_t ns) const {
@@ -82,7 +84,10 @@ struct DashboardClock {
       pollfd input{STDIN_FILENO, POLLIN, 0};
       int wait_ms = 10;
       if (due) wait_ms = 0;
-      else if (!paused) wait_ms = static_cast<int>(std::min(10.0, std::ceil((target - cursor) / (rate * 1e6))));
+      else if (!paused) {
+        const auto remaining_ns = static_cast<double>(target - cursor);
+        wait_ms = static_cast<int>(std::min(10.0, std::ceil(remaining_ns / (rate * 1e6))));
+      }
       if (::poll(&input, 1, wait_ms) <= 0) {
         if (due) return;
         continue;

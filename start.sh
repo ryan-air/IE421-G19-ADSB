@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: ./start.sh [staged-dashboard-directory]
-# After staging the dashboard, pass its directory or set GROUP05_STAGE.
+# With no stage override, prepare the dashboard on first use and reuse it thereafter.
 set -euo pipefail
 source "$(dirname "$0")/stop.sh"
 
@@ -34,10 +34,39 @@ if managed_launcher; then
 fi
 command -v lsof >/dev/null || { echo "Starting the services requires lsof." >&2; exit 1; }
 
-stage=${1:-${GROUP05_STAGE:-$repo/core/build/spring-dashboard-bundle}}
+prepare_dashboard() (
+  # The stage links to the dependencies and models, so keep its source at a
+  # stable path. Only publish each directory after its setup succeeds.
+  source_dir="$state/group05"
+  build="$state/core"
+  scratch=$(mktemp -d "$state/prepare.XXXXXX")
+  trap 'rm -rf "$scratch"' EXIT
+  trap 'exit 1' HUP INT TERM
+
+  if [[ ! -d $source_dir ]]; then
+    echo "Downloading the pinned Group 05 dashboard source..."
+    python3 "$repo/bench/group05/fetch-source.py" "$scratch/source"
+    echo "Installing the dashboard dependencies..."
+    npm --prefix "$scratch/source" ci --cache "$state/npm-cache" --ignore-scripts --no-audit --no-fund
+    mv "$scratch/source" "$source_dir"
+  fi
+  echo "Building the ADS-B tools..."
+  cmake -S "$repo/core" -B "$build" -DCMAKE_BUILD_TYPE=Release -DADSB_BUILD_TESTS=OFF
+  cmake --build "$build" --parallel 4 --target adsb-iqsynth adsb-demod adsb-carrier \
+    adsb-beast-import adsb-decode adsb-publish adsb-live
+  echo "Preparing the Spring dashboard..."
+  node "$repo/bench/group05/prepare.mjs" "$source_dir" "$scratch/staged" --iq-build "$build"
+  mv "$scratch/staged" "$stage"
+)
+
+default_stage="$repo/core/build/spring-dashboard-bundle"
+stage=${1:-${GROUP05_STAGE:-$default_stage}}
 if [[ ! -f "$stage/server.js" ]]; then
-  echo "Dashboard missing at $stage. See bench/group05/README.md, then run ./start.sh /path/to/staged." >&2
-  exit 1
+  if [[ $stage != "$default_stage" || -e $stage || -L $stage ]]; then
+    echo "Expected a prepared dashboard at $stage (missing server.js)." >&2
+    exit 1
+  fi
+  prepare_dashboard
 fi
 # Use the gateway from the checkout recorded by the dashboard staging tool.
 gateway_repo=${GATEWAY_REPO:-}

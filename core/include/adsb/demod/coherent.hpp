@@ -516,13 +516,18 @@ class Decoder {
       fr_.resize(in.n + 1);
       fi_.resize(in.n + 1);
     }
+    // Both hold at least n + 1 values now; the explicit check only tells
+    // GCC 14 (-Wnull-dereference) that data() is not null.
+    double* const fr = fr_.data();
+    double* const fi = fi_.data();
+    if (fr == nullptr || fi == nullptr) return;
     double r = 0.0, i = 0.0, sabs = 0.0;
-    fr_[0] = fi_[0] = 0.0;
+    fr[0] = fi[0] = 0.0;
     for (std::size_t k = 0; k < in.n; ++k) {
       r += in.y[k].real();
       i += in.y[k].imag();
-      fr_[k + 1] = r;
-      fi_[k + 1] = i;
+      fr[k + 1] = r;
+      fi[k + 1] = i;
       sabs += std::fabs(in.y[k].real()) + std::fabs(in.y[k].imag());
     }
     // Bound on |approximate - exact| pattern sum (see refine()): rounding of

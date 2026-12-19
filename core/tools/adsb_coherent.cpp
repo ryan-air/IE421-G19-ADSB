@@ -39,6 +39,8 @@
 //       3 aided + Chase.
 //     Frames at level <= --accept-level and not decoded by pass 1 (same
 //     bytes within 200 us) are additions.
+//  The detection and decoding core (templates, screen, start refinement, bit
+//  decisions, acceptance) is in adsb/demod/coherent.hpp.
 //  --control replaces every aircraft's address by an unused one: every
 //  acceptance is then false (false-accept rate of each level).
 //  --plant N --plant-snr DB plants N ideal DF17 replies of tracked aircraft,
@@ -67,6 +69,7 @@
 
 #include "adsb/common/rng.hpp"
 #include "adsb/demod/carrier.hpp"
+#include "adsb/demod/coherent.hpp"
 #include "adsb/demod/demod.hpp"
 #include "adsb/ingest/iq_source.hpp"
 #include "adsb/modes/altitude.hpp"
@@ -76,9 +79,13 @@ namespace {
 
 using adsb::demod::DemodFrame;
 using adsb::demod::SampleFormat;
-using cf = std::complex<double>;
-
-constexpr double kPi = 3.14159265358979323846;
+using adsb::demod::coherent::bit_of;
+using adsb::demod::coherent::cf;
+using adsb::demod::coherent::half_us;
+using adsb::demod::coherent::kPi;
+using adsb::demod::coherent::overlap;
+using adsb::demod::coherent::preamble_us;
+namespace coh = adsb::demod::coherent;
 
 void usage() {
   std::fprintf(stderr,
@@ -112,31 +119,6 @@ bool parse_double(const char* v, double& out) {
   return end != v && *end == '\0' && std::isfinite(out);
 }
 
-double overlap(double a0, double a1, double b0, double b1) {
-  const double lo = std::max(a0, b0);
-  const double hi = std::min(a1, b1);
-  return hi > lo ? hi - lo : 0.0;
-}
-
-// Pulse interval (us from the preamble start) of preamble pulse q (0..3).
-void preamble_us(int q, double& a, double& b) {
-  static constexpr double kStart[4] = {0.0, 1.0, 3.5, 4.5};
-  a = kStart[q];
-  b = a + 0.5;
-}
-// Interval of data bit i's half (0 first, 1 second).
-void half_us(int i, int half, double& a, double& b) {
-  a = 8.0 + i + 0.5 * half;
-  b = a + 0.5;
-}
-
-int bit_of(const std::uint8_t* bytes, int i) { return (bytes[i >> 3] >> (7 - (i & 7))) & 1; }
-void set_bit(std::uint8_t* bytes, int i, int v) {
-  const auto m = static_cast<std::uint8_t>(1u << (7 - (i & 7)));
-  if (v) bytes[i >> 3] = static_cast<std::uint8_t>(bytes[i >> 3] | m);
-  else bytes[i >> 3] = static_cast<std::uint8_t>(bytes[i >> 3] & ~m);
-}
-
 struct Aircraft {
   std::uint32_t icao = 0;
   std::uint32_t search_icao = 0;  // == icao, or the control address
@@ -151,17 +133,19 @@ struct Aircraft {
                                      [](const std::pair<double, double>& e, double v) { return e.first < v; });
     std::ptrdiff_t lo = it - est.begin(), hi = lo;
     const auto n = static_cast<std::ptrdiff_t>(est.size());
-    std::vector<double> v;
-    while (static_cast<int>(v.size()) < 9 && (lo > 0 || hi < n)) {
+    double v[9];
+    std::size_t m = 0;
+    while (m < 9 && (lo > 0 || hi < n)) {
       if (hi >= n || (lo > 0 && pos - est[static_cast<std::size_t>(lo - 1)].first <
                                     est[static_cast<std::size_t>(hi)].first - pos)) {
-        v.push_back(est[static_cast<std::size_t>(--lo)].second);
+        v[m++] = est[static_cast<std::size_t>(--lo)].second;
       } else {
-        v.push_back(est[static_cast<std::size_t>(hi++)].second);
+        v[m++] = est[static_cast<std::size_t>(hi++)].second;
       }
     }
-    std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(v.size() / 2), v.end());
-    return v[v.size() / 2];
+    if (m == 0) return 0.0;
+    std::nth_element(v, v + m / 2, v + m);
+    return v[m / 2];
   }
 };
 
@@ -249,24 +233,35 @@ class Searcher {
  public:
   Searcher(const Input& in, const SearchOptions& o, const std::vector<Aircraft>& list,
            const std::vector<double>& pass1_starts)
-      : in_(in), spu_(in.fs / 1e6), o_(o), list_(list), p1_(pass1_starts) {
+      : in_(in), spu_(in.fs / 1e6), o_(o), list_(list), p1_(pass1_starts),
+        tail_(static_cast<std::size_t>(std::ceil(125.0 * spu_)) + 16), bank_(2 * list.size()),
+        pass_(2 * list.size()), tmpl_ac_(2 * list.size()), tmpl_df_(2 * list.size()) {
     for (const auto& ac : list_) {
       PerAircraft p;
-      header(17, ac.ca17, ac.search_icao, p.h17);
-      header(11, ac.ca11, ac.search_icao, p.h11);
+      coh::header_bytes(17, ac.ca17, ac.search_icao, p.h17);
+      coh::header_bytes(11, ac.ca11, ac.search_icao, p.h11);
       per_.push_back(p);
     }
+    dopt_.t_min = o.t_min;
+    dopt_.rho_min = o.rho_min;
+    dopt_.chase_pool = o.chase_pool;
+    yl_.reserve(tail_ + 16);
+    phs_.resize(list.size() * (tail_ + 16));
+    ph_f_.assign(list.size(), std::nan(""));
+    decoder_.reserve(tail_ + 16);
   }
 
   // Candidates starting in [from, to) (absolute samples).
   void run(std::int64_t from, std::int64_t to, std::vector<Found>& out, std::uint64_t& candidates,
            std::uint64_t& tries) {
-    const std::size_t tail = static_cast<std::size_t>(std::ceil(125.0 * spu_)) + 16;
+    const std::size_t tail = tail_;
     std::vector<cf> y;
     std::vector<double> m, F;
     std::vector<float> score;
     std::vector<std::uint8_t> phase_of;
     std::vector<std::size_t> active;
+    coh::CandidateSums cs;
+    coh::Rotations rot;
     for (std::int64_t n0 = from; n0 < to; n0 += static_cast<std::int64_t>(kBlock)) {
       const auto B = static_cast<std::size_t>(std::min<std::int64_t>(static_cast<std::int64_t>(kBlock), to - n0));
       const double mid = static_cast<double>(n0) + static_cast<double>(B) / 2;
@@ -280,9 +275,19 @@ class Searcher {
         }
       }
       if (active.empty()) continue;
-      for (std::size_t a : active) set_rotations(per_[a], list_[a].freq_at(mid));
+      // Templates of the active aircraft at their carrier: aircraft order, DF17 then DF11.
+      bank_.clear();
+      for (std::size_t a : active) {
+        rot.set(list_[a].freq_at(mid));
+        for (int fmt = 0; fmt < (o_.df11 ? 2 : 1); ++fmt) {
+          tmpl_ac_[bank_.size() + static_cast<std::size_t>(fmt)] = a;
+          tmpl_df_[bank_.size() + static_cast<std::size_t>(fmt)] = fmt == 0 ? 17 : 11;
+        }
+        bank_.add(per_[a].h17, o_.df11 ? per_[a].h11 : nullptr, rot);
+      }
       // Samples k = n0 + kJ0 + i.
       complex_at(in_, n0 + kJ0, B + tail, tmp_, y);
+      const coh::Samples blk{y.data(), y.size(), spu_};
       m.resize(y.size());
       F.assign(y.size() + 1, 0.0);
       for (std::size_t i = 0; i < y.size(); ++i) {
@@ -341,63 +346,34 @@ class Searcher {
           if (it != p1_.end() && *it <= abs_s + 3.0) continue;
         }
         ++candidates;
-        half_sums(y, s);
-        for (std::size_t a : active) {
-          bool inside = false;
-          for (const auto& [w0, w1] : list_[a].windows) inside = inside || (abs_s >= w0 && abs_s < w1);
-          if (!inside) continue;
-          const PerAircraft& pa = per_[a];
-          for (int fmt = 0; fmt < (o_.df11 ? 2 : 1); ++fmt) {
-            const std::uint8_t* h = fmt == 0 ? pa.h17 : pa.h11;
-            cf c{};
-            double w2 = 0.0, e2 = 0.0;
-            for (int q = 0; q < 4; ++q) {
-              c += hp_[q] * pa.rot_p[q];
-              w2 += wp_[q];
-              e2 += ep_[q];
-            }
-            for (int i = 0; i < 32; ++i) {
-              const int half = bit_of(h, i) ? 0 : 1;
-              c += hb_[half][i] * pa.rot_b[half][i];
-              w2 += wb_[half][i];
-              e2 += eb_[half][i];
-            }
-            const double t_stat = std::norm(c) / (sigma2 * w2);
-            if (t_stat < o_.t_min || std::norm(c) < o_.rho_min * w2 * e2) continue;
-            ++tries;
-            // Local buffer mixed down by the aircraft's carrier, then decode.
-            const double f = list_[a].freq_at(abs_s);
-            const auto kbase = static_cast<std::int64_t>(std::floor(abs_s)) - 8;
-            complex_at(in_, kbase, tail + 16, tmp_, yl_);
-            const cf rot = std::polar(1.0, -2.0 * kPi * f / in_.fs);
-            cf ph(1.0, 0.0);
-            for (auto& v : yl_) {
-              v *= ph;
-              ph *= rot;
-            }
-            const std::int64_t n0l = kbase - kJ0;
-            decode(list_[a], fmt == 0 ? 17 : 11, h, yl_, n0l, abs_s - static_cast<double>(n0l), sigma2, out);
+        cs.compute(blk, s);
+        bank_.screen(cs, sigma2, o_.t_min, o_.rho_min, pass_.data());
+        mixed_for_ = static_cast<std::size_t>(-1);
+        std::size_t inside_of = static_cast<std::size_t>(-1);
+        bool inside = false;
+        for (std::size_t t = 0; t < bank_.size(); ++t) {
+          const std::size_t a = tmpl_ac_[t];
+          if (a != inside_of) {
+            inside_of = a;
+            inside = false;
+            for (const auto& [w0, w1] : list_[a].windows) inside = inside || (abs_s >= w0 && abs_s < w1);
           }
+          if (!inside || !pass_[t]) continue;
+          ++tries;
+          decode(a, tmpl_df_[t], bank_.header(t), abs_s, sigma2, out);
         }
       }
     }
   }
 
-  static void header(int df, int ca, std::uint32_t icao, std::uint8_t* h) {
-    h[0] = static_cast<std::uint8_t>((df << 3) | (ca & 7));
-    h[1] = static_cast<std::uint8_t>(icao >> 16);
-    h[2] = static_cast<std::uint8_t>(icao >> 8);
-    h[3] = static_cast<std::uint8_t>(icao);
-  }
+  std::uint64_t exact_checks() const { return bank_.exact_checks(); }
 
  private:
-  static constexpr std::int64_t kJ0 = -8;
+  static constexpr std::int64_t kJ0 = coh::kJ0;
   static constexpr std::size_t kBlock = 65536;
 
   struct PerAircraft {
     std::uint8_t h17[4], h11[4];
-    cf rot_p[4];
-    cf rot_b[2][32];
   };
 
   const Input& in_;
@@ -405,215 +381,63 @@ class Searcher {
   SearchOptions o_;
   const std::vector<Aircraft>& list_;
   const std::vector<double>& p1_;  // sorted pass-1 frame starts
+  std::size_t tail_;
   std::vector<PerAircraft> per_;
+  coh::HeaderBank bank_;
+  std::vector<std::uint8_t> pass_;
+  std::vector<std::size_t> tmpl_ac_;
+  std::vector<int> tmpl_df_;
+  coh::DecodeOptions dopt_;
+  coh::Decoder decoder_;
   std::vector<float> tmp_;
   std::vector<cf> yl_;
-  // Unmixed interval sums at the current candidate: preamble pulses, bit halves.
-  cf hp_[4], hb_[2][32];
-  double wp_[4], ep_[4], wb_[2][32], eb_[2][32];
+  std::vector<cf> phs_;      // per aircraft: mixing phasors of its last carrier
+  std::vector<double> ph_f_;  // that carrier (NaN: none yet)
+  std::size_t mixed_for_ = static_cast<std::size_t>(-1);  // aircraft whose mixed buffer is in yl_
+  std::int64_t n0l_ = 0;
 
-  // e^{-j 2 pi f t} at each interval's centre (t from the start): the intervals
-  // are 0.5 us long, so treating the carrier as constant inside one loses
-  // under 2% at 200 kHz.
-  void set_rotations(PerAircraft& p, double f) const {
-    for (int q = 0; q < 4; ++q) {
-      double u0, u1;
-      preamble_us(q, u0, u1);
-      p.rot_p[q] = std::polar(1.0, -2.0 * kPi * f * 0.5 * (u0 + u1) * 1e-6);
-    }
-    for (int i = 0; i < 32; ++i) {
-      for (int h = 0; h < 2; ++h) {
-        double u0, u1;
-        half_us(i, h, u0, u1);
-        p.rot_b[h][i] = std::polar(1.0, -2.0 * kPi * f * 0.5 * (u0 + u1) * 1e-6);
+  // Local buffer mixed down by the aircraft's carrier, then decode (the DF17
+  // and DF11 tries of one aircraft at one candidate share the buffer).
+  void decode(std::size_t a, int df, const std::uint8_t* hdr, double abs_s, double sigma2, std::vector<Found>& out) {
+    const Aircraft& ac = list_[a];
+    if (mixed_for_ != a) {
+      const double f = ac.freq_at(abs_s);
+      const auto kbase = static_cast<std::int64_t>(std::floor(abs_s)) - 8;
+      complex_at(in_, kbase, tail_ + 16, tmp_, yl_);
+      // e^{-j 2 pi f k / fs} by the recurrence ph *= rot, kept per aircraft
+      // while its carrier estimate stays the same.
+      const std::size_t len = tail_ + 16;
+      cf* ph = &phs_[a * len];
+      if (!(ph_f_[a] == f)) {
+        const cf rot = std::polar(1.0, -2.0 * kPi * f / in_.fs);
+        cf p(1.0, 0.0);
+        for (std::size_t k = 0; k < len; ++k) {
+          ph[k] = p;
+          p = coh::cmul(p, rot);
+        }
+        ph_f_[a] = f;
       }
+      for (std::size_t k = 0; k < len; ++k) yl_[k] = coh::cmul(yl_[k], ph[k]);
+      n0l_ = kbase - kJ0;
+      decoder_.prepare(coh::Samples{yl_.data(), yl_.size(), spu_});
+      mixed_for_ = a;
     }
-  }
-
-  void half_sums(const std::vector<cf>& y, double s) {
-    for (int q = 0; q < 4; ++q) {
-      double u0, u1;
-      preamble_us(q, u0, u1);
-      wp_[q] = ep_[q] = 0.0;
-      hp_[q] = interval_sum(y, s, u0, u1, &wp_[q], &ep_[q]);
-    }
-    for (int i = 0; i < 32; ++i) {
-      for (int h = 0; h < 2; ++h) {
-        double u0, u1;
-        half_us(i, h, u0, u1);
-        wb_[h][i] = eb_[h][i] = 0.0;
-        hb_[h][i] = interval_sum(y, s, u0, u1, &wb_[h][i], &eb_[h][i]);
-      }
-    }
-  }
-
-  // Sum of w_k y_k over [s + u0 spu, s + u1 spu) (s relative to buffer index of k = n0 + kJ0 at 0 ... see below),
-  // and of w_k^2 |y_k|^2 / w_k^2 for rho. `s` is the start in block coordinates (n), y index = k - (n0 + kJ0).
-  cf interval_sum(const std::vector<cf>& y, double s, double u0, double u1, double* w2 = nullptr,
-                  double* e2 = nullptr) const {
-    const double a = s + u0 * spu_ - static_cast<double>(kJ0), b = s + u1 * spu_ - static_cast<double>(kJ0);
-    cf acc{};
-    const auto lo = static_cast<std::ptrdiff_t>(std::floor(a - 0.5));
-    const auto hi = static_cast<std::ptrdiff_t>(std::ceil(b + 0.5));
-    for (std::ptrdiff_t k = std::max<std::ptrdiff_t>(lo, 0); k <= hi && k < static_cast<std::ptrdiff_t>(y.size());
-         ++k) {
-      const double kd = static_cast<double>(k);
-      const double w = overlap(kd - 0.5, kd + 0.5, a, b);
-      if (w <= 0) continue;
-      acc += w * y[static_cast<std::size_t>(k)];
-      if (w2) *w2 += w * w;
-      if (e2) *e2 += std::norm(y[static_cast<std::size_t>(k)]);
-    }
-    return acc;
-  }
-
-  // Coherent sum over preamble + the given bits (bit values from `bytes`), with a
-  // linear phase ramp exp(-j 2 pi df t) applied (df relative to the mixing).
-  cf pattern_sum(const std::vector<cf>& y, double s, const std::uint8_t* bytes, int nbits, double* w2 = nullptr,
-                 double* e2 = nullptr) const {
-    cf acc{};
-    for (int q = 0; q < 4; ++q) {
-      double u0, u1;
-      preamble_us(q, u0, u1);
-      acc += interval_sum(y, s, u0, u1, w2, e2);
-    }
-    for (int i = 0; i < nbits; ++i) {
-      double u0, u1;
-      half_us(i, bit_of(bytes, i) ? 0 : 1, u0, u1);
-      acc += interval_sum(y, s, u0, u1, w2, e2);
-    }
-    return acc;
-  }
-
-  void decide(const std::vector<cf>& y, double s, cf phase, double dphi_per_us, int nbits, std::uint8_t* bytes,
-              double* rel) const {
-    for (int i = 0; i < nbits; ++i) {
-      double a0, a1, b0, b1;
-      half_us(i, 0, a0, a1);
-      half_us(i, 1, b0, b1);
-      const cf d = interval_sum(y, s, a0, a1) - interval_sum(y, s, b0, b1);
-      const cf rot = std::conj(phase) * std::polar(1.0, -dphi_per_us * (a1 - 4.0));
-      const double v = (d * rot).real();
-      set_bit(bytes, i, v > 0 ? 1 : 0);
-      rel[i] = std::fabs(v);
-    }
-  }
-
-  static bool passes(const std::uint8_t* b, int df, std::uint32_t icao, const std::bitset<80>& iids) {
-    if ((b[0] >> 3) != df) return false;
-    const std::uint32_t addr = (std::uint32_t{b[1]} << 16) | (std::uint32_t{b[2]} << 8) | b[3];
-    if (addr != icao) return false;
-    const std::uint32_t syn = adsb::modes::crc24_syndrome(b, df == 17 ? 14 : 7);
-    return df == 17 ? syn == 0 : (syn < 80 && iids[syn]);
-  }
-
-  bool chase(std::uint8_t* b, const double* rel, int nbits, int first, int df, std::uint32_t icao,
-             const std::bitset<80>& iids) const {
-    std::vector<int> idx;
-    for (int i = first; i < nbits; ++i) idx.push_back(i);
-    const auto pool = static_cast<std::size_t>(std::min<int>(o_.chase_pool, static_cast<int>(idx.size())));
-    std::partial_sort(idx.begin(), idx.begin() + static_cast<std::ptrdiff_t>(pool), idx.end(),
-                      [&](int x, int z) { return rel[x] < rel[z]; });
-    for (std::size_t i = 0; i < pool; ++i) {
-      set_bit(b, idx[i], !bit_of(b, idx[i]));
-      if (passes(b, df, icao, iids)) return true;
-      for (std::size_t k = i + 1; k < pool; ++k) {
-        set_bit(b, idx[k], !bit_of(b, idx[k]));
-        if (passes(b, df, icao, iids)) return true;
-        set_bit(b, idx[k], !bit_of(b, idx[k]));
-      }
-      set_bit(b, idx[i], !bit_of(b, idx[i]));
-    }
-    return false;
-  }
-
-  void decode(const Aircraft& ac, int df, const std::uint8_t* hdr, const std::vector<cf>& y, std::int64_t n0,
-              double s0, double sigma2, std::vector<Found>& out) const {
-    const int nbits = df == 17 ? 112 : 56;
-    // Refine the start on the header template.
-    double best = -1, s = s0;
-    for (int k = -10; k <= 10; ++k) {
-      const double t = s0 + 0.05 * k;
-      const double v = std::abs(pattern_sum(y, t, hdr, 32));
-      if (v > best) {
-        best = v;
-        s = t;
-      }
-    }
-    double w2 = 0, e2 = 0;
-    const cf c = pattern_sum(y, s, hdr, 32, &w2, &e2);
-    const double t_stat = std::norm(c) / (sigma2 * w2);
-    const double rho2 = std::norm(c) / (w2 * e2);
-    if (rho2 < o_.rho_min || t_stat < o_.t_min) return;
-    cf phase = c / std::abs(c);
-    std::uint8_t bytes[14] = {};
-    double rel[112];
-    double dphi = 0.0;  // rad per us
-    decide(y, s, phase, dphi, nbits, bytes, rel);
-    // Decision-directed refit: phase from all pulses, frequency from the two halves.
-    {
-      std::uint8_t ref[14];
-      std::memcpy(ref, bytes, 14);
-      std::memcpy(ref, hdr, 4);
-      cf first{}, second{};
-      for (int i = 0; i < nbits; ++i) {
-        double u0, u1;
-        half_us(i, bit_of(ref, i) ? 0 : 1, u0, u1);
-        (i < nbits / 2 ? first : second) += interval_sum(y, s, u0, u1);
-      }
-      for (int q = 0; q < 4; ++q) {
-        double u0, u1;
-        preamble_us(q, u0, u1);
-        first += interval_sum(y, s, u0, u1);
-      }
-      const double dt_us = static_cast<double>(nbits) / 2.0;
-      dphi = std::arg(second * std::conj(first)) / dt_us;
-      // Limit to +-2 kHz around the aircraft's carrier.
-      dphi = std::clamp(dphi, -2.0 * kPi * 2e3 * 1e-6, 2.0 * kPi * 2e3 * 1e-6);
-      // Phase at 4 us (reference of decide()).
-      cf tot{};
-      for (int i = 0; i < nbits; ++i) {
-        double u0, u1;
-        half_us(i, bit_of(ref, i) ? 0 : 1, u0, u1);
-        tot += interval_sum(y, s, u0, u1) * std::polar(1.0, -dphi * (u1 - 4.0));
-      }
-      for (int q = 0; q < 4; ++q) {
-        double u0, u1;
-        preamble_us(q, u0, u1);
-        tot += interval_sum(y, s, u0, u1) * std::polar(1.0, -dphi * (u1 - 4.0));
-      }
-      if (std::abs(tot) > 0) phase = tot / std::abs(tot);
-      decide(y, s, phase, dphi, nbits, bytes, rel);
-    }
-    int level = -1;
-    std::uint8_t b[14];
-    std::memcpy(b, bytes, 14);
-    if (passes(b, df, ac.search_icao, ac.iids)) level = 0;
-    else if (o_.chase_pool > 0 && chase(b, rel, nbits, 0, df, ac.search_icao, ac.iids)) level = 1;
-    if (level < 0) {
-      std::memcpy(b, bytes, 14);
-      std::memcpy(b, hdr, 4);
-      if (passes(b, df, ac.search_icao, ac.iids)) level = 2;
-      else if (o_.chase_pool > 0 && chase(b, rel, nbits, 32, df, ac.search_icao, ac.iids)) level = 3;
-    }
-    if (level < 0) return;
+    coh::Decoded d;
+    if (!decoder_.decode(abs_s - static_cast<double>(n0l_), df, hdr, ac.search_icao, ac.iids, sigma2, dopt_, d)) return;
     Found r;
-    std::memcpy(r.f.bytes, b, 14);
-    r.f.len = static_cast<std::uint8_t>(nbits / 8);
+    std::memcpy(r.f.bytes, d.bytes, 14);
+    r.f.len = static_cast<std::uint8_t>(d.nbits / 8);
     r.f.df = static_cast<std::uint8_t>(df);
     r.f.icao = ac.search_icao;
-    r.f.sample_pos = static_cast<double>(n0) + s;
-    const double amp = std::abs(c) / w2;
-    r.f.signal = static_cast<float>(amp);
+    r.f.sample_pos = static_cast<double>(n0l_) + d.s;
+    r.f.signal = static_cast<float>(d.amp);
     r.f.noise = static_cast<float>(std::sqrt(sigma2) * 0.886);
-    r.f.snr_db = static_cast<float>(10.0 * std::log10(amp * amp / sigma2));
+    r.f.snr_db = static_cast<float>(10.0 * std::log10(d.amp * d.amp / sigma2));
     r.icao = ac.icao;
-    r.level = level;
-    r.t_stat = t_stat;
-    r.rho2 = rho2;
-    double mr = 1e300;
-    for (int i = 0; i < nbits; ++i) mr = std::min(mr, rel[i]);
-    r.min_rel = mr / (amp > 0 ? amp : 1.0);
+    r.level = d.level;
+    r.t_stat = d.t_stat;
+    r.rho2 = d.rho2;
+    r.min_rel = d.min_rel;
     out.push_back(r);
   }
 };
@@ -881,7 +705,7 @@ int main(int argc, char** argv) {
       Planted pl;
       pl.pos = p;
       pl.icao = ac.icao;
-      Searcher::header(17, ac.ca17, ac.icao, pl.b);
+      coh::header_bytes(17, ac.ca17, ac.icao, pl.b);
       for (int k = 4; k < 11; ++k) pl.b[k] = static_cast<std::uint8_t>(rng.next() & 0xFF);
       const std::uint32_t crc = adsb::modes::crc24(pl.b, 11);
       pl.b[11] = static_cast<std::uint8_t>(crc >> 16);
@@ -949,6 +773,7 @@ int main(int argc, char** argv) {
   std::vector<std::vector<Found>> found(static_cast<std::size_t>(ntask));
   std::vector<std::uint64_t> cands(found.size()), tries(found.size());
   std::atomic<std::int64_t> next{0};
+  std::atomic<std::uint64_t> exact_checks{0};
   std::vector<std::thread> pool;
   for (unsigned t = 0; t < threads; ++t) {
     pool.emplace_back([&]() {
@@ -960,6 +785,7 @@ int main(int argc, char** argv) {
         s.run(i * chunk, std::min<std::int64_t>((i + 1) * chunk, static_cast<std::int64_t>(in.n)), found[iu],
               cands[iu], tries[iu]);
       }
+      exact_checks += s.exact_checks();
     });
   }
   for (auto& th : pool) th.join();
@@ -1013,6 +839,8 @@ int main(int argc, char** argv) {
 
   std::fprintf(stderr, "pass 2: %zu aircraft, %llu candidate starts, %llu aircraft tries decoded, %.1f s (%u threads)\n",
                list.size(), static_cast<unsigned long long>(ncand), static_cast<unsigned long long>(ntries), p2s, threads);
+  std::fprintf(stderr, "  screen: %llu template tests near a threshold re-checked in double precision\n",
+               static_cast<unsigned long long>(exact_checks.load()));
   for (int l = 0; l < 4; ++l) {
     static const char* names[4] = {"strict", "strict+chase", "aided", "aided+chase"};
     std::fprintf(stderr, "  level %d %-13s: also in pass 1 %llu, additions DF17 %llu DF11 %llu\n", l, names[l],

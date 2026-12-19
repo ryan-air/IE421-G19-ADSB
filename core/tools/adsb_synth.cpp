@@ -36,6 +36,13 @@ namespace {
                "                      operational status (TC 31); some aircraft send\n"
                "                      airspeed + heading instead of ground speed\n"
                "  --airspeed-share F  share of airborne aircraft sending airspeed (default 0.3)\n"
+               "  --traffic-mix M     legacy (default) or real: message mix measured on real\n"
+               "                      channels (DF0/16 ACAS replies, DF4/5/20/21, DF11 replies,\n"
+               "                      DF17 TC 28/29/31 cadences, ADS-R DF18); see core/README\n"
+               "  --mix NAME=VALUE    one rate of the real mix (repeatable): df0, df16, df4, df5,\n"
+               "                      df20, df21, df11-reply, df11-iid (per aircraft per s),\n"
+               "                      radars (II codes, 1-15), adsr (share), acas-spread (0/1),\n"
+               "                      ground-acas (DF0/16 factor on the ground)\n"
                "  --beast FILE        also write line 0 as a raw Beast byte stream\n"
                "  --truth FILE        also write ground truth (CSV) for every position frame\n");
   std::exit(code);
@@ -66,6 +73,7 @@ long long integer(const char* s, const char* flag, long long lo, long long hi) {
 int main(int argc, char** argv) {
   adsb::sim::SynthConfig cfg;
   std::string out, beast_path, truth_path;
+  bool mix_set = false;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     auto val = [&]() -> const char* {
@@ -106,6 +114,20 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "adsb-synth: --airspeed-share must be in [0, 1]\n");
         return 1;
       }
+    } else if (a == "--traffic-mix") {
+      const std::string m = val();
+      if (m != "real" && m != "legacy") {
+        std::fprintf(stderr, "adsb-synth: --traffic-mix must be real or legacy\n");
+        return 1;
+      }
+      cfg.mix.enabled = m == "real";
+    } else if (a == "--mix") {
+      std::string why;
+      if (!adsb::sim::set_traffic_mix_option(cfg.mix, val(), &why)) {
+        std::fprintf(stderr, "adsb-synth: --mix: %s\n", why.c_str());
+        return 1;
+      }
+      mix_set = true;
     } else if (a == "--beast") beast_path = val();
     else if (a == "--truth") truth_path = val();
     else {
@@ -114,6 +136,10 @@ int main(int argc, char** argv) {
     }
   }
   if (out.empty()) usage(1);
+  if (mix_set && !cfg.mix.enabled) {
+    std::fprintf(stderr, "adsb-synth: --mix needs --traffic-mix real\n");
+    return 1;
+  }
   if (cfg.rx_latency_us + cfg.line_b_extra_latency_us < 0) {
     std::fprintf(stderr, "adsb-synth: --line-b-delay below -%g us would make line B receive before transmission\n",
                  cfg.rx_latency_us);

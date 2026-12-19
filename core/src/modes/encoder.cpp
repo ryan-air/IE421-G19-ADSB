@@ -59,6 +59,26 @@ Frame short_ap(unsigned df, unsigned fs, std::uint16_t field13, std::uint32_t ic
   return f;
 }
 
+Frame long_ap(unsigned df, unsigned fs, std::uint16_t field13, std::uint64_t mb, std::uint32_t icao) noexcept {
+  Frame f;
+  f.len = 14;
+  f.bytes[0] = static_cast<std::uint8_t>((df << 3) | (fs & 7u));
+  f.bytes[2] = static_cast<std::uint8_t>((field13 >> 8) & 0x1Fu);
+  f.bytes[3] = static_cast<std::uint8_t>(field13 & 0xFFu);
+  for (int i = 0; i < 7; ++i) f.bytes[4 + i] = static_cast<std::uint8_t>(mb >> (8 * (6 - i)));
+  write_parity(f.bytes, 14, icao & 0xFFFFFFu);
+  return f;
+}
+
+// DF0/DF16 bits 1-32: DF, VS (6), SL (9-11), RI (14-17), AC (20-32); the
+// spare bits stay 0.
+void air_air_header(Frame& f, unsigned df, std::int32_t alt_ft, bool on_ground, unsigned sl, unsigned ri) noexcept {
+  const std::uint32_t ac = encode_ac13(alt_ft).value_or(0);
+  const std::uint32_t word = (df << 27) | ((on_ground ? 1u : 0u) << 26) | ((sl & 7u) << 21) | ((ri & 15u) << 15) |
+                             (ac & 0x1FFFu);
+  for (int i = 0; i < 4; ++i) f.bytes[i] = static_cast<std::uint8_t>(word >> (24 - 8 * i));
+}
+
 }  // namespace
 
 void write_parity(std::uint8_t* frame, std::size_t len, std::uint32_t overlay) noexcept {
@@ -188,13 +208,85 @@ Frame encode_df11(std::uint32_t icao, unsigned ca, unsigned iid) noexcept {
 }
 
 Frame encode_df20(std::uint32_t icao, std::int32_t alt_ft, std::uint64_t mb, unsigned fs) noexcept {
+  return long_ap(20, fs, encode_ac13(alt_ft).value_or(0), mb, icao);
+}
+
+Frame encode_df21(std::uint32_t icao, std::uint16_t squawk, std::uint64_t mb, unsigned fs) noexcept {
+  return long_ap(21, fs, mode_a_to_id13(squawk), mb, icao);
+}
+
+std::uint64_t comm_b_bds20(const char callsign[8]) noexcept {
+  std::uint64_t mb = std::uint64_t{0x20} << 48;
+  for (unsigned i = 0; i < 8; ++i) mb |= std::uint64_t{char_code(callsign[i])} << (42 - 6 * i);
+  return mb;
+}
+
+Frame encode_target_state(std::uint32_t icao, const TargetState& ts, unsigned ca) noexcept {
+  MeBuilder me;
+  me.set(1, 5, 29);
+  me.set(6, 7, 1);
+  me.set(8, 8, ts.sil_per_sample ? 1u : 0u);
+  if ((ts.valid & TargetState::kAltitude) != 0) {
+    me.set(9, 9, ts.altitude_from_fms ? 1u : 0u);
+    const long n = std::clamp<long>(std::lround(ts.selected_altitude_ft / 32.0) + 1, 1, 2047);
+    me.set(10, 20, static_cast<std::uint64_t>(n));
+  }
+  if ((ts.valid & TargetState::kBaro) != 0) {
+    const long n = std::clamp<long>(std::lround((static_cast<double>(ts.baro_setting_hpa) - 800.0) / 0.8) + 1, 1, 511);
+    me.set(21, 29, static_cast<std::uint64_t>(n));
+  }
+  if ((ts.valid & TargetState::kHeading) != 0) {
+    double h = std::fmod(static_cast<double>(ts.selected_heading_deg), 360.0);
+    if (h < 0) h += 360.0;
+    me.set(30, 30, 1);
+    me.set(31, 39, static_cast<std::uint64_t>(std::lround(h * 256.0 / 180.0)) & 0x1FFu);
+  }
+  me.set(40, 43, ts.nac_p);
+  me.set(44, 44, ts.nic_baro ? 1u : 0u);
+  me.set(45, 46, ts.sil);
+  if ((ts.valid & TargetState::kModes) != 0) {
+    me.set(47, 47, 1);
+    me.set(48, 48, ts.autopilot ? 1u : 0u);
+    me.set(49, 49, ts.vnav ? 1u : 0u);
+    me.set(50, 50, ts.altitude_hold ? 1u : 0u);
+    me.set(52, 52, ts.approach ? 1u : 0u);
+    me.set(54, 54, ts.lnav ? 1u : 0u);
+  }
+  me.set(53, 53, ts.tcas_operational ? 1u : 0u);
+  return df17(icao, ca, me);
+}
+
+Frame encode_aircraft_status(std::uint32_t icao, unsigned emergency, std::uint16_t squawk, unsigned ca) noexcept {
+  MeBuilder me;
+  me.set(1, 5, 28);
+  me.set(6, 8, 1);
+  me.set(9, 11, emergency);
+  me.set(12, 24, squawk == 0 ? 0u : mode_a_to_id13(squawk));
+  return df17(icao, ca, me);
+}
+
+Frame as_df18(const Frame& df17_frame, unsigned cf) noexcept {
+  Frame f = df17_frame;
+  f.bytes[0] = static_cast<std::uint8_t>((18u << 3) | (cf & 7u));
+  write_parity(f.bytes, 14, 0);
+  return f;
+}
+
+Frame encode_df0(std::uint32_t icao, std::int32_t alt_ft, bool on_ground, unsigned sl, unsigned ri, bool cc) noexcept {
+  Frame f;
+  f.len = 7;
+  air_air_header(f, 0, alt_ft, on_ground, sl, ri);
+  if (cc) f.bytes[0] = static_cast<std::uint8_t>(f.bytes[0] | 0x02u);  // bit 7
+  write_parity(f.bytes, 7, icao & 0xFFFFFFu);
+  return f;
+}
+
+Frame encode_df16(std::uint32_t icao, std::int32_t alt_ft, bool on_ground, unsigned sl, unsigned ri,
+                  const std::uint8_t mv[7]) noexcept {
   Frame f;
   f.len = 14;
-  const std::uint16_t ac = encode_ac13(alt_ft).value_or(0);
-  f.bytes[0] = static_cast<std::uint8_t>((20u << 3) | (fs & 7u));
-  f.bytes[2] = static_cast<std::uint8_t>((ac >> 8) & 0x1Fu);
-  f.bytes[3] = static_cast<std::uint8_t>(ac & 0xFFu);
-  for (int i = 0; i < 7; ++i) f.bytes[4 + i] = static_cast<std::uint8_t>(mb >> (8 * (6 - i)));
+  air_air_header(f, 16, alt_ft, on_ground, sl, ri);
+  for (int i = 0; i < 7; ++i) f.bytes[4 + i] = mv[i];
   write_parity(f.bytes, 14, icao & 0xFFFFFFu);
   return f;
 }

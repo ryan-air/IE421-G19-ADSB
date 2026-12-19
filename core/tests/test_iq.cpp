@@ -1028,6 +1028,29 @@ TEST(IqScenario, ChunksAreIndependentOfRenderOrder) {
   EXPECT_EQ(0, std::memcmp(forward.data(), backward.data(), forward.size() * sizeof(float)));
 }
 
+// The realistic traffic mix renders like any other traffic: no state
+// between chunks, and its metadata records the mix.
+TEST(IqScenario, TrafficMixRendersIndependentlyOfChunkOrder) {
+  SynthConfig s = scenario_synth();
+  s.mix.enabled = true;
+  const SynthOutput traffic = generate(s);
+  IqConfig cfg;
+  const IqPlan plan = plan_iq(s, traffic, cfg);
+  ASSERT_GT(plan.messages.size(), 300u);
+  const auto forward = render_all(plan, cfg);
+  std::vector<float> backward(forward.size());
+  std::vector<float> chunk(2 * kIqChunkSamples);
+  const std::uint64_t chunks = (plan.total_samples + kIqChunkSamples - 1) / kIqChunkSamples;
+  for (std::uint64_t c = chunks; c-- > 0;) {
+    const std::size_t n = render_iq_chunk(plan, cfg, c, chunk.data());
+    std::memcpy(backward.data() + 2 * c * kIqChunkSamples, chunk.data(), 2 * n * sizeof(float));
+  }
+  EXPECT_EQ(0, std::memcmp(forward.data(), backward.data(), forward.size() * sizeof(float)));
+  const std::string meta = sigmf_meta(s, cfg, plan, false);
+  EXPECT_NE(meta.find("\"adsb:traffic_mix\": {\"df0_hz\": 10.0000"), std::string::npos);
+  EXPECT_EQ(sigmf_meta(scenario_synth(), cfg, plan, false).find("adsb:traffic_mix"), std::string::npos);
+}
+
 TEST(IqScenario, EveryCleanStrongMessageCarriesItsBits) {
   const SynthConfig s = scenario_synth();
   const SynthOutput traffic = generate(s);

@@ -1094,6 +1094,9 @@ std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPl
           static_cast<unsigned long long>(plan.stats.terrain_covered),
           static_cast<unsigned long long>(plan.stats.terrain_attenuated));
   }
+  if (!scheduled && synth.mix.enabled) {
+    j.add("    \"adsb:traffic_mix\": %s,\n", traffic_mix_json(synth.mix).c_str());
+  }
   j.add("    \"adsb:generator\": {\"seed\": %llu, ", static_cast<unsigned long long>(cfg.seed));
   if (!scheduled) {
     j.add("\"traffic_seed\": %llu, ", static_cast<unsigned long long>(synth.seed));

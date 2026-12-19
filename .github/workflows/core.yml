@@ -204,6 +204,8 @@ jobs:
         run: python3 -m unittest discover -s protocol/tests -v
       - name: readsb comparison scripts
         run: python3 -m unittest discover -s bench/legacy -p 'test_*.py' -v
+      - name: Multi-receiver comparison script
+        run: python3 -m unittest discover -s bench/crosscheck -p 'test_*.py' -v
       - name: .adsbrec reader
         run: python3 -m unittest discover -s core/scripts -p 'test_adsbrec.py' -v
       - name: JavaScript

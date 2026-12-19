@@ -73,3 +73,42 @@ the position it accepted from each frame. Three comparisons:
   placed 37 → 0).
 * pyModeS 3.7.0 itself places some Midway surface aircraft at
   (5.18, −151.95) in the Pacific.
+
+## Several receivers (multi_rx_table.py)
+
+`multi_rx_table.py` compares decoding methods across receivers that recorded
+the same sky at the same time. Each input is `RX:METHOD:FILE`, a Beast stream
+or `SECONDS HEX` text (`.txt`); `--ref RX:METHOD` picks the clock everything
+is mapped onto. `multi_rx_decode.py` produces the inputs from raw IQ
+recordings (adsb-demod at three weak-bit settings, adsb-sic with and without
+`--erasures`, readsb with and without repair) and prints the table command.
+Standard library only; tests in `test_multi_rx_table.py` (CI job
+`feed protocol`).
+
+How it works:
+
+1. Each output's clock is mapped onto the reference by a straight line
+   (offset + ppm) fitted from DF17 payloads that occur once in both.
+2. Repeats of a payload within 50 µs in one output are dropped.
+3. A frame is **confirmed** when another receiver (any method) has the same
+   payload within 50 µs.
+4. An oracle (addresses, altitudes, Mode A codes) is built from confirmed
+   frames only (`--oracle-methods` limits which outputs feed it).
+5. Frames heard **alone** are split: DF11/17/18 with an address the oracle
+   knows, or a new address with ≥ 5 / < 5 frames; address-parity replies whose
+   altitude (within 500 ft, 30 s) or Mode A code (60 s) agrees with the
+   oracle, disagrees, or has no reference.
+
+A control prints how often *confirmed* altitude replies disagree with the
+oracle (with their own entries left out): on the December 14 capture 1
+to 2 in 24,000-67,000, so *alone & disagrees* is close to a count of false
+address-parity decodes.
+
+Limits: *alone* is not *false*. Receivers with different antennas, gains or
+positions hear different aircraft, and a low-gain receiver confirms few of
+the frames a sensitive one hears. *Confirmed* is strong evidence but not
+proof (two decoders could make the same mistake within 50 µs). Only 25 ft
+altitudes are compared (Gillham and metric count as no reference). The clock
+fit needs DF17 frames heard by both receivers.
+
+Commands and the December 14 results: [REPRODUCING.md](../../REPRODUCING.md#three-receiver-comparison-dec-14).

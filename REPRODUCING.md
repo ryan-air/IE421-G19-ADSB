@@ -26,6 +26,7 @@ Paths are relative to the repository root unless a command first changes directo
     - [RF evidence for the skyline demo](#rf-evidence-for-the-skyline-demo)
     - [Experimental Kalman position and repair studies](#experimental-kalman-position-and-repair-studies)
     - [Interference cancellation on real IQ](#interference-cancellation-on-real-iq)
+    - [Three-receiver comparison (Dec 14)](#three-receiver-comparison-dec-14)
 13. [Microbenchmarks](#microbenchmarks)
 14. [Benchmark-host suite](#benchmark-host-suite)
 15. [What needs hardware](#what-needs-hardware)
@@ -998,6 +999,75 @@ done
 ```
 
 Measured on an M2 laptop: minute 1 adds 83 frames (84 with `--erasures`, 3 of them solved from the CRC) to 26,079, in 14 s. Planted replies recovered of 475: 59 / 214 / 62 / 0 at 3 / 6 / 10 / 15 dB below their donors, none by `adsb-demod`. Planted replies use addresses `F000xx`, which `--erasures` accepts only when given with `--known` (`tail -n +2 planted.csv | cut -d, -f1 > known.txt`): then 63 / 221 / 63 / 0. `--donor-csv` also reports each donor's carrier fit and how far it was cancelled.
+
+### Three-receiver comparison (Dec 14)
+
+The supervisor's December 14 capture (`20261214T192114.916818175_3rx_4kvideo_helicopters`, not in Git) holds three simultaneous recordings of 288.6 s: `_rx1.dat` and `_rx2.dat` (2,770,337,792 B each; Pluto+ SC16Q11 at 2.4 MS/s, both channels on one clock) and `_RX_RTLSDR1.dat` (1,383,596,032 B; RTL-SDR cu8 at 2.4 MS/s, its own clock, low gain). SHA-256: rx1 `1e2156a7…dce357`, rx2 `4b55bab5…fc72234b`, RTL `d5c1180f…3f360e404d`. [`bench/crosscheck/multi_rx_table.py`](bench/crosscheck/README.md#several-receivers-multi_rx_tablepy) compares every decoding method on every receiver against what the *other* receivers heard. From the repository root, with readsb v3.16.21 built as in [Real IQ demodulator comparison](#real-iq-demodulator-comparison):
+
+```bash
+D=prof_data/dec14/20261214T192114.916818175
+mkdir -p core/build/dec14
+python3 bench/crosscheck/multi_rx_decode.py \
+  rx1:sc16q11:${D}_rx1.dat rx2:sc16q11:${D}_rx2.dat rtl:cu8:${D}_RX_RTLSDR1.dat \
+  --out core/build/dec14 --readsb /path/to/readsb --jobs 3 > core/build/dec14/table.cmd
+# runs adsb-demod --weak-bits 0/1/2, adsb-sic, adsb-sic --erasures, readsb --no-fix
+# --net-verbatim and readsb default on each recording (read in place; about
+# an hour of CPU, mostly adsb-sic) and prints the table command; the
+# table below also restricts the oracle to two methods:
+eval "$(cat core/build/dec14/table.cmd) --oracle-methods w1,rsnofix \
+  --markdown core/build/dec14/table.md --json core/build/dec14/table.json"
+```
+
+Definitions (all after mapping each output onto rx1's clock; times match within 50 µs):
+
+- **Confirmed**: the same payload is in another receiver's output (any method) within 50 µs.
+- **Alone, CRC-checked**: a DF11/17/18 frame no other receiver has. *Known aircraft* = its address is in the oracle (addresses of confirmed frames); *new address* is split by how many frames that address has in this output (≥ 5 or < 5).
+- **Alone, reply**: an address-parity reply (DF0/4/16/20 altitude, DF5/21 identity) no other receiver has, compared with the oracle's nearest confirmed altitude of that address within 30 s (agrees within 500 ft) or Mode A code within 60 s (equal). *No reference*: no confirmed value nearby, a Gillham or metric altitude, or an address nobody confirmed.
+- **Oracle**: built only from confirmed frames of the oracle methods (here adsb-demod default and readsb --no-fix).
+
+Clock maps (from unique DF17 payloads): rx2 = rx1 within 0.07 µs (sd; same clock); RTL = rx1 − 350.3445 ms − 2.04 ppm, residual sd 2.1 µs from 1,821 payloads; readsb's Beast times sit +0.2001 ms from ours on every receiver.
+
+Results (binaries: `adsb-demod`/`adsb-sic` from the release build of 2026-12-19 with PR #83, readsb v3.16.21; 11 s for the table on an M2 laptop):
+
+#### rx1
+
+| Method | Frames | Confirmed by another receiver | Aircraft (confirmed) | Alone, CRC, known aircraft | Alone, CRC, new address ≥ 5 frames | Alone, CRC, new address < 5 frames | Alone, reply agrees | Alone, reply disagrees | Alone, no reference |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| adsb-demod, weak bits 0 | 153,392 | 95,408 (62.2%) | 78 | 15,039 | 1,674 | 42 | 34,231 | 855 | 6,143 |
+| adsb-demod, weak bits 1 (default) | 157,393 | 96,804 (61.5%) | 78 | 17,246 | 2,067 | 47 | 34,231 | 855 | 6,143 |
+| adsb-demod, weak bits 2 | 159,471 | 97,412 (61.1%) | 78 | 18,394 | 2,383 | 53 | 34,231 | 855 | 6,143 |
+| adsb-sic | 158,201 | 97,004 (61.3%) | 78 | 17,508 | 2,076 | 47 | 34,534 | 861 | 6,171 |
+| adsb-sic --erasures | 158,204 | 97,005 (61.3%) | 78 | 17,510 | 2,076 | 47 | 34,534 | 861 | 6,171 |
+| readsb --no-fix | 138,837 | 86,066 (62.0%) | 75 | 13,539 | 1,308 | 32 | 31,819 | 816 | 5,257 |
+| readsb default | 145,849 | 88,684 (60.8%) | 76 | 17,285 | 2,044 | 36 | 31,786 | 816 | 5,198 |
+
+#### rx2
+
+| Method | Frames | Confirmed by another receiver | Aircraft (confirmed) | Alone, CRC, known aircraft | Alone, CRC, new address ≥ 5 frames | Alone, CRC, new address < 5 frames | Alone, reply agrees | Alone, reply disagrees | Alone, no reference |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| adsb-demod, weak bits 0 | 127,046 | 96,302 (75.8%) | 85 | 12,846 | 4,927 | 13 | 10,912 | 324 | 1,722 |
+| adsb-demod, weak bits 1 (default) | 131,281 | 98,183 (74.8%) | 85 | 14,613 | 5,518 | 10 | 10,911 | 324 | 1,722 |
+| adsb-demod, weak bits 2 | 133,398 | 99,027 (74.2%) | 85 | 15,614 | 5,790 | 10 | 10,911 | 324 | 1,722 |
+| adsb-sic | 131,947 | 98,405 (74.6%) | 85 | 14,858 | 5,566 | 10 | 11,052 | 325 | 1,731 |
+| adsb-sic --erasures | 131,952 | 98,406 (74.6%) | 85 | 14,862 | 5,566 | 10 | 11,052 | 325 | 1,731 |
+| readsb --no-fix | 112,810 | 85,068 (75.4%) | 79 | 11,687 | 4,522 | 3 | 9,893 | 295 | 1,342 |
+| readsb default | 120,017 | 88,497 (73.7%) | 81 | 14,560 | 5,460 | 0 | 9,881 | 293 | 1,326 |
+
+#### RTL-SDR
+
+| Method | Frames | Confirmed by another receiver | Aircraft (confirmed) | Alone, CRC, known aircraft | Alone, CRC, new address ≥ 5 frames | Alone, CRC, new address < 5 frames | Alone, reply agrees | Alone, reply disagrees | Alone, no reference |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| adsb-demod, weak bits 0 | 35,547 | 32,871 (92.5%) | 57 | 915 | 0 | 8 | 1,673 | 5 | 75 |
+| adsb-demod, weak bits 1 (default) | 36,952 | 34,149 (92.4%) | 57 | 1,042 | 0 | 8 | 1,673 | 5 | 75 |
+| adsb-demod, weak bits 2 | 37,557 | 34,675 (92.3%) | 57 | 1,120 | 0 | 9 | 1,673 | 5 | 75 |
+| adsb-sic | 36,966 | 34,157 (92.4%) | 57 | 1,045 | 0 | 9 | 1,675 | 5 | 75 |
+| adsb-sic --erasures | 36,966 | 34,157 (92.4%) | 57 | 1,045 | 0 | 9 | 1,675 | 5 | 75 |
+| readsb --no-fix | 33,348 | 30,934 (92.8%) | 52 | 880 | 0 | 0 | 1,460 | 2 | 72 |
+| readsb default | 35,633 | 33,082 (92.8%) | 53 | 1,066 | 0 | 0 | 1,415 | 1 | 69 |
+
+**Control.** Confirmed altitude replies of adsb-demod default, checked against the oracle with their own entries left out, disagree 1 of 67,195 (rx1), 2 of 67,002 (rx2) and 1 of 24,148 (RTL). A real reply rarely disagrees by chance, so *alone & disagrees* is close to a count of false address-parity decodes, and *alone & agrees* mostly real replies.
+
+**Reading it.** *Alone* does not mean false: rx1 and rx2 have different antennas and hear different aircraft (rx2 alone decodes DF18 ADS-R rebroadcasts on 14 addresses that rx1 barely hears), and the RTL-SDR runs at low gain, so it confirms a small share of what the Pluto+ channels hear while almost everything it decodes is confirmed. A frame confirmed by another receiver can still be wrong only if both decoded the same wrong payload within 50 µs. On rx1, adsb-demod default decodes 9.2% more confirmed frames than readsb default (96,804 vs 88,684) with similar false indicators (855 vs 816 disagreeing alone replies; 47 vs 36 rare new addresses).
 
 ### Experimental Kalman position and repair studies
 

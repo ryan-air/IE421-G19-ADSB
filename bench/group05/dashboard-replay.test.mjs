@@ -115,3 +115,34 @@ test('managed recordings can pause, seek both ways, and restart after EOF',
     assert.equal(state.rate, 4);
     assert.equal(state.paused, false);
   });
+
+test('a dashboard-clock publisher without a command pipe plays to the end, and stops if paused',
+  {skip:!process.env.ADSB_BUILD}, async () => {
+    const {spawn} = await import('node:child_process');
+    const {resolve} = await import('node:path');
+    const publisher = resolve(process.env.ADSB_BUILD, 'tools/adsb-publish');
+    const recording = fileURLToPath(new URL('../coherent/dec14-helicopters-rx1.adsbrec', import.meta.url));
+    // stdin 'ignore' is /dev/null: end of file at once, as when run by hand or from a script.
+    function run(extra) {
+      return new Promise((done, fail) => {
+        const child = spawn(publisher, [recording, '--dashboard-clock', '--feed', '127.0.0.1:29987',
+          '--retransmit-port', '0', '--snapshot-port', '0', '--linger', '0', ...extra],
+          {stdio:['ignore', 'pipe', 'pipe']});
+        let out = '';
+        child.stdout.on('data', chunk => { out += chunk; });
+        const timer = setTimeout(() => { child.kill('SIGKILL'); fail(new Error('timed out:\n' + out)); }, 30000);
+        child.on('error', fail);
+        child.on('close', () => { clearTimeout(timer); done(out); });
+      });
+    }
+    const duration = /^recording duration_ns (\d+)$/m;
+    // Start 3 s before the end so the paced tail takes a few seconds.
+    const played = await run(['--start-ns', '284642518333']);
+    const total = duration.exec(played)[1];
+    assert.match(played, new RegExp('^playback ended ' + total + ' ', 'm'));
+    assert.match(played, /^replayed\s+437 records/m);
+    // Paused with no command pipe: nothing can resume it, so it stops where it is.
+    const paused = await run(['--start-paused', '--start-ns', '1000000000']);
+    assert.match(paused, /^playback stopped 1000000000 /m);
+    assert.doesNotMatch(paused, /^playback ended/m);
+  });

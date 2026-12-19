@@ -19,7 +19,7 @@ import {parseMeasurements, reception, receivedHz, strongFit, windowStats} from '
     el('results').hidden = true;
     const total = track.trials.reduce((sum, r) => sum + r.union, 0);
     el('pass-baseline').textContent = total + ' distinct replies decoded by RX1 or RX2 across ' +
-      track.trials.length + ' test windows. The simulated array controls are separate from this recorded comparison.';
+      track.trials.length + (track.trials.length === 1 ? ' test window.' : ' test windows.') + ' The simulated array controls are separate from this recorded comparison.';
     el('steer-pass').disabled = false;
   }
 
@@ -85,26 +85,62 @@ import {parseMeasurements, reception, receivedHz, strongFit, windowStats} from '
     }
   }
 
+  function showWeighted(rows, previousAdditions) {
+    const weighted = rows.map(r => r.weighted);
+    const available = weighted.length > 0 && weighted.every(Boolean);
+    for (const id of ['weight-summary','weight-events','weighted-count-head','weighted-miss-head','equal-rf-note']) {
+      el(id).hidden = !available;
+    }
+    const table = el('weight-rows');
+    table.replaceChildren();
+    if (!available) return;
+    const recovered = weighted.flatMap(w => w.restored);
+    const additions = weighted.flatMap(w => w.added);
+    const count = weighted.reduce((n,w) => n + w.count, 0);
+    const missed = weighted.reduce((n,w) => n + w.missed, 0);
+    const replies = n => n === 1 ? 'reply' : 'replies';
+    el('weight-summary').textContent = 'Weighted beams decoded ' + count + ' distinct replies. They recovered ' +
+      recovered.length + ' receiver ' + replies(recovered.length) + ' and missed ' + (missed || 'none') + '. ' +
+      'They retained all ' + previousAdditions + (previousAdditions === 1 ? ' original beam addition and added ' : ' original beam additions and added ') + additions.length +
+      ' further MATLAB-confirmed ' + replies(additions.length) + '. Each reply is counted once across equal weighting and ' +
+      report.weightedAmplitudeRatios.map(ratio => ratio + ':1').join(' and ') + ' weighting toward either channel.';
+    for (const event of [...recovered, ...additions].sort((a,b) => a.tick - b.tick)) {
+      const tr = table.insertRow();
+      const receiver = [event.rx1 && 'RX1', event.rx2 && 'RX2'].filter(Boolean).join(' + ');
+      for (const value of [(event.tick / 12e6).toFixed(6), event.payload, receiver || 'Additional reply',
+        event.paths.join(', '), event.matlabPaths.join(', ') || '—']) tr.insertCell().textContent = value;
+    }
+  }
+
   function showResults() {
     const rows = report.tracks[selector.value].trials;
     const scored = rows.filter(r => r.status === 'scored');
+    const phaseLabel = r => {
+      if (!r.phaseFits) return r.rx2AppliedDeg + '°';
+      const extra = r.phaseFits.filter(fit => fit.method).length;
+      return extra ? 'Tracked · ' + extra + '/6 updates used fallback pilots' : 'Tracked · 1 s updates';
+    };
     const added = scored.flatMap(r => r.additions);
     const beamLost = scored.reduce((sum,r) => sum + r.missedByBeam, 0);
     const baseline = scored.reduce((sum,r) => sum + r.union, 0);
-    el('pass-summary').textContent = added.length + ' additional replies over the ' + baseline +
-      ' decoded by either channel in ' + scored.length + ' scored windows.';
+    el('pass-summary').textContent = added.length + (added.length === 1 ? ' additional reply' : ' additional replies') +
+      ' over the ' + baseline + ' decoded by either channel in ' + scored.length +
+      (scored.length === 1 ? ' scored window.' : ' scored windows.');
+    if (scored.some(r => r.weighted)) el('pass-summary').prepend('Equal weighting · ');
     const alsoSingle = added.filter(e => e.windowedSingle).length;
     const matlabMatches = added.filter(e => e.matlab?.beam).length;
     const matlabSingles = added.filter(e => e.matlab?.rx1 || e.matlab?.rx2).length;
-    el('pass-check').textContent = matlabMatches + ' of the additions were also decoded by MATLAB on the combined IQ, and ' + matlabSingles + ' on individual IQ. ' +
+    showWeighted(scored, added.length);
+    el('pass-check').textContent = 'MATLAB decoded ' + matlabMatches + ' of the additions on combined IQ and ' + matlabSingles + ' on individual IQ. ' +
       'Magnitude combining recovered ' + added.filter(e => e.alsoMagnitude).length +
       ' of the additions. A second individual-channel run with the same windows and scaling recovered ' +
-      alsoSingle + '. The steered beam missed ' + beamLost + ' baseline replies.';
+      alsoSingle + '. The equal-weight beam missed ' + beamLost + (beamLost === 1 ? ' baseline reply.' : ' baseline replies.');
     el('pass-rows').replaceChildren();
     for (const r of rows) {
       const row = el('pass-rows').insertRow();
-      for (const value of [r.start + '–' + r.end, r.status === 'scored' ? r.rx2AppliedDeg + '°' : '—',
-        r.rx1, r.rx2, r.union, r.magnitude, r.beam ?? '—', r.additions?.length ?? '—']) {
+      for (const value of [r.start + '–' + r.end, r.status === 'scored' ? phaseLabel(r) : '—',
+        r.rx1, r.rx2, r.union, r.magnitude, r.beam ?? '—', r.additions?.length ?? '—',
+        ...(el('weighted-count-head').hidden ? [] : [r.weighted?.count ?? '—', r.weighted?.missed ?? '—'])]) {
         row.insertCell().textContent = value;
       }
     }
@@ -157,7 +193,8 @@ import {parseMeasurements, reception, receivedHz, strongFit, windowStats} from '
         row.insertCell().append(button);
         for (const value of [s.scored + ' / ' + s.attempted, s.baseline, s.scored ? s.newReplies : '—',
           s.baseline ? (100 * s.newReplies / s.baseline).toFixed(1) + '%' : '—',
-          s.scored ? s.beyondMagnitude : '—', s.scored ? s.corroborated : '—', s.scored ? s.lost : '—']) {
+          s.scored ? s.beyondMagnitude : '—', s.scored ? s.corroborated : '—', s.scored ? s.lost : '—',
+          track.trials.every(r => r.weighted) ? track.trials.reduce((n,r) => n+r.weighted.missed, 0) : '—']) {
           row.insertCell().textContent = value;
         }
       }

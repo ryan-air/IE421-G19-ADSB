@@ -6,21 +6,22 @@ export function workbenchPanel(origin, replay = false) {
     throw new Error('GROUP05_IQ_WORKBENCH must be a local origin such as http://127.0.0.1:8765');
   }
   return `
-    <button type="button" id="group05-iq-open" aria-haspopup="dialog"
-      style="position:absolute;left:10px;bottom:108px;z-index:2;color:white;background:#151515;border:1px solid #aaa;padding:7px 12px;cursor:pointer">
-      IQ Workbench
-    </button>
-    <dialog id="group05-iq-panel" aria-labelledby="group05-iq-title"
-      style="padding:0;width:min(1320px,94vw);height:90vh;border:none;border-radius:10px">
-      <div style="display:flex;align-items:center;gap:16px;padding:0 16px;height:48px;color:white;background:#211b36">
-        <strong id="group05-iq-title" style="margin-right:auto">IQ Workbench</strong>
-        <a href="${origin}/" target="_blank" rel="noopener noreferrer" style="color:white">Open separately</a>
+    <dialog id="group05-iq-panel" class="dashboard-dialog" aria-labelledby="group05-iq-title">
+      <div class="dialog-bar">
+        <strong id="group05-iq-title">IQ Workbench</strong>
+        <a href="${origin}/" target="_blank" rel="noopener noreferrer">Open separately</a>
         <button type="button" id="group05-iq-close">Close</button>
       </div>
-      <iframe title="ADS-B IQ Workbench" data-src="${origin}/" referrerpolicy="no-referrer"
-        style="display:block;border:0;width:100%;height:calc(100% - 48px)"></iframe>
+      <iframe title="ADS-B IQ Workbench" data-src="${origin}/" referrerpolicy="no-referrer"></iframe>
     </dialog>
-    ${replay ? `<button type="button" id="beam-replay-demo" disabled>Replay beamforming pass</button>
+    ${replay ? `<dialog id="group05-import-panel" class="dashboard-dialog" aria-labelledby="group05-import-title">
+      <form method="dialog" class="dialog-bar">
+        <strong id="group05-import-title">Import recording</strong>
+        <a href="${origin}/beam.html" target="_blank" rel="noopener noreferrer">Open separately</a>
+        <button>Close</button>
+      </form>
+      <iframe title="Analyze a recording" data-src="${origin}/beam.html" referrerpolicy="no-referrer"></iframe>
+    </dialog>
     <output id="beam-demo-error" hidden></output>
     <details id="import-rf" hidden open>
       <summary>Recording analysis</summary>

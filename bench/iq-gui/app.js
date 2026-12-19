@@ -416,18 +416,18 @@ async function api(path, options = {}) {
 function waveform() {
   const pulses = [0, 1, 3.5, 4.5, 8, 9.5, 10, 11.5, 12.5, 13];
   ctx.clearRect(0, 0, 660, 300);
-  ctx.fillStyle = "#dcd1f4";
+  ctx.fillStyle = "#394148";
   for (let x = 40; x <= 610; x += 38) ctx.fillRect(x, 55, 1, 167);
   for (let y = 55; y <= 220; y += 33) ctx.fillRect(40, y, 570, 1);
-  ctx.fillStyle = "#664db0";
+  ctx.fillStyle = "#ffdb70";
   ctx.font = "17px system-ui";
   ctx.fillText("PREAMBLE", 43, 40);
   ctx.fillText("PAYLOAD (first bits)", 355, 40);
-  ctx.fillStyle = "#625e78";
+  ctx.fillStyle = "#b7bfc6";
   ctx.fillText("0 µs", 40, 256);
   ctx.fillText("8 µs", 337, 256);
   ctx.fillText("15 µs", 556, 256);
-  ctx.strokeStyle = "#5936c5";
+  ctx.strokeStyle = "#ffcc00";
   ctx.lineWidth = 3.5;
   ctx.beginPath();
   ctx.moveTo(40, 205);
@@ -446,7 +446,7 @@ function geometry(points, receiver) {
   if (!points.length) return;
   get("plot-title").textContent = "Aircraft around the receiver";
   get("plot-badge").textContent = "Rendered traffic";
-  get("plot-detail").textContent = "Purple marks the receiver. Darker aircraft markers indicate higher altitude.";
+  get("plot-detail").textContent = "Yellow marks the receiver. Darker blue aircraft markers indicate higher altitude.";
   canvas.setAttribute("aria-label", "Aircraft positions relative to the receiver");
   ctx.clearRect(0, 0, 660, 300);
   const scaleLongitude = Math.cos(receiver[0] * Math.PI / 180);
@@ -458,20 +458,20 @@ function geometry(points, receiver) {
   for (let r = 36; r <= 111; r += 36) {
     ctx.beginPath();
     ctx.arc(330, 150, r, 0, 2 * Math.PI);
-    ctx.strokeStyle = "#ddd2f3";
+    ctx.strokeStyle = "#475059";
     ctx.stroke();
   }
   for (const [x, y, alt] of coords) {
     ctx.beginPath();
     ctx.arc(330 + 112 * x / extent, 150 - 112 * y / extent, 3.6, 0, 2 * Math.PI);
-    ctx.fillStyle = alt > 20000 ? "#401f9e" : "#9b7bd6";
+    ctx.fillStyle = alt > 20000 ? "#53a2cf" : "#b0e1f7";
     ctx.fill();
   }
   ctx.beginPath();
   ctx.arc(330, 150, 7, 0, 2 * Math.PI);
-  ctx.fillStyle = "#5c35cf";
+  ctx.fillStyle = "#ffcc00";
   ctx.fill();
-  ctx.fillStyle = "#625e78";
+  ctx.fillStyle = "#b7bfc6";
   ctx.font = "17px system-ui";
   ctx.fillText("N", 324, 22);
 }

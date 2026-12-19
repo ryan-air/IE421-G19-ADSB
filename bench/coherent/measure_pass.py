@@ -10,6 +10,7 @@ import tempfile
 
 import numpy as np
 
+from track_phase import phase_radians
 from track_pass import (CLOCK, RATE, coherent, complex_samples, frames, indexed, near,
                         noise_power, phase_measurement, run, sha, union)
 
@@ -111,11 +112,17 @@ def measure(paths, report, demod, work, carrier):
             floors = [noise_power(x) for x in prior]
             phase, beam_floor = None, None
             if row["status"] == "scored":
-                phase = -math.radians(row["rx2AppliedDeg"])
                 prior[1] = complex_samples(raw[1], (start - 1) * RATE + delay, start * RATE + delay)[::8]
-                beam_floor = noise_power(coherent(*prior, *floors, phase))
+                if "phaseFits" not in row:
+                    phase = -math.radians(row["rx2AppliedDeg"])
+                    beam_floor = noise_power(coherent(*prior, *floors, phase))
             for tick, payload, source in labeled:
-                snr, angle = measure_event(raw, round(tick * RATE / CLOCK), delay, floors, phase, beam_floor)
+                sample = round(tick * RATE / CLOCK)
+                if row["status"] == "scored" and "phaseFits" in row:
+                    phase = phase_radians(row, np.arange(sample-GUARD-GAP, sample+BURST))
+                    # Estimate the idle floor using the beam weight at this reply on prior IQ.
+                    beam_floor = noise_power(coherent(*prior, *floors, phase[-BURST]))
+                snr, angle = measure_event(raw, sample, delay, floors, phase, beam_floor)
                 carriers = [matched_fit(fit, payload, tick + shift) if name in source else None
                             for fit, name, shift in zip(fits, ("RX1", "RX2"), (0, delay * (CLOCK // RATE)))]
                 observations.append(dict(carriers=carriers, tick=tick, payload=payload, source=source, snrDb=snr,

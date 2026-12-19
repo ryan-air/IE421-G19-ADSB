@@ -8,6 +8,7 @@ import tempfile
 
 import numpy as np
 
+from track_phase import phase_radians
 from track_pass import RATE, complex_samples, coherent, frames, indexed, near, noise_power, sha, trial_beast
 
 
@@ -50,10 +51,10 @@ def check(rx1, rx2, report, matlab, demod, receiver_dir, work):
                     continue
                 start = row["start"]
                 noise = [noise_power(complex_samples(ch,(start-1)*RATE,start*RATE)[::8]) for ch in raw]
-                phase = -np.radians(row["rx2AppliedDeg"])
                 for event in row["additions"]:
                     event["windowedSingle"] = near(controls[start], (event["tick"],event["payload"],0), 2400)
                     base = event["tick"]//5 - 1024
+                    phase = phase_radians(row, np.arange(base, base+4096))
                     a = complex_samples(raw[0],base,base+4096)
                     b = complex_samples(raw[1],base+delay,base+delay+4096)
                     for samples, output in zip((.01*coherent(a,b,*noise,phase),a,b), files):

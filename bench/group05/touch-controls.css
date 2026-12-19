@@ -1,176 +1,126 @@
-#cesiumContainer canvas {
-  touch-action: none;
+:root {
+  --panel: #1c2126;
+  --edge: #505860;
+  --control: #2b3137;
+  --ink: #f3f4f5;
+  --accent: #ffcc00;
 }
+#cesiumContainer canvas { touch-action: none; }
+#cesiumContainer .cesium-viewer-toolbar,
+#cesiumContainer .cesium-infoBox-visible { z-index: 3; }
+#cesiumContainer .cesium-navigation-help { max-width: calc(100vw - 16px); max-height: calc(100dvh - 54px); overflow: auto; }
 
-#group05-map-dock {
+#group05-map-ui, .dashboard-dialog {
+  color-scheme: dark;
+  color: var(--ink);
+  font: 14px/1.4 system-ui, sans-serif;
+  accent-color: var(--accent);
+}
+#group05-map-ui {
   position: absolute;
-  right: 10px;
-  bottom: 36px;
-  z-index: 101;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
+  inset: 48px 10px 36px;
+  display: grid;
+  grid-template-columns: minmax(0, 370px) 1fr minmax(0, 280px);
+  grid-template-rows: minmax(0, 1fr);
   gap: 8px;
-  max-height: calc(100dvh - 46px);
   pointer-events: none;
 }
-
-#group05-map-dock > * {
-  pointer-events: auto;
-}
-
-/* Keep the help toggle reachable when Settings extends up to the toolbar. */
-#cesiumContainer .cesium-navigation-help-button {
-  position: relative;
-  z-index: 102;
-}
-
-#group05-map-dock #controlPanel {
-  position: static;
-  box-sizing: border-box;
-  width: min(280px, calc(100vw - 20px));
+#group05-traffic, #group05-map-dock {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  gap: 6px;
 }
-
-#group05-touch-controls {
-  flex: none;
-  display: grid;
-  grid-template-columns: repeat(4, 44px);
-  gap: 4px;
-  padding: 4px;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.8);
-}
-
-#group05-touch-controls button {
-  min-height: 44px;
-  padding: 0;
-  border: 1px solid #777;
-  border-radius: 4px;
-  background: #252525;
-  color: white;
-  font-size: 20px;
-  touch-action: manipulation;
-}
-
-#group05-touch-controls button[aria-controls] {
-  grid-column: span 2;
-  font-size: 13px;
-}
-
-#group05-touch-controls button:active,
-#group05-touch-controls button[aria-expanded="true"] {
-  color: #ffcc00;
-  background: #383838;
-}
-
-@media (max-width: 768px), (any-pointer: coarse) {
-  #collisionBox {
-    box-sizing: border-box;
-    width: min(250px, calc(100% - 64px));
-    max-height: 24dvh;
-    overscroll-behavior: contain;
-  }
-
-  #group05-iq-open,
-  .group05-conflict-toggle {
-    transform: translateY(-82px);
-  }
-
-  .group05-conflict-toggle {
-    max-width: calc(100% - 32px);
-  }
-}
-
-#group05-playback {
-  position: absolute;
-  left: 10px;
-  bottom: 148px;
-  z-index: 2;
-  width: min(210px, calc(100vw - 20px));
+#group05-map-dock { grid-column: 3; justify-content: flex-end; align-items: flex-end; }
+#group05-traffic > *, #group05-map-dock > *, .dashboard-dialog { pointer-events: auto; }
+#group05-activity, #group05-map-ui #controlPanel, #group05-map-ui #collisionBox {
+  position: static;
+  z-index: auto;
   box-sizing: border-box;
-  padding: 9px 10px;
-  background: rgba(18, 18, 18, .93);
-  color: white;
-  border-radius: 6px;
-  font: 13px sans-serif;
+  max-width: 100%;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font-family: inherit;
 }
-#group05-playback .playback-time { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
-#group05-replay-progress { display: block; width: 100%; height: 8px; margin: 6px 0; accent-color: #ffcc00; }
-#group05-stop-replay { width: 100%; padding: 6px; background: #252525; color: white; border: 1px solid #777; border-radius: 4px; cursor: pointer; }
-@media (max-width: 768px), (any-pointer: coarse) {
-  #group05-playback { bottom: 230px; }
-  #group05-stop-replay { min-height: 44px; }
-}
-
+#group05-map-ui #collisionBox { width: max-content; max-height: 32%; padding: 10px 14px; }
+#collisionBox h3 { margin: 0; }
+#collisionBox ul:not(:empty) { margin-top: 8px; }
 #collisionBox li { padding: 0; }
+#collisionBox li:last-child { margin-bottom: 0; }
 #collisionBox button {
-  width: 100%;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  touch-action: manipulation;
+  width: 100%; padding: 0; border: 0; background: transparent; color: inherit;
+  font: inherit; text-align: left; cursor: pointer;
 }
 #collisionBox li button { display: block; padding: 8px; min-height: 44px; }
 #collisionBox span { display: block; }
-#collisionBox h3 button { padding: 0; }
-#collisionBox button:focus-visible { outline: 2px solid #ffcc00; outline-offset: -2px; }
-#collisionBox button:hover { background: rgba(255, 255, 255, .09); }
 #collisionBox .risk-info { white-space: pre-line; }
-
-#beamforming-open, #beamforming-panel button {
-  padding: 8px 12px;
-  border: 1px solid #777;
-  border-radius: 4px;
-  background: #252525;
-  color: white;
-  cursor: pointer;
+#group05-feed-status {
+  max-width: 100%; box-sizing: border-box; padding: 3px 9px;
+  border-radius: 4px; background: var(--panel); font-size: 12px;
 }
-#beamforming-panel {
-  box-sizing: border-box;
-  width: min(1220px, 96vw);
-  height: 94vh;
-  height: 94dvh;
-  padding: 0;
-  border: 1px solid #50625c;
-  border-radius: 8px;
-  background: #0e1616;
+#group05-activity { margin-top: auto; width: fit-content; }
+#group05-tools, #import-rf > summary, #group05-playback, #beam-demo-error { padding: 9px 12px; }
+#group05-tools summary, #import-rf summary { color: var(--accent); font-weight: 650; cursor: pointer; }
+.group05-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 9px 0; }
+.beam-pass-choice { display: grid; gap: 3px; margin-bottom: 8px; }
+#beam-pass-choice { width: 100%; min-width: 0; }
+#group05-tools:has(#beam-replay-demo[hidden]) .beam-pass-choice { display: none; }
+.group05-conflict-toggle { display: flex; align-items: start; gap: 5px; }
+#group05-activity :is(button, select), .dialog-bar button, #group05-touch-controls button {
+  padding: 6px 9px; border: 1px solid var(--edge); border-radius: 5px;
+  background: var(--control); color: var(--ink); font: inherit; cursor: pointer;
 }
-#beamforming-panel[open] { display: flex; flex-direction: column; }
-#beamforming-panel::backdrop { background: rgba(0,0,0,.65); }
-#beamforming-panel form { text-align: right; margin: 0; padding: 5px 10px; }
-#beamforming-panel iframe { flex: 1; min-height: 0; width: 100%; border: 0; }
-
-#beam-replay-demo, #beam-demo-error {
-  position: absolute; left: 10px; bottom: 150px; z-index: 2;
-  max-width: calc(100vw - 20px); padding: 8px 12px; background: #151515; color: white;
-}
-#beam-replay-demo { border: 1px solid #aaa; border-radius: 4px; cursor: pointer; }
-#beam-demo-error { bottom: 195px; }
-#group05-playback:has(#beam-replay-panel:not([hidden])) {
-  width: min(330px, calc(100vw - 20px));
-  max-height: calc(100dvh - 165px);
-  overflow: auto;
-}
-#beam-replay-panel { border-top: 1px solid #666; padding: 8px 0; }
-#beam-replay-panel label { display: block; }
-#beam-replay-details select, #beam-replay-details button { margin-top: 6px; padding: 4px; }
+#group05-activity button:disabled { opacity: .6; cursor: default; }
+#group05-map-ui :focus-visible, .dashboard-dialog :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#group05-map-ui button:hover:not(:disabled), .dialog-bar button:hover { border-color: var(--accent); }
+#beam-demo-error:not([hidden]) { display: block; }
+#group05-playback, #import-rf { border-top: 1px solid var(--edge); overflow-wrap: anywhere; }
+.playback-time { display: flex; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
+#group05-replay-progress, #group05-stop-replay, #group05-repeat-replay { width: 100%; }
+#beam-replay-panel { margin: 8px 0; }
+#beam-replay-details select { width: 100%; margin: 6px 0; }
 #beam-replay-details p { margin: 6px 0; font-variant-numeric: tabular-nums; }
-@media (max-width: 768px), (any-pointer: coarse) {
-  #beam-replay-demo { bottom: 230px; }
-  #beam-demo-error { bottom: 275px; }
-  #group05-playback:has(#beam-replay-panel:not([hidden])), #group05-playback { max-height: 40dvh; overflow-y: auto; }
+#import-rf iframe { display: block; width: 100%; height: min(52dvh, 540px); border: 0; }
+#import-map-status { margin: 0 12px 8px; }
+#group05-map-ui #controlPanel { width: 100%; }
+#controlPanel label { gap: 8px; }
+#group05-touch-controls {
+  flex: none; display: grid; grid-template-columns: repeat(4, 44px);
+  gap: 4px; padding: 4px; border-radius: 8px; background: var(--panel);
 }
+#group05-touch-controls button { min-height: 44px; padding: 0; font-size: 20px; touch-action: manipulation; }
+#group05-touch-controls button[aria-controls] { grid-column: span 2; font-size: 14px; }
+#group05-touch-controls button[aria-expanded="true"] { color: var(--accent); }
 
-#import-rf { position:absolute; right:10px; bottom:48px; width:min(400px, calc(100vw - 20px)); z-index:3;
-  color:white; background:#201937; border-radius:8px; overflow:hidden; font:14px system-ui,sans-serif; }
-#import-rf > summary { cursor:pointer; padding:8px 12px; font-weight:600; }
-#import-map-status { margin:0; padding:0 12px 8px; }
-#import-rf iframe { display:block; width:100%; height:min(56dvh, 560px); border:0; }
-@media (max-width:700px) { #import-rf { bottom:4px; } #import-rf iframe { height:32dvh; } }
+.dashboard-dialog {
+  box-sizing: border-box; width: min(1320px, calc(100vw - 24px)); height: 94dvh;
+  max-width: 100%; max-height: calc(100dvh - 12px); padding: 0;
+  border: 1px solid var(--edge); border-radius: 8px; background: var(--panel);
+}
+.dashboard-dialog[open] { display: flex; flex-direction: column; }
+.dashboard-dialog::backdrop { background: rgb(0 0 0 / .65); }
+.dialog-bar {
+  display: flex; flex: none; flex-wrap: wrap; gap: 6px 12px; align-items: center;
+  margin: 0; padding: 7px 12px; border-bottom: 1px solid var(--edge);
+}
+.dialog-bar strong { margin-right: auto; color: var(--accent); }
+.dialog-bar a { color: var(--ink); }
+.dashboard-dialog iframe { display: block; flex: 1; min-height: 0; width: 100%; border: 0; }
+
+@media (max-width: 700px) {
+  #group05-map-ui { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
+  #group05-map-dock { grid-column: 1; grid-row: 2; max-height: 48dvh; }
+  #group05-map-ui #collisionBox { max-height: 36%; }
+  #group05-touch-controls { box-sizing: border-box; width: 100%; grid-template-columns: repeat(8, minmax(0, 1fr)); }
+  #group05-map-ui #controlPanel { width: min(100%, 370px); }
+  .dashboard-dialog { width: calc(100vw - 8px); height: calc(100dvh - 8px); }
+}
+@media (max-width: 360px) {
+  #group05-touch-controls { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

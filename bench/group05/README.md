@@ -37,7 +37,7 @@ Retain a coherent report and its source Beast alongside the archive for
 candidate provenance.
 
 
-Use **Import recording** on the Spring map to select raw IQ or SigMF from RX1
+Open **Replay and labs** on the Spring map and choose **Import recording** to select raw IQ or SigMF from RX1
 and optionally a synchronized RX2. One submission starts RX1 map decoding
 and RF analysis in parallel. The map starts once its replay is available.
 The **Recording analysis** panel shows reply measurements from that same run.
@@ -72,7 +72,7 @@ dashboard-only stage.
 
 ## Beamforming Lab
 
-Choose **Beamforming Lab** above the map controls or open
+Choose **Beamforming Lab** in **Replay and labs** or open
 [the lab on the local dashboard](http://127.0.0.1:8001/?lab=beamforming).
 Adjust array geometry, receive phases and two simulated signal bearings at
 1090 MHz. **Return to map** closes the lab and preserves its settings for the
@@ -103,8 +103,16 @@ ends the replay. Importing the identical three-track file or the full reference 
 offers the toggle. Other recordings need a corresponding measured report and time
 alignment before the overlay can be enabled.
 
-The default track ENY3429 has six additional replies across 12 scored windows.
-The other two tracks demonstrate insufficient calibration. The overlay reads the
+Under **Replay and labs**, choose a **Beamforming pass** before playing. The
+recovered-window choices start a few seconds before the first newly scored
+window in each paired excerpt. Each has its own RX1 recording, radio clock,
+map fixes, candidate checks and RF measurements. The recorded lab also offers
+the per-window counts and exact added payloads for each choice.
+
+In the original 08:25:43 replay, AAL2814 and RPA4543 use a phase prediction updated every second. Over 12 scored
+windows each, the tracked beam added four and eleven replies respectively beyond
+either receiver, and missed two and four from the receiver union. ENY3429 retains
+its fixed-phase result of six additional replies. The overlay reads the
 paired-IQ analysis from the [stored report](../matlab/beamforming/dec09-later.json).
 The publisher uses the [RX1 recording](../coherent/dec09-later-rx1.adsbrec), created
 from the RX1 member identified in the [experiment notes](../coherent/TRACK_PASS.md)

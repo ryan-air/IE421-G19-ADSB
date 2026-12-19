@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <numbers>
 #include <set>
 
+#include "adsb/common/portable_math.hpp"
 #include "adsb/common/rng.hpp"
 #include "adsb/modes/cpr.hpp"
 #include "adsb/modes/encoder.hpp"
@@ -37,8 +39,23 @@ double wrap360(double d) {
   return d < 0 ? d + 360.0 : d;
 }
 
-enum class Kind : std::uint8_t { kPosition, kVelocity, kIdent, kDf11, kDf4, kDf5, kOpStatus };
-constexpr int kKinds = 7;
+enum class Kind : std::uint8_t {
+  kPosition, kVelocity, kIdent, kDf11, kDf4, kDf5, kOpStatus,
+  // SynthConfig::mix only (never scheduled otherwise):
+  kDf0, kDf16, kDf11Reply, kDf11Iid, kDf20, kDf21, kTargetState, kStatus,
+};
+constexpr int kKinds = 15;
+constexpr int kLegacyKinds = 7;
+constexpr double kNever = 1e18;
+
+// Spread of the DF0 rate between aircraft: deciles of (aircraft's DF0 /
+// DF17 rate) over the fleet mean, pooled over three evening captures (106
+// aircraft with >= 1 DF17/s), top decile capped at 4; mean 1.0.
+constexpr double kAcasSpread[11] = {0.0, 0.05, 0.17, 0.27, 0.48, 0.75, 1.05, 1.37, 1.64, 2.23, 4.0};
+
+// Comm-B MB fields seen in real DF20/21 replies: BDS 1,0 (most common value
+// on the Chicago captures) and empty.
+constexpr std::uint64_t kBds10 = 0x10020A80E00000;
 
 // Position encodings and the NIC each means (DO-260B Tables 2-14 / 2-15 and
 // their DO-260 / DO-260A readings). Written independently of
@@ -109,6 +126,11 @@ struct Aircraft {
   // (wind correction) and of true airspeed from ground speed (wind).
   double crab_deg = 0;
   double wind_kt = 0;
+  // SynthConfig::mix: own stream for every draw the mix adds, and the ME of
+  // the last position squitter (the position register a DF16 reply reads).
+  Rng mix{1};
+  std::uint8_t last_position_me[7] = {};
+  bool has_position_me = false;
 };
 
 double true_heading(const Aircraft& a) { return wrap360(a.track_deg + a.crab_deg); }
@@ -152,6 +174,7 @@ double interval(Rng& rng, Kind k, double surveillance_rate_hz) {
     case Kind::kDf4:
     case Kind::kDf5: return surveillance_rate_hz > 0 ? rng.uniform(0.5, 1.5) / surveillance_rate_hz : 1e18;
     case Kind::kOpStatus: return rng.uniform(2.4, 2.6);
+    default: break;  // mix kinds are never scheduled without the mix
   }
   return 1e18;
 }
@@ -181,6 +204,106 @@ std::uint16_t random_squawk(Rng& rng) {
     for (int i = 0; i < 4; ++i) s = static_cast<std::uint16_t>((std::uint64_t{s} << 4) | rng.below(8));
     if (s != 0x7500 && s != 0x7600 && s != 0x7700) return s;
   }
+}
+
+bool stationary(const Aircraft& a) { return a.info.on_ground && a.gs_kt < 0.5; }
+
+// Exponential gap of a Poisson process (portable log: same bits everywhere).
+double poisson_gap(Rng& r, double rate_hz) {
+  if (!(rate_hz > 0.0)) return kNever;
+  return -pm::log(1.0 - r.uniform()) / rate_hz;
+}
+
+// Next interval of kind `k` with the mix on; every draw from a.mix.
+double mix_interval(Aircraft& a, Kind k, const SynthConfig& cfg) {
+  const SynthConfig::TrafficMix& m = cfg.mix;
+  Rng& r = a.mix;
+  const bool replies = a.info.mode_s_replies;
+  const double acas = a.info.acas_rate_factor;
+  switch (k) {
+    case Kind::kPosition:
+      if (a.info.adsr) return r.uniform(0.9, 1.1);
+      return stationary(a) ? r.uniform(4.8, 5.2) : r.uniform(0.4, 0.6);
+    case Kind::kVelocity: return a.info.adsr ? r.uniform(0.9, 1.1) : r.uniform(0.4, 0.6);
+    case Kind::kIdent: return stationary(a) ? r.uniform(9.8, 10.2) : r.uniform(4.8, 5.2);
+    case Kind::kDf11: return r.uniform(0.8, 1.2);
+    case Kind::kOpStatus: return stationary(a) ? r.uniform(4.8, 5.2) : r.uniform(2.4, 2.6);
+    case Kind::kTargetState: return r.uniform(1.2, 1.3);
+    case Kind::kStatus: return r.uniform(4.8, 5.2);
+    case Kind::kDf0: return replies ? poisson_gap(r, m.df0_hz * acas) : kNever;
+    case Kind::kDf16: return replies ? poisson_gap(r, m.df16_hz * acas) : kNever;
+    case Kind::kDf4: return replies ? poisson_gap(r, m.df4_hz) : kNever;
+    case Kind::kDf5: return replies ? poisson_gap(r, m.df5_hz) : kNever;
+    case Kind::kDf20: return replies ? poisson_gap(r, m.df20_hz) : kNever;
+    case Kind::kDf21: return replies ? poisson_gap(r, m.df21_hz) : kNever;
+    case Kind::kDf11Reply: return replies ? poisson_gap(r, m.df11_reply_hz) : kNever;
+    case Kind::kDf11Iid: return replies ? poisson_gap(r, m.df11_iid_hz) : kNever;
+  }
+  return kNever;
+}
+
+bool is_reply(Kind k) {
+  return k == Kind::kDf0 || k == Kind::kDf16 || k == Kind::kDf4 || k == Kind::kDf5 || k == Kind::kDf20 ||
+         k == Kind::kDf21 || k == Kind::kDf11Reply || k == Kind::kDf11Iid;
+}
+
+double next_interval(Aircraft& a, Kind k, const SynthConfig& cfg) {
+  if (cfg.mix.enabled) return mix_interval(a, k, cfg);
+  return interval(a.rng, k, cfg.surveillance_rate_hz);
+}
+
+// Mix setup, after every draw spawn() makes without the mix: ACAS class and
+// rate, ADS-R, and a new schedule from the aircraft's own mix stream.
+void setup_mix(const SynthConfig& cfg, Aircraft& a) {
+  const SynthConfig::TrafficMix& m = cfg.mix;
+  a.mix = Rng(cfg.seed * std::uint64_t{0x2545F4914F6CDD1D} ^ (std::uint64_t{a.info.icao} << 4) ^ 0x3A1C);
+  Rng& r = a.mix;
+  AircraftInfo& info = a.info;
+  // RI of the non-acquisition DF0 replies on the Nov 30 capture: 3
+  // (vertical RAs) 0.84, 2 (RAs inhibited) 0.13, 0 (no ACAS) 0.03;
+  // acquisition replies (RI 8-14) are chosen per reply.
+  const double u = r.uniform();
+  info.acas_ri = u < 0.84 ? 3 : u < 0.97 ? 2 : 0;
+  double factor = 1.0;
+  if (m.acas_spread) {
+    const double q = r.uniform() * 10.0;
+    const auto i = static_cast<int>(q);
+    factor = kAcasSpread[i] + (kAcasSpread[i + 1] - kAcasSpread[i]) * (q - i);
+  }
+  if (info.on_ground) factor *= m.ground_acas_factor;
+  info.acas_rate_factor = factor;
+  info.adsr = !info.on_ground && r.chance(m.adsr_fraction);
+  info.mode_s_replies = !info.adsr || r.chance(0.4);
+  if (info.adsr) {
+    info.nic_b = false;  // ME bit 8 is the IMF flag in DF18 CF 6 (0 = ICAO address)
+    info.airspeed_velocity = false;
+  }
+  if (!cfg.avionics) {
+    info.adsb_version = 2;
+    info.nic = 8;  // TC 11 / TC 7 with every supplement 0 (kNicRows)
+  }
+  // Fresh schedule (the legacy kinds' first times were drawn from a.rng;
+  // they are redrawn here so the mix cadences apply from the start).
+  for (int k = 0; k < kKinds; ++k) {
+    const auto kind = static_cast<Kind>(k);
+    const double gap = mix_interval(a, kind, cfg);
+    // Poisson kinds are memoryless: the first gap is a gap. Periodic kinds
+    // start at a random phase.
+    a.next[k] = gap >= kNever || is_reply(kind) ? gap : r.uniform(0.0, gap);
+  }
+  auto never = [&](Kind k) { a.next[static_cast<int>(k)] = kNever; };
+  const bool v2 = info.adsb_version == 2, v1 = info.adsb_version >= 1;
+  if (info.adsr) {
+    never(Kind::kDf11);
+    never(Kind::kOpStatus);
+    never(Kind::kTargetState);
+    never(Kind::kStatus);
+  }
+  if (!v1) {
+    never(Kind::kOpStatus);
+    never(Kind::kStatus);
+  }
+  if (!v2 || info.on_ground) never(Kind::kTargetState);
 }
 
 Aircraft spawn(const SynthConfig& cfg, Rng& master, std::set<std::uint32_t>& used, int index) {
@@ -231,14 +354,48 @@ Aircraft spawn(const SynthConfig& cfg, Rng& master, std::set<std::uint32_t>& use
   } else {
     a.info.position_tc = a.info.on_ground ? 7 : 11;
   }
+  for (int k = kLegacyKinds; k < kKinds; ++k) a.next[k] = kNever;
+  if (cfg.mix.enabled) setup_mix(cfg, a);
   if (!cfg.df11_squitters) a.next[static_cast<int>(Kind::kDf11)] = 1e18;
   if (a.info.on_ground) a.next[static_cast<int>(Kind::kVelocity)] = 1e18;  // surface msg carries speed
   return a;
 }
 
-Frame build_frame(const Aircraft& a, Kind k, bool odd) {
+// ACAS sensitivity level by altitude (TCAS II: SL 2 below 1,000 ft AGL or
+// TA only, then 3, 4, 5, 6, 7 from 1,000, 2,350, 5,000, 10,000 and 20,000
+// ft; the receiver's field elevation is ignored).
+unsigned acas_sl(const AircraftInfo& info, double alt_ft) {
+  if (info.acas_ri == 0) return 0;
+  if (info.acas_ri == 2 || info.on_ground || alt_ft < 1'000) return 2;
+  if (alt_ft < 2'350) return 3;
+  if (alt_ft < 5'000) return 4;
+  if (alt_ft < 10'000) return 5;
+  if (alt_ft < 20'000) return 6;
+  return 7;
+}
+
+// RI of an acquisition reply: maximum airspeed class.
+unsigned airspeed_ri(double kt) {
+  if (kt <= 75) return 9;
+  if (kt <= 150) return 10;
+  if (kt <= 300) return 11;
+  if (kt <= 600) return 12;
+  return 13;
+}
+
+Frame build_mix_frame(Aircraft& a, Kind k, const std::uint8_t* radar_iid, int radars);
+
+Frame build_frame(Aircraft& a, Kind k, bool odd, const std::uint8_t* radar_iid, int radars) {
   const std::uint32_t icao = a.info.icao;
   const auto alt = static_cast<std::int32_t>(std::lround(a.alt_ft));
+  if (static_cast<int>(k) >= kLegacyKinds) return build_mix_frame(a, k, radar_iid, radars);
+  if (a.info.adsr && (k == Kind::kPosition || k == Kind::kVelocity || k == Kind::kIdent)) {
+    // ADS-R: the DF17 message rebroadcast as DF18 CF 6.
+    a.info.adsr = false;
+    const Frame f = build_frame(a, k, odd, radar_iid, radars);
+    a.info.adsr = true;
+    return modes::as_df18(f, 6);
+  }
   switch (k) {
     case Kind::kPosition: {
       const auto cpr = modes::cpr_encode(a.lat, a.lon, odd, a.info.on_ground);
@@ -277,6 +434,72 @@ Frame build_frame(const Aircraft& a, Kind k, bool odd) {
       return modes::encode_df4(icao, alt, a.info.on_ground ? 1u : 0u);
     case Kind::kDf5:
       return modes::encode_df5(icao, a.info.squawk, a.info.on_ground ? 1u : 0u);
+    default: break;
+  }
+  return {};
+}
+
+Frame build_mix_frame(Aircraft& a, Kind k, const std::uint8_t* radar_iid, int radars) {
+  const std::uint32_t icao = a.info.icao;
+  const auto alt = static_cast<std::int32_t>(std::lround(a.alt_ft));
+  const unsigned ca = a.info.on_ground ? 4u : 5u;
+  const unsigned fs = a.info.on_ground ? 1u : 0u;
+  switch (k) {
+    case Kind::kDf0: {
+      // ~7% of real DF0 replies answer an acquisition interrogation: RI =
+      // airspeed class. CC 1 on 99% of them.
+      const unsigned ri = a.mix.chance(0.07) ? airspeed_ri(a.gs_kt) : a.info.acas_ri;
+      return modes::encode_df0(icao, alt, a.info.on_ground, acas_sl(a.info, a.alt_ft), ri, true);
+    }
+    case Kind::kDf16: {
+      // MV = the airborne (or surface) position register, BDS 0,5, as
+      // hybrid surveillance reads it: the last position squitter's ME.
+      if (a.has_position_me) {
+        return modes::encode_df16(icao, alt, a.info.on_ground, acas_sl(a.info, a.alt_ft), a.info.acas_ri,
+                                  a.last_position_me);
+      }
+      const auto cpr = modes::cpr_encode(a.lat, a.lon, !a.odd_next, a.info.on_ground);
+      const Frame pos = a.info.on_ground
+                            ? modes::encode_surface_position(icao, a.gs_kt, a.gs_kt > 0.5 ? a.track_deg : -1.0, cpr,
+                                                             a.info.position_tc)
+                            : modes::encode_airborne_position(icao, alt, cpr, a.info.position_tc, 5, a.info.nic_b);
+      return modes::encode_df16(icao, alt, a.info.on_ground, acas_sl(a.info, a.alt_ft), a.info.acas_ri, pos.bytes + 4);
+    }
+    case Kind::kDf11Reply:
+      return modes::encode_df11(icao, ca, 0);
+    case Kind::kDf11Iid:
+      return modes::encode_df11(icao, ca, radar_iid[a.mix.below(static_cast<std::uint64_t>(radars))]);
+    case Kind::kDf20:
+    case Kind::kDf21: {
+      const double u = a.mix.uniform();
+      const std::uint64_t mb = u < 0.4 ? kBds10 : u < 0.65 ? modes::comm_b_bds20(a.info.callsign) : 0;
+      return k == Kind::kDf20 ? modes::encode_df20(icao, alt, mb, fs) : modes::encode_df21(icao, a.info.squawk, mb, fs);
+    }
+    case Kind::kTargetState: {
+      modes::TargetState ts;
+      ts.valid = modes::TargetState::kAltitude | modes::TargetState::kBaro | modes::TargetState::kHeading |
+                 modes::TargetState::kModes;
+      // Selected altitude: the level it holds, or 2,000 ft past the next
+      // thousand in the direction it climbs or descends.
+      double sel = std::round(a.alt_ft / 100.0) * 100.0;
+      if (a.vr_fpm > 0) sel = std::ceil(a.alt_ft / 1000.0) * 1000.0 + 2000.0;
+      if (a.vr_fpm < 0) sel = std::max(2000.0, std::floor(a.alt_ft / 1000.0) * 1000.0 - 2000.0);
+      ts.selected_altitude_ft = static_cast<std::int32_t>(sel);
+      ts.baro_setting_hpa = 1012.8f;
+      ts.selected_heading_deg = static_cast<float>(a.track_deg);
+      ts.autopilot = true;
+      ts.vnav = a.vr_fpm != 0.0;
+      ts.altitude_hold = a.vr_fpm == 0.0;
+      ts.lnav = true;
+      ts.tcas_operational = a.info.acas_ri == 3;
+      ts.nac_p = a.info.nic >= 8 ? 9 : 7;  // as the operational status says
+      ts.nic_baro = true;
+      ts.sil = 3;
+      return modes::encode_target_state(icao, ts, ca);
+    }
+    case Kind::kStatus:
+      return modes::encode_aircraft_status(icao, 0, a.info.squawk, ca);
+    default: break;
   }
   return {};
 }
@@ -300,6 +523,20 @@ SynthOutput generate(const SynthConfig& cfg) {
   Rng reception = master.fork(0xBEEF);
   std::set<std::uint32_t> used;
 
+  // Scene radars' II codes (mix only; own stream).
+  std::uint8_t radar_iid[15] = {};
+  const int radars = std::clamp(cfg.mix.radars, 1, 15);
+  if (cfg.mix.enabled) {
+    Rng rr(cfg.seed ^ std::uint64_t{0x11C0DE5EED});
+    std::uint8_t pool[15];
+    for (int i = 0; i < 15; ++i) pool[i] = static_cast<std::uint8_t>(i + 1);
+    for (int i = 0; i < radars; ++i) {  // partial Fisher-Yates
+      const auto j = static_cast<int>(static_cast<std::uint64_t>(i) + rr.below(static_cast<std::uint64_t>(15 - i)));
+      std::swap(pool[i], pool[j]);
+      radar_iid[i] = pool[i];
+    }
+  }
+
   std::vector<Aircraft> fleet;
   fleet.reserve(static_cast<std::size_t>(cfg.aircraft));
   for (int i = 0; i < cfg.aircraft; ++i) fleet.push_back(spawn(cfg, master, used, i));
@@ -320,12 +557,16 @@ SynthOutput generate(const SynthConfig& cfg) {
       const double t = a.next[kind];
       if (t >= cfg.duration_s) break;
       const auto k = static_cast<Kind>(kind);
-      a.next[kind] = t + interval(a.rng, k, cfg.surveillance_rate_hz);
+      a.next[kind] = t + next_interval(a, k, cfg);
       advance(a, t);
 
       const bool odd = a.odd_next;
       if (k == Kind::kPosition) a.odd_next = !a.odd_next;
-      const Frame f = build_frame(a, k, odd);
+      const Frame f = build_frame(a, k, odd, radar_iid, radars);
+      if (k == Kind::kPosition && cfg.mix.enabled) {
+        std::memcpy(a.last_position_me, f.bytes + 4, 7);
+        a.has_position_me = true;
+      }
       const auto tx_ns = cfg.start_rx_ns + static_cast<std::uint64_t>(std::llround(t * 1e9));
       ++out.stats.transmitted;
       if (cfg.keep_transmissions) {
@@ -415,6 +656,91 @@ SynthOutput generate(const SynthConfig& cfg) {
   std::stable_sort(out.transmissions.begin(), out.transmissions.end(),
                    [](const Transmission& x, const Transmission& y) { return x.tx_ns < y.tx_ns; });
   return out;
+}
+
+}  // namespace adsb::sim
+
+namespace adsb::sim {
+
+bool validate_traffic_mix(const SynthConfig::TrafficMix& m, std::string* why) {
+  auto fail = [&](const char* msg) {
+    if (why) *why = msg;
+    return false;
+  };
+  const double rates[] = {m.df0_hz, m.df16_hz, m.df4_hz, m.df5_hz, m.df20_hz, m.df21_hz, m.df11_reply_hz, m.df11_iid_hz};
+  for (const double r : rates) {
+    if (!(r >= 0.0 && r <= 1000.0)) return fail("traffic mix rates must be in [0, 1000] per second");
+  }
+  if (!(m.adsr_fraction >= 0.0 && m.adsr_fraction <= 1.0)) return fail("traffic mix adsr share must be in [0, 1]");
+  if (!(m.ground_acas_factor >= 0.0 && m.ground_acas_factor <= 1.0)) {
+    return fail("traffic mix ground-acas must be in [0, 1]");
+  }
+  if (m.radars < 1 || m.radars > 15) return fail("traffic mix radars must be 1-15");
+  return true;
+}
+
+bool set_traffic_mix_option(SynthConfig::TrafficMix& m, std::string_view setting, std::string* why) {
+  const auto eq = setting.find('=');
+  auto fail = [&](const std::string& msg) {
+    if (why) *why = msg;
+    return false;
+  };
+  if (eq == std::string_view::npos || eq + 1 >= setting.size()) {
+    return fail("traffic mix setting must be NAME=VALUE: " + std::string(setting));
+  }
+  const std::string name(setting.substr(0, eq));
+  const std::string text(setting.substr(eq + 1));
+  char* end = nullptr;
+  const double v = std::strtod(text.c_str(), &end);
+  if (end == text.c_str() || *end != '\0' || !std::isfinite(v)) {
+    return fail("traffic mix " + name + ": not a number: " + text);
+  }
+  struct Field {
+    const char* name;
+    double SynthConfig::TrafficMix::*field;
+  };
+  static constexpr Field kFields[] = {
+      {"df0", &SynthConfig::TrafficMix::df0_hz},       {"df16", &SynthConfig::TrafficMix::df16_hz},
+      {"df4", &SynthConfig::TrafficMix::df4_hz},       {"df5", &SynthConfig::TrafficMix::df5_hz},
+      {"df20", &SynthConfig::TrafficMix::df20_hz},     {"df21", &SynthConfig::TrafficMix::df21_hz},
+      {"df11-reply", &SynthConfig::TrafficMix::df11_reply_hz},
+      {"df11-iid", &SynthConfig::TrafficMix::df11_iid_hz},
+      {"adsr", &SynthConfig::TrafficMix::adsr_fraction},
+      {"ground-acas", &SynthConfig::TrafficMix::ground_acas_factor},
+  };
+  SynthConfig::TrafficMix next = m;
+  bool found = false;
+  for (const Field& f : kFields) {
+    if (name == f.name) {
+      next.*(f.field) = v;
+      found = true;
+    }
+  }
+  if (name == "radars" || name == "acas-spread") {
+    if (v != std::floor(v) || v < 0 || v > 100) return fail("traffic mix " + name + " must be an integer");
+    if (name == "radars") next.radars = static_cast<int>(v);
+    else if (v > 1) return fail("traffic mix acas-spread must be 0 or 1");
+    else next.acas_spread = v == 1;
+    found = true;
+  }
+  if (!found) {
+    return fail("unknown traffic mix setting " + name +
+                " (df0, df16, df4, df5, df20, df21, df11-reply, df11-iid, radars, adsr, acas-spread, ground-acas)");
+  }
+  if (!validate_traffic_mix(next, why)) return false;
+  m = next;
+  return true;
+}
+
+std::string traffic_mix_json(const SynthConfig::TrafficMix& m) {
+  char buf[512];
+  std::snprintf(buf, sizeof buf,
+                "{\"df0_hz\": %.4f, \"df16_hz\": %.4f, \"df4_hz\": %.4f, \"df5_hz\": %.4f, \"df20_hz\": %.4f, "
+                "\"df21_hz\": %.4f, \"df11_reply_hz\": %.4f, \"df11_iid_hz\": %.4f, \"radars\": %d, "
+                "\"adsr_fraction\": %.4f, \"acas_spread\": %s, \"ground_acas_factor\": %.4f}",
+                m.df0_hz, m.df16_hz, m.df4_hz, m.df5_hz, m.df20_hz, m.df21_hz, m.df11_reply_hz, m.df11_iid_hz,
+                m.radars, m.adsr_fraction, m.acas_spread ? "true" : "false", m.ground_acas_factor);
+  return buf;
 }
 
 }  // namespace adsb::sim

@@ -1749,6 +1749,72 @@ TEST_F(EndToEnd, TracksMatchGroundTruth) {
   EXPECT_EQ(sink.deletes.size(), tracked.size());
 }
 
+// The realistic message mix (DF0/16 ACAS replies, DF4/5/20/21, DF11 II
+// replies, TC 28/29/31, ADS-R DF18) creates no phantom, keeps positions,
+// altitudes and squawks right and trips no plausibility check.
+TEST_F(EndToEnd, RealTrafficMixMatchesGroundTruth) {
+  sim::SynthConfig cfg = config();
+  cfg.mix.enabled = true;
+  cfg.mix.adsr_fraction = 0.1;
+  cfg.ground_fraction = 0.15;
+  cfg.aircraft = 120;
+  const sim::SynthOutput s = sim::generate(cfg);
+  EngineConfig ecfg;
+  ecfg.has_receiver = true;
+  ecfg.receiver_lat = cfg.receiver_lat;
+  ecfg.receiver_lon = cfg.receiver_lon;
+  auto e = std::make_unique<TrackEngine>(ecfg);
+  CollectSink sink;
+  for (const auto& r : s.records) {
+    FrameMeta m;
+    m.rx_ns = r.rx_ns;
+    m.radio_ts = r.radio_ts;
+    m.line = r.line;
+    e->on_frame(r.payload, r.len, m, sink);
+  }
+  std::map<std::uint32_t, std::vector<const sim::TruthPoint*>> truth;
+  for (const auto& t : s.truth) truth[t.icao].push_back(&t);
+  std::map<std::uint32_t, const sim::AircraftInfo*> info;
+  for (const auto& a : s.aircraft) info[a.icao] = &a;
+  std::set<std::uint32_t> tracked, adsr_positions;
+  int checked = 0, alt_checked = 0;
+  for (const auto& u : sink.updates) {
+    tracked.insert(u.icao);
+    ASSERT_TRUE(info.count(u.icao)) << std::hex << u.icao;
+    const auto* a = info[u.icao];
+    if (u.squawk != TrackUpdate::kSquawkNull) {
+      ASSERT_EQ(u.squawk, a->squawk);
+    }
+    const auto& pts = truth[u.icao];
+    const auto it = std::upper_bound(pts.begin(), pts.end(), u.event_ts_ns,
+                                     [](std::uint64_t t, const sim::TruthPoint* p) { return t < p->tx_ns; });
+    if (it == pts.begin()) continue;
+    const sim::TruthPoint& tp = **(it - 1);
+    if (u.update_mask & protocol::update_mask::kPosition) {
+      const double dlat = (u.lat_e7 / 1e7 - tp.lat) * 111'320.0;
+      const double dlon =
+          std::remainder(u.lon_e7 / 1e7 - tp.lon, 360.0) * 111'320.0 * std::cos(tp.lat * std::numbers::pi / 180);
+      ASSERT_LT(std::hypot(dlat, dlon), tp.on_ground ? 5.0 : 12.0) << std::hex << u.icao;
+      if (a->adsr) adsr_positions.insert(u.icao);
+      ++checked;
+    }
+    if ((u.update_mask & protocol::update_mask::kAltitude) && u.alt_ft != TrackUpdate::kAltFtNull && !tp.on_ground) {
+      // Replies come between position frames (ADS-R: up to ~1.1 s apart):
+      // allow the climb since the last position plus 25 ft steps.
+      const double dt_s = static_cast<double>(u.event_ts_ns - tp.tx_ns) * 1e-9;
+      ASSERT_NEAR(u.alt_ft, tp.alt_ft, 25 + std::abs(tp.vertical_rate_fpm) / 60.0 * (dt_s + 0.1)) << std::hex << u.icao;
+      ++alt_checked;
+    }
+  }
+  EXPECT_GE(tracked.size(), static_cast<std::size_t>(cfg.aircraft * 0.9));
+  EXPECT_GT(checked, 5000);
+  EXPECT_GT(alt_checked, 1000);
+  EXPECT_GE(adsr_positions.size(), 3u) << "ADS-R aircraft are tracked from DF18 alone";
+  EXPECT_GT(e->stats().ap_accepted, 50'000u);
+  EXPECT_EQ(e->stats().cpr_rejected, 0u);
+  EXPECT_EQ(e->stats().altitude_implausible, 0u);
+}
+
 TEST_F(EndToEnd, NicHeadingAndAirspeedMatchTheSimulatedAvionics) {
   sim::SynthConfig cfg = config();
   cfg.avionics = true;

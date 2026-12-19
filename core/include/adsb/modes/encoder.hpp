@@ -64,6 +64,38 @@ void write_parity(std::uint8_t* frame, std::size_t len, std::uint32_t overlay) n
 [[nodiscard]] Frame encode_operational_status(std::uint32_t icao, const OperationalStatus& os,
                                               unsigned ca = 5) noexcept;
 
+// DF17 target state and status (TC 29 subtype 1), the fields decode() reads
+// back (TargetState): selected altitude (32 ft steps), baro setting (0.8 hPa
+// steps from 800), selected heading (180/256 degree steps), NACp, NIC-baro,
+// SIL, SIL supplement and the autopilot mode bits (sent when kModes is valid);
+// TCAS operational always.
+[[nodiscard]] Frame encode_target_state(std::uint32_t icao, const TargetState& ts, unsigned ca = 5) noexcept;
+
+// DF17 aircraft status (TC 28 subtype 1): emergency/priority state (0-7) and
+// the Mode A code (0xABCD octal digits; 0 = "no code available").
+[[nodiscard]] Frame encode_aircraft_status(std::uint32_t icao, unsigned emergency, std::uint16_t squawk,
+                                           unsigned ca = 5) noexcept;
+
+// The same message as a DF18 extended squitter with control field `cf` (6 =
+// ADS-R rebroadcast of an aircraft with an ICAO address): DF17 frame in,
+// DF and CF replaced, parity rewritten. The ME is kept as it is, so its IMF
+// bit (ME bit 8 in airborne positions, bit 9 in velocities) must be 0 for an
+// ICAO address.
+[[nodiscard]] Frame as_df18(const Frame& df17, unsigned cf = 6) noexcept;
+
+// DF0 short air-air surveillance (ACAS) reply (Address/Parity): VS (1 = on
+// ground), CC (crosslink capability), SL (sensitivity level, 0-7), RI (reply
+// information, 0-15: 0 no ACAS, 2 ACAS inhibited, 3 vertical only, 8-14 the
+// maximum airspeed class in acquisition replies), 13-bit altitude.
+[[nodiscard]] Frame encode_df0(std::uint32_t icao, std::int32_t alt_ft, bool on_ground, unsigned sl, unsigned ri,
+                               bool cc = true) noexcept;
+
+// DF16 long air-air surveillance reply (Address/Parity): VS, SL, RI and
+// altitude as DF0, plus the 56-bit MV field (`mv`, 7 bytes; for a hybrid
+// surveillance reply the airborne position register, BDS 0,5).
+[[nodiscard]] Frame encode_df16(std::uint32_t icao, std::int32_t alt_ft, bool on_ground, unsigned sl, unsigned ri,
+                                const std::uint8_t mv[7]) noexcept;
+
 // DF11 all-call reply (acquisition squitter when iid = 0).
 [[nodiscard]] Frame encode_df11(std::uint32_t icao, unsigned ca = 5, unsigned iid = 0) noexcept;
 
@@ -76,6 +108,14 @@ void write_parity(std::uint8_t* frame, std::size_t len, std::uint32_t overlay) n
 // DF20 Comm-B altitude reply (Address/Parity) carrying the 56-bit MB field
 // `mb` (bit 1 of the MB is bit 55 of the value). DR and UM are 0.
 [[nodiscard]] Frame encode_df20(std::uint32_t icao, std::int32_t alt_ft, std::uint64_t mb, unsigned fs = 0) noexcept;
+
+// DF21 Comm-B identity reply (Address/Parity): squawk (0xABCD octal digits)
+// and the MB field as encode_df20. DR and UM are 0.
+[[nodiscard]] Frame encode_df21(std::uint32_t icao, std::uint16_t squawk, std::uint64_t mb, unsigned fs = 0) noexcept;
+
+// MB field of BDS 2,0 (aircraft identification): BDS code 0x20 and eight
+// 6-bit callsign characters (as DF17 identification).
+[[nodiscard]] std::uint64_t comm_b_bds20(const char callsign[8]) noexcept;
 
 // MB field of BDS 6,0 (heading and speed report, ICAO Doc 9871): magnetic
 // heading (90/512 degree steps, two's complement), IAS (1 kt), Mach

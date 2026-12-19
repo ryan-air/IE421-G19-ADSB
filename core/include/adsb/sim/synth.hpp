@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "adsb/record/recording.hpp"
@@ -85,7 +86,63 @@ struct SynthConfig {
   // instead of ground speed.
   bool avionics = false;
   double airspeed_fraction = 0.3;
+
+  // Realistic message mix (off by default; when off, nothing below is read,
+  // no extra random numbers are drawn and the output is unchanged). Rates
+  // are per aircraft per second at the transmitter, measured on two
+  // Chicago IQ captures and dump1090-fa's 5-day log (core/README.md,
+  // "Calibrated to real recordings"). With the mix on:
+  //  * DF17 follows the DO-260B cadences: airborne position and velocity
+  //    0.4-0.6 s, identification 4.8-5.2 s, target state (TC 29, version 2)
+  //    1.2-1.3 s, aircraft status (TC 28, version >= 1) 4.8-5.2 s,
+  //    operational status (TC 31, version >= 1) 2.4-2.6 s; a stationary
+  //    aircraft on the ground sends surface position and status every
+  //    4.8-5.2 s and identification every 9.8-10.2 s. Without `avionics`
+  //    every aircraft is version 2.
+  //  * Interrogation replies arrive as Poisson processes: DF0 (ACAS short
+  //    reply, the most common format on a busy channel), DF16 (ACAS long
+  //    reply carrying the position register), DF4/5/20/21 surveillance and
+  //    Comm-B replies (replace `surveillance_rate_hz`), DF11 all-call
+  //    replies with II 0 and with the II codes of a few radars. Every
+  //    aircraft gets an ACAS class (RI 3, 2 or 0) and, with `acas_spread`,
+  //    a DF0/DF16 rate multiplier (mean 1) shaped like the measured spread
+  //    between aircraft (their rate depends on how many ACAS aircraft are
+  //    near them).
+  //  * A share of aircraft is seen only through ADS-R (DF18 CF 6:
+  //    position and velocity ~1 Hz, identification 0.2 Hz, no DF11
+  //    squitter; transmitted from the aircraft's position here, from a
+  //    ground station in reality); 40% of them reply to Mode S
+  //    interrogations.
+  struct TrafficMix {
+    bool enabled = false;
+    double df0_hz = 10.0;          // fleet mean
+    double df16_hz = 0.4;          // fleet mean
+    double df4_hz = 1.5;
+    double df5_hz = 0.02;
+    double df20_hz = 0.02;
+    double df21_hz = 0.002;
+    double df11_reply_hz = 0.5;    // all-call replies with II 0, on top of the squitter
+    double df11_iid_hz = 0.6;      // all-call replies to radars with II 1-15
+    int radars = 4;                // distinct II codes in the scene (1-15)
+    double adsr_fraction = 0.04;   // aircraft sending DF18 CF 6 instead of DF17
+    bool acas_spread = true;
+    double ground_acas_factor = 0.2;  // DF0/DF16 rate of an aircraft on the ground (assumed)
+  };
+  TrafficMix mix;
 };
+
+// Checks a traffic mix (finite rates in [0, 1000] per second, shares in
+// [0, 1], radars 1-15). On failure writes the reason to `why`.
+[[nodiscard]] bool validate_traffic_mix(const SynthConfig::TrafficMix& mix, std::string* why);
+
+// Applies one NAME=VALUE setting of the mix (df0, df16, df4, df5, df20, df21,
+// df11-reply, df11-iid, radars, adsr, acas-spread (0/1), ground-acas): the
+// command-line form shared by adsb-synth and adsb-iqsynth. Does not enable
+// the mix. On failure writes the reason to `why`.
+[[nodiscard]] bool set_traffic_mix_option(SynthConfig::TrafficMix& mix, std::string_view setting, std::string* why);
+
+// The mix as a JSON object (SigMF metadata).
+[[nodiscard]] std::string traffic_mix_json(const SynthConfig::TrafficMix& mix);
 
 // One transmitted frame with the transmitter's true state at that moment.
 struct Transmission {
@@ -135,6 +192,11 @@ struct AircraftInfo {
   bool heading_true_north = false;   // HRD (version >= 1); version 0: magnetic
   bool airspeed_velocity = false;    // sends velocity subtype 3 (airspeed + heading)
   bool airspeed_true = false;        // TAS (else IAS)
+  // With SynthConfig::mix (otherwise 0 / false / 1).
+  std::uint8_t acas_ri = 0;          // RI of its DF0/DF16 replies: 3, 2 or 0
+  bool adsr = false;                 // seen only as ADS-R (DF18 CF 6)
+  bool mode_s_replies = true;        // replies to Mode S interrogations
+  double acas_rate_factor = 1.0;     // DF0/DF16 rate multiplier
 };
 
 struct SynthStats {

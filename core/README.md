@@ -260,23 +260,26 @@ capture, `rx2_20261130_192146.sc16`; synthetic = 150 aircraft around the same
 receiver, `--receiver 41.8825,-87.6441 --receiver-altitude 180 --full-scale -63`,
 cs16; "after" adds `--tx-offset-sd 13.5e3 --tx-offset-tail 0.29,33e3,224e3
 --pulse-jitter 0.06,0.06,0.07,0.25 --modes-fruit 3000,-6,6,0 --modeac-fruit
-32000,5,13,0`):
+32000,5,13,0`; "+ mix" adds `--traffic-mix real`, seed 1, measured without
+the pulse fit):
 
-| | Real | Synthetic before | Synthetic after |
-|---|---|---|---|
-| Mode S frames/s (decoded aircraft) | 420 (99) | 654 (137) | 648 (134) |
-| DF0 / DF4 / DF5 / DF11 / DF16 / DF17 per aircraft per s | 2.15 / 0.24 / 0.004 / 0.69 / 0.08 / 1.05 | 0 / 0.25 / 0.25 / 0.87 / 0 / 3.41 | same as before |
-| Mode A/C clean replies/s | 234 | 0 | 290 |
-| Mode A/C framing pairs/s (adsb-demod) | 9,085 | 1,025 | 6,365 |
-| Mode S preambles/s (adsb-demod) | 15,117 | 4,923 | 12,783 |
-| Decoded SNR p10 / p50 / p90 dB | 12.1 / 20.7 / 31.3 | 17.7 / 22.4 / 30.0 | 17.2 / 21.8 / 29.7 |
-| Carrier: main group sd, share > group + 30 kHz, tail median | 19.8 kHz, 0.31, +106 kHz | 106 kHz, 0.38 (and 0.38 below) | 17.2 kHz, 0.30, +95 kHz |
-| Mode S frames overlapping another decoded frame | 0.4% | 0.8% | 0.8% |
-| adsb-demod gated share | 0.146 | 0.027 | 0.096 |
-| Samples > noise + 6 / 10 / 20 dB | 0.127 / 0.060 / 0.013 | 0.072 / 0.050 / 0.027 | 0.129 / 0.066 / 0.025 |
-| 5 µs blocks > noise + 3 dB (weak energy) | 0.218 | 0.082 | 0.279 |
-| Pulse amplitude sd / white phase / wandering aircraft | 0.061 / 0.058 / 0.29 | 0.013 / 0.007 / 0 | 0.062 / 0.067 / 0.30 |
-| Pulse fit residual (shape mismatch) | −13.4 dB | −29.7 dB | −27.3 dB |
+| | Real | Synthetic before | Synthetic after | After + mix |
+|---|---|---|---|---|
+| Mode S frames/s (decoded aircraft) | 420 (99) | 654 (137) | 648 (134) | 1,767 (134) |
+| DF0 / DF4 / DF5 / DF11 per decoded aircraft per s | 2.15 / 0.24 / 0.004 / 0.69 | 0 / 0.25 / 0.25 / 0.87 | same as before | 6.55 / 1.09 / 0.015 / 1.57 |
+| DF16 / DF17 / DF18 / DF20 per decoded aircraft per s | 0.076 / 1.05 / 0.026 / 0.002 | 0 / 3.41 / 0 / 0 | same as before | 0.243 / 3.65 / 0.050 / 0.014 |
+| DF0 / DF4 / DF5 / DF11 / DF16 / DF18 per DF17 (reception mostly cancels) | 2.06 / 0.23 / 0.004 / 0.66 / 0.073 / 0.025 | 0 / 0.07 / 0.07 / 0.26 / 0 / 0 | same as before | 1.79 / 0.30 / 0.004 / 0.43 / 0.067 / 0.014 |
+| Mode A/C clean replies/s | 234 | 0 | 290 | 240 |
+| Mode A/C framing pairs/s (adsb-demod) | 9,085 | 1,025 | 6,365 | 8,954 |
+| Mode S preambles/s (adsb-demod) | 15,117 | 4,923 | 12,783 | 21,552 |
+| Decoded SNR p10 / p50 / p90 dB | 12.1 / 20.7 / 31.3 | 17.7 / 22.4 / 30.0 | 17.2 / 21.8 / 29.7 | 16.4 / 21.5 / 31.0 |
+| Carrier: main group sd, share > group + 30 kHz, tail median | 19.8 kHz, 0.31, +106 kHz | 106 kHz, 0.38 (and 0.38 below) | 17.2 kHz, 0.30, +95 kHz | 13.8 kHz, 0.28, +102 kHz |
+| Mode S frames overlapping another decoded frame | 0.4% | 0.8% | 0.8% | 2.1% |
+| adsb-demod gated share | 0.146 | 0.027 | 0.096 | 0.125 |
+| Samples > noise + 6 / 10 / 20 dB | 0.127 / 0.060 / 0.013 | 0.072 / 0.050 / 0.027 | 0.129 / 0.066 / 0.025 | 0.193 / 0.129 / 0.056 |
+| 5 µs blocks > noise + 3 dB (weak energy) | 0.218 | 0.082 | 0.279 | 0.356 |
+| Pulse amplitude sd / white phase / wandering aircraft | 0.061 / 0.058 / 0.29 | 0.013 / 0.007 / 0 | 0.062 / 0.067 / 0.30 | (pulse model unchanged) |
+| Pulse fit residual (shape mismatch) | −13.4 dB | −29.7 dB | −27.3 dB | |
 
 The Dec 14 captures (higher gain: noise −33.7 dBFS) had 3,300–4,400 framing
 pairs/s, 239–261 clean Mode A/C replies/s, 0.13–0.14 weak-energy blocks and
@@ -287,13 +290,72 @@ garbled, 15,000 Mode S preambles/s for 420 decoded frames, and 22% of 5 µs
 blocks 3 dB over the noise, which the default scene lacks entirely. The fruit
 mix above was tuned by hand on 15 s scenes; it matches the preamble rate and
 the 6 and 10 dB occupancy, falls short on framing pairs (−30%) and gate
-occupancy, and overshoots the weak-energy blocks. Still open: the traffic mix
-(the generator has no DF0, DF16 or DF18 and too much DF5 and DF17 per aircraft;
-DF0 is the most common real format), the weak end of the decoded SNR
-distribution, and the receiver's pulse shape.
+occupancy, and overshoots the weak-energy blocks. With the traffic mix the
+format ratios match (per DF17: DF0 1.8 vs 2.1, DF5 and DF16 equal; DF11 is
+lower, 0.43 vs 0.66, see below), but the decoded rates per aircraft are 2-3x
+the real ones and the scene decodes 4x as many frames: the synthetic scene
+decodes ~65% of the DF17s an average aircraft sends, the real channel ~19%
+(1.05 of ~5.6 per s). That is reception, not the mix: a probe with
+`--noise-figure 15 --max-range 200` (15 s) brought DF17 per aircraft to 1.9 and
+DF0 to 4.0 (real 1.26 and 2.42 over the same 15 s). Still open: the weak end of
+the decoded SNR distribution (which aircraft are heard how well, and so the
+decoded frame rate), and the receiver's pulse shape. The fruit rates above
+were tuned without the mix; with it, preambles and occupancy overshoot (lower
+`--modes-fruit` when using both).
+
+**Traffic mix** (`--traffic-mix real` in `adsb-synth` and `adsb-iqsynth`;
+`--mix NAME=VALUE` changes one rate; off by default, and then nothing is drawn
+and the output is unchanged; the SigMF metadata records it as
+`adsb:traffic_mix`). Rates are per aircraft at the transmitter. Measured
+received rates, per aircraft over its own time in the window (aircraft present
+at least half of it), split by how well the aircraft is heard:
+
+| Received per aircraft per s | Nov 30, strong (3) | Dec 14 rx1, strong (4) | Nov 30, top quarter (23) | Model (transmit) |
+|---|---|---|---|---|
+| DF17 airborne position / velocity | 1.72 / 1.70 | 1.66 / 1.67 | 1.17 / 1.11 | 2 / 2 (0.4-0.6 s) |
+| DF17 ident / TC 28 / TC 29 / TC 31 | 0.17 / 0.18 / 0.66 / 0.35 | 0.16 / 0.18 / 0.67 / 0.32 | 0.12 / 0.14 / 0.45 / 0.22 | 0.2 / 0.2 / 0.8 / 0.4 |
+| DF0 (ACAS short reply) | 19.1 | 20.1 | 7.0 | 10 (fleet mean, spread) |
+| DF16 (ACAS long reply) | 0.68 | 0.48 | 0.27 | 0.4 (spread as DF0) |
+| DF4 / DF5 | 1.42 / 0.019 | 1.45 / 0.023 | 0.86 / 0.015 | 1.5 / 0.02 |
+| DF20 / DF21 | 0.028 / 0 | 0 / 0 | 0.016 / 0 | 0.02 / 0.002 |
+| DF11 II 0 / other II | 1.33 / 0.36 | 1.31 / 0.80 | 0.95 / 0.93 | 1 + 0.5 / 0.6 |
+
+"Strong" = at least 1.6 airborne positions per s decoded (≥ 80% of the 2 per s
+sent); 120 s of each capture through `adsb-demod` (main defaults). Their DF17
+rates are 85% of the DO-260B cadences (2, 2, 0.2, 0.2, 0.8, 0.4 per s), so the
+model's DO-260B cadences are the strong rates / 0.85. DF0 and DF16 replies
+answer ACAS interrogations from nearby aircraft, so their rate depends on the
+traffic around each aircraft: per aircraft (≥ 1 DF17 decoded per s) the DF0 /
+DF17 ratio has mean 1.9 (Nov 30), 2.9 (Dec 14 rx1) and 1.8 (dump1090-fa log,
+evening hour of Nov 19), 0.24 at 23:36 (few aircraft about), and spreads from
+~0 to 4x the mean between aircraft. The model takes the evening mean (1.8 x
+5.6 squitters per s ≈ 10 per s) and draws a per-aircraft multiplier from the
+pooled deciles of that ratio (106 aircraft; 0, 0.05, 0.17, 0.27, 0.48, 0.75,
+1.05, 1.37, 1.64, 2.23, top capped at 4; mean 1). The strong aircraft (close
+to the receiver, in the busiest airspace) receive 2x the mean. DF4 / DF5 /
+DF16 / DF20 per DF17 agree across the three recordings (0.22-0.28, 0.002-0.004,
+0.06-0.07, 0.002-0.008). Content: DF0 CC = 1 on 99%; RI 3 on 77%, 2 on 12%, 0
+on 3% and an airspeed class (8-14, acquisition replies) on 7%, so the model
+gives each aircraft RI 3 / 2 / 0 (0.84 / 0.13 / 0.03) and 7% of replies the
+airspeed class; SL follows altitude (TCAS II levels 2-7); the MV of 99.6% of
+DF16 replies is an airborne position (TC 11: the hybrid-surveillance read of
+register 0,5), which the model copies from the last position squitter; DF20 MB
+is BDS 1,0 (~45%), BDS 2,0 (~25%) or empty. ADS-R (DF18 CF 6): 7 of 94
+addresses on Nov 30 (2.4 frames/s), 6 of 146 in the dump1090-fa log (3.2/s),
+almost none on Dec 14 rx1 (rx2 heard 14: antenna-dependent); model 4% of
+aircraft, position and velocity ~1 Hz. DF11 is the one format the mix does
+not reproduce per DF17 (0.43 vs 0.66 on all aircraft): the 56-bit replies of
+weak aircraft decode more often than their 112-bit squitters, which the
+strong-aircraft rates do not see. Assumed, not measured: ground aircraft get
+0.2x the ACAS rate (`ground-acas`), ADS-R is transmitted from the aircraft's
+position (really a ground station's), DF5/DF21/DF20 content beyond the
+fields above. With the mix the engine sees many identical DF0 replies (same
+altitude): `adsb-replay` counts them as duplicates (13,882 of 1.14 M frames
+for 300 aircraft over 300 s); a real reply repeats its bytes the same way while the altitude holds.
 
 ```bash
 python3 scripts/iq-calib.py REAL.sc16@sc16q11 /tmp/scene.sigmf-data --seconds 30   # side by side
+build/release/tools/adsb-iqsynth -o /tmp/mix --traffic-mix real --mix df0=8 ...       # realistic message mix
 ```
 
 Open model extensions include aircraft attitude, antenna diversity, measured patterns by airframe, terrain reflections, intra-message frequency chirp, and the RTL-SDR's filter shape. The [MATLAB comparison](../bench/matlab/README.md) runs the MathWorks example on the same synthetic IQ and scores DF17 against SigMF truth.

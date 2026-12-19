@@ -49,6 +49,12 @@ namespace {
                "  --ground F            share of aircraft on the ground (default 0.06)\n"
                "  --surveillance HZ     DF4/DF5 replies per aircraft per second (default 0.3)\n"
                "  --no-df11             no DF11 acquisition squitters\n"
+               "  --traffic-mix M       legacy (default) or real: message mix measured on real channels\n"
+               "                        (DF0/16 ACAS replies, DF4/5/20/21, DF11 replies, DF17 TC 28/29/31,\n"
+               "                        ADS-R DF18; replaces --surveillance); see core/README\n"
+               "  --mix NAME=VALUE      one rate of the real mix (repeatable): df0, df16, df4, df5, df20,\n"
+               "                        df21, df11-reply, df11-iid (per aircraft per s), radars (1-15),\n"
+               "                        adsr (share), acas-spread (0/1), ground-acas\n"
                "sampling:\n"
                "  --format F            cu8 (RTL-SDR, readsb UC8), cs8, cs16 (readsb SC16), cf32 (default cu8)\n"
                "  --rate HZ             sample rate (default 2.4e6)\n"
@@ -263,7 +269,7 @@ int main(int argc, char** argv) {
   syn.keep_transmissions = true;
   adsb::sim::IqConfig cfg;
   std::string base, data_path, meta_path, terrain_path, scenario_path, generated_option;
-  bool no_meta = false, iq_seed_set = false;
+  bool no_meta = false, iq_seed_set = false, mix_set = false;
   unsigned threads = std::clamp(std::thread::hardware_concurrency(), 1u, 64u);
 
   for (int i = 1; i < argc; ++i) {
@@ -273,7 +279,8 @@ int main(int argc, char** argv) {
       return argv[++i];
     };
     if (a == "--aircraft" || a == "--max-range" || a == "--ground" || a == "--surveillance" || a == "--no-df11" ||
-        a == "--tx-offset-sd" || a == "--tx-drift-sd" || a == "--tx-power" || a == "--tx-offset-tail") {
+        a == "--tx-offset-sd" || a == "--tx-drift-sd" || a == "--tx-power" || a == "--tx-offset-tail" ||
+        a == "--traffic-mix" || a == "--mix") {
       generated_option = a;
     }
     if (a == "-h" || a == "--help") usage(0);
@@ -303,6 +310,21 @@ int main(int argc, char** argv) {
     else if (a == "--ground") syn.ground_fraction = num(val(), a.c_str());
     else if (a == "--surveillance") syn.surveillance_rate_hz = num(val(), a.c_str());
     else if (a == "--no-df11") syn.df11_squitters = false;
+    else if (a == "--traffic-mix") {
+      const std::string m = val();
+      if (m != "real" && m != "legacy") {
+        std::fprintf(stderr, "adsb-iqsynth: --traffic-mix must be real or legacy\n");
+        return 1;
+      }
+      syn.mix.enabled = m == "real";
+    } else if (a == "--mix") {
+      std::string mix_why;
+      if (!adsb::sim::set_traffic_mix_option(syn.mix, val(), &mix_why)) {
+        std::fprintf(stderr, "adsb-iqsynth: --mix: %s\n", mix_why.c_str());
+        return 1;
+      }
+      mix_set = true;
+    }
     else if (a == "--format") {
       const auto f = adsb::sim::parse_iq_format(val());
       if (!f) {
@@ -429,7 +451,8 @@ int main(int argc, char** argv) {
       traffic_ok(syn.receiver_lat >= -89 && syn.receiver_lat <= 89 && syn.receiver_lon >= -180 &&
                      syn.receiver_lon <= 180,
                  "--receiver must be a latitude in [-89, 89] and a longitude in [-180, 180]") &&
-      traffic_ok(threads <= 64, "--threads must be at most 64");
+      traffic_ok(threads <= 64, "--threads must be at most 64") &&
+      traffic_ok(!mix_set || syn.mix.enabled, "--mix needs --traffic-mix real");
   if (!ok_traffic || !adsb::sim::validate_iq_config(cfg, &why)) {
     std::fprintf(stderr, "adsb-iqsynth: %s\n", why.c_str());
     return 1;

@@ -579,7 +579,7 @@ jobs:
       - name: Build
         run: |
           CXX=g++-14 cmake -S . -B build/iq -G Ninja -DCMAKE_BUILD_TYPE=Release -DADSB_WERROR=ON -DADSB_BUILD_TESTS=OFF -DADSB_RTLSDR=ON
-          cmake --build build/iq --target adsb-iqsynth adsb-demod adsb-live adsb-feed-cli adsb-carrier adsb-replay
+          cmake --build build/iq --target adsb-iqsynth adsb-demod adsb-live adsb-feed-cli adsb-carrier adsb-replay adsb-sic
       # Determinism and formats, then readsb decodes cu8 and cs16 files
       # (clean 15-30 dB messages >= 97%, timestamps within one sample),
       # impairments, multipath echoes, and the gain trade-off.
@@ -605,6 +605,11 @@ jobs:
       # stall, SIGTERM; --iq rtlsdr:0 with no dongle fails cleanly).
       - name: IQ into the live pipeline
         run: scripts/check-iq-live.sh build/iq
+      # Offline interference cancellation (adsb-sic): control identical to
+      # adsb-demod, added messages against the truth with no false DF17,
+      # replies planted under decoded ones, Mode A/C donors, option checks.
+      - name: Interference cancellation
+        run: scripts/check-sic.sh build/iq
       # Sample-to-wire script end to end on a short synthetic scene: catches
       # adsb-live / adsb-feed-cli report changes its parser depends on.
       - name: IQ latency script

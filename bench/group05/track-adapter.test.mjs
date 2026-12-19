@@ -81,3 +81,25 @@ test('withhold invalid positions and retain missing kinematics as null', () => {
   assert.equal(convert({...aircraft, lat: NaN}, u), null);
   assert.equal(convert({...aircraft, lon: 181}, u), null);
 });
+
+test('map PostgreSQL positions with UTC precision and their original altitude reference', () => {
+  const row = {hex: '00BEEF', callsign: 'TEST123', lat: 41.9, lon: -87.6,
+    altitude: 4500, gnss: true, surface: false, eventNs: '1797357600123456000', category: 'A3'};
+  const fromPostgres = window.group05Tracks.fromPostgres;
+  const a = fromPostgres(row);
+  assert.equal(a.hex, '00BEEF');
+  assert.equal(a.label, 'TEST123');
+  assert.equal(a.eventNs, row.eventNs);
+  assert.equal(a.alt_baro, 4500);
+  assert.equal(a.altitudeReference, 'gnss');
+  assert.equal(a.emitterClass, 'Large (ADS-B)');
+  assert.equal(a.gs, null);
+  assert.equal(a.track, null);
+  assert.equal(fromPostgres({...row, gnss: false}).altitudeReference, 'barometric');
+  assert.equal(fromPostgres({...row, altitude: null}), null);
+  const surface = fromPostgres({...row, surface: true, altitude: null, gnss: null});
+  assert.equal(surface.alt_baro, 0);
+  assert.equal(surface.altitudeReference, null);
+  assert.equal(surface.surfacePosition, true);
+  assert.equal(fromPostgres({...row, lon: 181}), null);
+});

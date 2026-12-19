@@ -12,36 +12,94 @@
     0xA7: 'Rotary Wing',
   };
 
-  function toGroup05(a, wire) {
-    if (!wire || !/^[0-9A-F]{6,8}$/.test(a.hex)) return null;
+  function positionedTrack(a, metadata) {
+    if (!/^[0-9A-F]{6,8}$/.test(a.hex)) return null;
     const lat = number(a.lat, -90, 90);
     const lon = number(a.lon, -180, 180);
     const altitude = number(a.altitude, -2000, 150000);
     if (lat === null || lon === null || (altitude === null && !a.on_ground)) return null;
+    const callsign = typeof a.flight === 'string' && /^[A-Z0-9 ]{1,8}$/.test(a.flight) ? a.flight : null;
+    return {
+      ...a, ...metadata, flight: callsign, label: callsign ?? a.hex, lat, lon,
+      icaoType: metadata.nonIcao ? undefined : window.group05Types?.[a.hex],
+      emitterClass: emitterClasses[metadata.emitterCategory] ?? 'Unknown',
+      // Group 05 calls its plotting height alt_baro and converts feet to metres.
+      alt_baro: altitude ?? 0,
+    };
+  }
+
+  function toGroup05(a, wire) {
+    if (!wire) return null;
     const v = new DataView(wire.buffer, wire.byteOffset, wire.byteLength);
     const gs = v.getUint16(36, true);
     const track = v.getUint16(38, true);
     const heading = v.getUint16(64, true);
-    const callsign = typeof a.flight === 'string' && /^[A-Z0-9 ]{1,8}$/.test(a.flight) ? a.flight : null;
     let observation;
     if (wire.length > 74 && wire[72] === 70 && wire[73] === 49) {
       try { observation = JSON.parse(new TextDecoder().decode(wire.subarray(74))); } catch { /* old or incomplete extension */ }
     }
-    return {
+    return positionedTrack(a, {
       observation, surfacePosition: Boolean(wire[54] & 8),
-      ...a, flight: callsign, label: callsign ?? a.hex, lat, lon,
-      icaoType: (wire[54] & 4) === 0 ? window.group05Types?.[a.hex] : undefined,
-      emitterCategory: wire[52] || null,
-      emitterClass: emitterClasses[wire[52]] ?? 'Unknown',
-      // The upstream renderer names its plotting height alt_baro and converts feet to metres.
-      alt_baro: altitude ?? 0, altitudeReference: wire[54] & 1 ? 'gnss' : 'barometric',
+      nonIcao: Boolean(wire[54] & 4), emitterCategory: wire[52] || null,
+      altitudeReference: wire[54] & 1 ? 'gnss' : 'barometric',
       gs: gs === 65535 ? null : gs / 10,
       track: track >= 36000 ? null : track / 100,
       heading: heading >= 36000 ? null : heading / 100,
       baro_rate: number(a.vertical_rate, -32767, 32767),
       eventNs: v.getBigUint64(8, true).toString(),
       eventMask: v.getUint16(2, true),
+    });
+  }
+
+  function fromPostgres(row) {
+    return positionedTrack({
+      hex: row.hex, flight: row.callsign, lat: row.lat, lon: row.lon,
+      altitude: row.altitude, on_ground: row.surface,
+    }, {
+      nonIcao: row.nonIcao, emitterCategory: Number.parseInt(row.category, 16) || null,
+      surfacePosition: row.surface, altitudeReference: row.surface ? null : row.gnss ? 'gnss' : 'barometric',
+      eventNs: row.eventNs, gs: null, track: null, heading: null, baro_rate: null,
+    });
+  }
+
+  function pollPostgres(renderer, status) {
+    const abort = new AbortController();
+    let timer;
+    let last = {};
+    const utc = value => value ? new Date(value).toISOString() : '—';
+    const updateStatus = (connection, freshness) => {
+      status.textContent = 'PostgreSQL · ' + connection +
+        ' · Last successful check ' + utc(last.checkedAt) +
+        ' · Latest committed batch loaded ' + utc(last.latestBatch) + ' · ' + freshness;
     };
+    updateStatus('Connecting…', 'Waiting for positions');
+
+    async function poll() {
+      try {
+        const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(4500)]);
+        const response = await fetch('/api/group05/postgres', {signal, cache: 'no-store'});
+        const data = await response.json();
+        if (abort.signal.aborted) return;
+        if (!response.ok) {
+          if (data.checkedAt) last = data;
+          throw new Error('Database unavailable');
+        }
+        last = data;
+        const tracks = data.tracks.map(fromPostgres).filter(Boolean);
+        renderer(tracks);
+        const age = (Date.parse(data.checkedAt) - Date.parse(data.latestPosition)) / 1000;
+        updateStatus('Connected', tracks.length ? 'Newest position ' + age.toFixed(1) + ' s old' : 'No fresh positions');
+      } catch {
+        if (abort.signal.aborted) return;
+        renderer([]);
+        updateStatus('Unavailable', 'Waiting to reconnect');
+      } finally {
+        if (!abort.signal.aborted) timer = setTimeout(poll, 1000);
+      }
+    }
+
+    poll();
+    return {stop() { abort.abort(); clearTimeout(timer); }};
   }
 
   function closestApproach(r, v, horizon) {
@@ -74,7 +132,10 @@
   }
 
   function connect(renderer, focusReplay) {
-    const recorded = new URLSearchParams(location.search).get('replay') === '1';
+    const params = new URLSearchParams(location.search);
+    const recorded = params.get('replay') === '1';
+    const source = document.getElementById('group05-aircraft-source');
+    if (source) source.value = !recorded && params.get('source') === 'postgres' ? 'postgres' : 'feed';
     const status = document.getElementById('group05-feed-status');
     let link;
     let generation = 0;
@@ -83,6 +144,11 @@
       link?.stop();
       renderer([]);
       const replay = Boolean(replayUrl);
+      if (source) source.disabled = replay || recorded;
+      if (!replay && !recorded && source?.value === 'postgres') {
+        link = pollPostgres(renderer, status);
+        return;
+      }
       let sawPosition = false;
       let ended = false;
       status.textContent = replay ? 'Connecting to replay…' : 'Connecting to track feed…';
@@ -108,7 +174,7 @@
           }
           if (replay) status.textContent = ended ? (sawPosition ? 'Replay complete' : 'Replay complete · no decoded aircraft positions') :
             ok ? 'Recorded ADS-B replay' : 'Replay · ' + message;
-          else status.textContent = recorded && ok ? 'Recorded ADS-B replay' : message;
+          else status.textContent = (recorded ? 'Recorded ADS-B replay · ' : 'Track feed · ') + message;
           if (!ok && (message === 'Gateway disconnected' || message === 'Recovering feed...')) renderer([]);
         },
         onUnavailable() {
@@ -118,9 +184,10 @@
         },
       });
     };
+    source?.addEventListener('change', switchFeed);
     switchFeed();
     return link;
   }
 
-  window.group05Tracks = {connect, useReplay, toGroup05, closestApproach, demoTraffic};
+  window.group05Tracks = {connect, useReplay, toGroup05, fromPostgres, closestApproach, demoTraffic};
 })();

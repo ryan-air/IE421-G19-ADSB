@@ -73,6 +73,13 @@ Beast capture, receiver IQ, SigMF pair, or ZIP/tar archive and click **Replay fi
 feed and holds the last frame. Preset beamforming passes, imported captures and completed runs share the playback controls. Use **Pause** or **Play**, drag the recording slider to seek, or check **Loop** to repeat. **Playback speed** ranges from 0.25× to 8× and carries through pause, seek, and loop. Seeking rebuilds the aircraft state up to the selected time and keeps the RF and beam overlays on the recording clock. Click **Return to usual feed** to restore the
 dashboard’s configured gateway. [Experiment walkthrough](../iq-gui/USER_GUIDE.md#open-the-workbench-in-group-05)
 
+The dashboard keeps its copy of the selected recording in
+`$TMPDIR/spring-dashboard-<uid>/` until **Return to usual feed**, another
+replay, or dashboard exit (including Ctrl-C and SIGTERM). Copies left by a
+dashboard that was killed are removed when the next one starts. A seek replays
+everything before the target at full speed (about 3–9 MB of recording per
+second on a laptop), so a late seek in a long recording takes correspondingly longer.
+
 Use `--with-workbench` only when making a portable copy of the dashboard and
 its built tools for the same OS and CPU. Use `--without-workbench` for a
 dashboard-only stage.

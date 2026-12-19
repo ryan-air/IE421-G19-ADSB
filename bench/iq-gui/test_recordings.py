@@ -10,7 +10,7 @@ from threading import Event, Thread
 from unittest.mock import patch
 
 from recordings import receiver_position, validate_pair
-from server import App, MAX_IQ_BYTES
+from server import App, Handler, MAX_IQ_BYTES
 
 INFO = {"core:datatype": "ci16_le", "core:sample_rate": 2400000}
 FRAME = {"core:sample_start": 0, "core:sample_count": 288, "core:label": "DF17",
@@ -37,6 +37,25 @@ class RecordingTest(unittest.TestCase):
             (run / "rx2.adsbrec").touch()
             self.assertEqual(app.prepared_run(run_id)["channels"], ["A", "B"])
             self.assertIsNone(app.prepared_run("../" + run_id))
+
+    def test_prepared_list_is_empty_before_the_output_directory_exists(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            handler = object.__new__(Handler)
+            handler.app = App(root, root / "runs", readsb=None)
+            handler.path = "/api/prepared-recordings"
+            handler.local = lambda: True
+            answers = []
+            handler.respond = lambda value, status=200: answers.append((value, status))
+            handler.do_GET()
+            self.assertEqual(answers, [([], 200)])
+            run = root / "runs" / "0123456789abcdef"
+            run.mkdir(parents=True)
+            (run / "prepared.json").write_text(json.dumps(dict(label="One", channels=["A"])))
+            for name in ("scenario.adsbrec", "beam.json"):
+                (run / name).touch()
+            handler.do_GET()
+            self.assertEqual([run["id"] for run in answers[-1][0]], ["0123456789abcdef"])
 
     def test_packet_and_fleet(self):
         for datatype, width in (("cu8", 2), ("ci8", 2), ("ci16_le", 4), ("cf32_le", 8)):

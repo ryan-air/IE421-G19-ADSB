@@ -286,6 +286,15 @@ class App:
         self.runs = {}
         self.lock = Lock()
 
+    def prepared_runs(self):
+        # The output directory appears with the first run; until then nothing is prepared.
+        try:
+            names = [path.name for path in self.output.iterdir() if path.is_dir()]
+        except FileNotFoundError:
+            names = []
+        runs = (self.prepared_run(name) for name in names)
+        return sorted((run for run in runs if run), key=lambda run: (run["label"], run["id"]))
+
     def prepared_run(self, run_id):
         if not re.fullmatch(r"[0-9a-f]{16}", run_id):
             return None
@@ -688,8 +697,7 @@ class Handler(BaseHTTPRequestHandler):
             origins = (self.app.dashboard_origin or "").split()
             return self.respond({"origin": origins[0] if origins else None})
         if path == "/api/prepared-recordings":
-            runs = [self.app.prepared_run(path.name) for path in self.app.output.iterdir() if path.is_dir()]
-            return self.respond(sorted((run for run in runs if run), key=lambda run: (run["label"], run["id"])))
+            return self.respond(self.app.prepared_runs())
         if path == "/api/schema":
             return self.respond({"maxIQ": MAX_IQ_BYTES, "maxMeta": MAX_META_BYTES,
                                  "dashboardOrigin": (self.app.dashboard_origin or "").split(" ")[0],

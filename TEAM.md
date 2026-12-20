@@ -10,7 +10,7 @@ IE 421 **Group 09**. Our primary goal is to find and validate more aircraft sign
 | Single-channel capture | The C++ receiver matched 95.82% of readsb's frames and 98.42% of DF17 overall on the November 30 recording. The [MATLAB comparison](bench/matlab/README.md) distinguishes front-end losses, timing, and repair. [Capture results](REPRODUCING.md#november-30-real-iq-results) |
 | Paired receivers | Ryan and Philip's frame union and aligned magnitude diversity have capture results. Aniket's offline timing calibration, coherent phase scan, and two-element angular projection have synthetic validation. The [December 14 helicopter replay](bench/coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows) added 62 broadcasts. Absolute bearing still needs independent calibration. [Paired replay](REPRODUCING.md#december-8-paired-capture) · [Coherent study](bench/coherent/README.md) |
 | Track-aided recovery | Bounded weak-bit repair exists and wider track-aided repair is experimental. Track motion and independently corroborated candidates are evaluated separately. [Position and repair study](core/bench/POSITION_PRIOR.md) |
-| Skyline and demo UI | Aniket connected the original Spring 2025 Group 05 GUI to decoded IQ replay and the paced IQ track feed. The [December 14 camera fit](README.md#a-missing-helicopter-report-over-chicago) uses three other aircraft to check a possible N4174L sighting. Independent visual identification remains open. [Group 09 dashboard](bench/group05/README.md) |
+| Skyline and demo UI | Aniket connected the original Spring 2025 Group 05 GUI to decoded IQ replay and the paced IQ track feed. The [December 14 camera fit](bench/coherent/SKYLINE.md) uses three other aircraft to check a possible N4174L sighting. Independent visual identification remains open. [Group 09 dashboard](bench/group05/README.md) |
 | Feed infrastructure | The tested feed, replay, gateway and historical latency benchmarks support reproducible track delivery. [Gateway](gateway/README.md) · [Historical benchmark](bench/results/legacy-baseline/README.md) |
 
 ## Roles
@@ -44,10 +44,11 @@ Start with [core RF tools](core/README.md#synthetic-iq-workstream-a-readme_updat
   and site RF ray trace alongside receiver and channel counts and identities,
   SNR, carrier frequency estimates and standard deviation for the displayed
   aircraft. [Demo measurements](REPRODUCING.md#rf-evidence-for-the-skyline-demo)
-- Maintain the [report](REPORT.md) and reproduction notes. Explore U55C vision acceleration once a labeled detector baseline exists.
+- Maintain the [final report](README.md), [engineering notes](REPORT.md) and [reproduction guide](REPRODUCING.md). Explore U55C vision acceleration once a labeled detector baseline exists.
 
 ### Shared
 
+- Write your [individual contribution](README.md#team-contributions) in your own words. Link one technical decision to the code, test or measurement that supports it.
 - Record evidence and assumptions in the [research tracker](PROFESSOR_FEEDBACK.md).
 - Keep raw recordings and private access links out of Git. Record session, checksum, window, and clock/source metadata needed for reproducibility.
 - Report valid transmissions and distinct aircraft, alongside false or unresolved additions. Distinguish synthetic truth, real-capture corroboration, and provisional video alignment.

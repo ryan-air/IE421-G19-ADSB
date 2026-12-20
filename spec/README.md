@@ -5,6 +5,12 @@ This folder holds a TLA+ model of the gap-detection and recovery protocol for th
 for small constants. See the [GenMC checks](memory-model/README.md) for the
 two lock-free rings.
 
+The [C++ subscriber](../core/src/feed/subscriber.cpp) and
+[gateway subscriber](../gateway/src/feed.mjs) implement the recovery rules.
+The [deterministic simulator](../core/include/adsb/feed/dst.hpp) exercises
+the C++ implementation with actual message bytes, multiple clients and
+publisher restarts. TLC checks the bounded protocol model below.
+
 | File | Purpose |
 |---|---|
 | `FeedRecovery.tla` | The spec: publisher, lossy network, retransmit server, snapshot server, subscriber, and the properties |
@@ -54,11 +60,13 @@ two lock-free rings.
 - **Ring overwrite.** The server's ring is the window `pubNext-K..pubNext-1`, not an array
   that gets overwritten.
 
-## Constants (all three configs use the same values)
+## Constants
 
 `N = 5`, `K = 2`, `MaxBatch = 2`, `MaxLoss = 3`, `MaxDup = 2`.
 
-With `K = 2 < N`, gaps older than the ring are reachable, so the snapshot path is exercised.
+All three configurations share these bounds. With `K = 2 < N`, a gap can
+outlive the retransmit ring. Only [MC_NoSnapshot.cfg](MC_NoSnapshot.cfg)
+sets `EnableSnapshot = FALSE`.
 
 ## Properties
 
@@ -74,10 +82,15 @@ Safety invariants, checked in every reachable state:
 | `BufferAhead` | Every buffered seq is strictly greater than `expected` |
 | `KnownSound` | The subscriber never learns of a seq that was not published |
 
-Liveness properties:
+The [main configuration](MC.cfg) checks both liveness properties against
+`FinalState`, the complete sequence of IDs from 1 through `N`.
 
-- `EventuallyCaughtUp == <>(applied = <<1, ..., N>>)`
-- `CaughtUpForever == <>[](applied = <<1, ..., N>>)`
+- `EventuallyCaughtUp` requires the subscriber to reach `FinalState` at least once.
+- `CaughtUpForever` requires it to reach `FinalState` and stay there.
+
+The broken variant checks the safety invariants and `EventuallyCaughtUp`.
+[MC_Reach.cfg](MC_Reach.cfg) checks only `NeverSnapshot`, which must fail
+when the subscriber enters snapshot mode.
 
 ## Fairness assumptions (and why)
 
@@ -109,12 +122,15 @@ slower.
 
 ## How to run
 
+From the repository root, use Java 11+, Bash, curl and either `sha256sum`
+or `shasum`.
+
 ```sh
-spec/run-tlc.sh        # needs Java 11+ and curl; works from any directory
+bash spec/run-tlc.sh
 ```
 
-[The script](run-tlc.sh) downloads the pinned `tla2tools.jar` v1.7.4 into
-`spec/.tools/` on first use. It verifies the file’s
+[The script](run-tlc.sh) downloads the pinned
+`spec/.tools/tla2tools-v1.7.4.jar` on first use. It verifies the file’s
 SHA-256 against
 `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`.
 

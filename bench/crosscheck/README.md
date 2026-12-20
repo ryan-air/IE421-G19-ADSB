@@ -1,25 +1,40 @@
 # Decoder cross-check against pyModeS
 
-Checks our Mode S / ADS-B decoder frame by frame against an independent one,
-[pyModeS](https://github.com/junzis/pyModeS) (the library Prof. Lariviere's
-`pymodesDecode.py` uses), on real traffic.
+This comparison feeds the same Mode S frames to our C++ decoder and
+[pyModeS](https://github.com/junzis/pyModeS), then compares the decoded
+fields and positions. Use the [raw IQ comparison](../../REPRODUCING.md#real-iq-demodulator-comparison)
+to measure which transmissions a receiver detected.
 
-This comparison starts from already-demodulated Beast frames and checks decoded fields. Use the [raw IQ comparison](../../REPRODUCING.md#real-iq-demodulator-comparison) to study which transmissions a receiver detected.
+## Run a comparison
+
+From the repository root, start with the [release build](../../REPRODUCING.md#presets).
+The example below uses a [saved two-helicopter replay](../coherent/dec14-helicopters-rx1.adsbrec).
+It runs without a private capture. The virtual environment keeps pyModeS
+separate from the project dependencies.
 
 ```bash
-# 1. our decoder, one JSON line per frame (core/tools/adsb_decode.cpp)
-core/build/release/tools/adsb-decode REC.adsbrec -o ours.jsonl
-
-# 2. pyModeS on the same frames, field by field (pyModeS is not a project
-#    dependency: install it in a virtual environment)
-python3 -m venv .venv && .venv/bin/pip install pyModeS==3.7.0
-.venv/bin/python bench/crosscheck/pymodes_compare.py ours.jsonl \
-    --surface-ref 41.878,-87.647 --json cmp.json > cmp.txt
+run=$(mktemp -d /tmp/adsb-crosscheck.XXXXXX)
+python3 -m venv "$run/venv"
+source "$run/venv/bin/activate"
+python -m pip install pyModeS==3.7.0
+core/build/release/tools/adsb-decode bench/coherent/dec14-helicopters-rx1.adsbrec -o "$run/ours.jsonl"
+python bench/crosscheck/pymodes_compare.py "$run/ours.jsonl" --json "$run/cmp.json"
 ```
 
-A real capture becomes an `.adsbrec` with `adsb-beast-import` (core/README).
-`core/scripts/check-decode.sh BUILD_DIR` runs the same comparison on
-synthetic traffic (skipped when pyModeS is not installed).
+On the **437 RX1 records** in this example, pyModeS 3.7.0 and the C++
+decoder agree on every field they both return. Both assign positions to
+175 airborne frames and pyModeS assigns positions to three more. The
+same-frame arithmetic check below reports at most 7 mm of disagreement.
+Aircraft location accuracy would require an independent position reference.
+
+For a different recording, [import a Beast capture](../../core/README.md#importing-a-beast-capture)
+and substitute its `.adsbrec` path. If it contains surface traffic, pass
+`--surface-ref LAT,LON` to the Python script with the receiver coordinates.
+
+With the virtual environment active, run
+`core/scripts/check-decode.sh core/build/release` to check synthetic
+traffic with and without single-bit repair. The script skips its pyModeS
+checks if the active Python environment lacks the package.
 
 ## What is compared
 
@@ -99,10 +114,16 @@ How it works:
    altitude (within 500 ft, 30 s) or Mode A code (60 s) agrees with the
    oracle, disagrees, or has no reference.
 
-A control prints how often *confirmed* altitude replies disagree with the
-oracle (with their own entries left out): on the December 14 capture 1
-to 2 in 24,000-67,000, so *alone & disagrees* is close to a count of false
-address-parity decodes.
+A control compares *confirmed* altitude replies against the oracle with
+their own entries left out. The default C++ decoder on December 14 gave
+one disagreement in 67,195 replies for RX1, two in 67,002 for RX2 and
+one in 24,148 for the RTL-SDR. Treat disagreements among unconfirmed
+replies as a warning about possible decoding errors.
+
+On this capture, RX1 and RX2 share the same Pluto+ clock. The RTL-SDR
+has its own clock. A confirmed RX1 frame may be supported only by RX2.
+For the separate test of additional beam decodes against the RTL-SDR,
+see [December 14 steering and checks](../coherent/DEC14.md#steering-and-checks).
 
 Limits: *alone* is not *false*. Receivers with different antennas, gains or
 positions hear different aircraft, and a low-gain receiver confirms few of

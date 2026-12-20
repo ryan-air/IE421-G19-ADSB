@@ -3,15 +3,22 @@
 This archived Node.js service writes simulated tracks to PostgreSQL.
 For Group 09’s signal experiments, use the [IQ Workbench](../bench/iq-gui/USER_GUIDE.md)
 or the [C++ generator](../core/README.md#synthetic-iq-workstream-a-readme_updatesmd-224).
-The current dashboard receives tracks through the gateway.
+The [current dashboard](../bench/group05/README.md#launch) receives tracks
+through the gateway or its [optional PostgreSQL source](../bench/group05/POSTGRES.md).
+Neither path reads this generator's tables.
 
 ## Run the archived generator
 
-Use a disposable database with the legacy `aircraft`, `aircraft_history` and
-`aircraft_sessions` tables. The [receiver schema](../ads-b-receiver/schema.sql)
-creates a separate set of tables for real traffic. The generator deletes old
-history and removes generated aircraft when they leave range or the service
-shuts down.
+**Use a disposable database.** Every five minutes the generator deletes
+**all** rows older than two hours from `aircraft_history`, including rows
+from other writers. It also deletes aircraft, history and session rows by
+hex address when aircraft leave range and on graceful shutdown.
+
+The service expects a PostgreSQL server with TLS and three pre-existing
+tables. The [write queries](index.js#L200-L246) require a unique `hex` key
+on both `aircraft` and `aircraft_sessions`, plus an `aircraft_history` table
+that accepts repeated addresses. The [receiver schema](../ads-b-receiver/schema.sql)
+creates a separate set of `*_real` tables. It does not provision this service.
 
 Set `DATABASE_URL` in your shell or in `data-generator/.env`. From the
 repository root, run

@@ -10,6 +10,8 @@ The two steps can run independently. Choose the path that matches your experimen
 | Generate IQ in the browser | [IQ Workbench user guide](../iq-gui/USER_GUIDE.md#enable-matlab) | Base MATLAB, Python and the C++ tools for decoding |
 | Generate IQ from MATLAB code | [Waveform generator](WAVEFORM_GENERATOR.md) | Base MATLAB for standalone generation |
 | Decode the same recording with two receivers | [First comparison](#first-comparison) | C++ tools, MATLAB, Communications Toolbox and the MathWorks example helpers for the stock receiver |
+| Test timing and payload recovery | [Study receiver profiles](RECEIVER_ANALYSIS.md#improved-receiver-profiles) | Base MATLAB and a 2.4 MS/s SigMF pair |
+| Explore how steering changes array response | [Beamforming Lab](../group05/README.md#beamforming-lab) | Open the staged dashboard or run `addpath('bench/matlab'); beamformingLab` from the project root in MATLAB |
 
 The workbench accepts an aircraft count or a schedule of individual replies.
 Its MATLAB generator models Doppler, reflections, Earth curvature, refraction and
@@ -24,10 +26,14 @@ uses this receiver to cross-check additional frames found by combining two
 aligned IQ channels before decoding.
 
 On the [December 14 helicopter passes](../coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows),
-MATLAB decoded all 62 additions on the same combined samples. One of the
-original 20 also decoded on an individual channel in MATLAB. The [RF statistics](../group05/README.md#full-pass-rf-statistics)
-show the per-channel SNR and carrier measurements. Independent visual
-identification and absolute bearing remain open.
+the [geometry check](../coherent/recover_geometry.py) used our
+[`preambleStudyReceiver`](preambleStudyReceiver.m) with sequence detection
+enabled and bit repair disabled. It compared exact DF17
+payloads within 20 ticks of the 12 MHz clock on 4,096-sample excerpts.
+Across both passes, MATLAB decoded all 62 full-pass additions on the same
+combined samples. One of the original 20 also decoded on RX2 in MATLAB.
+The [RF statistics](../group05/README.md#full-pass-rf-statistics) give the
+per-channel SNR and carrier measurements.
 
 MathWorks provides a [Communications Toolbox ADS-B receiver example](https://www.mathworks.com/help/comm/ug/airplane-tracking-using-ads-b-signals.html)
 and a [packet-based ADS-B transceiver example](https://www.mathworks.com/help/soc/ug/ADSB.html).
@@ -51,11 +57,12 @@ assert(numel(results) >= 7, 'Expected all seven ADS-B tests.');
 assertSuccess(results);
 ```
 
-[TestAdsb](TestAdsb.m) exposes the standalone functions to the MATLAB test
-runner. The first six checks exercise IQ generation and reception. The
+[TestAdsb](TestAdsb.m) exposes seven standalone functions to the MATLAB
+test runner. The first six exercise IQ generation and reception. The
 collision test also needs Optimization Toolbox and DSP System Toolbox.
-The [GitHub workflow](../../.github/workflows/analytics.yml) installs these
-on its MATLAB runner. The C++ and browser workflows work without MATLAB.
+The [GitHub workflow](../../.github/workflows/analytics.yml) installs both
+and Signal Processing Toolbox. For the separate steering check, run
+[`testBeamformingLab`](testBeamformingLab.m) after adding the same path.
 
 ### Check MATLAB waveforms with C++
 
@@ -269,9 +276,13 @@ No truth message was assigned a different CRC-passing payload. The weak
 scenarios put 92.2% of misses in the preamble/timing bucket. This still
 accounts for 361 of 421 misses among weak-scenario frames at 15 dB or higher.
 In multipath, 38.6% of misses had an on-time candidate rejected by the parser.
-For weak signals, the next experiment should instrument peak selection and
-preamble validation separately. For multipath, test alternate sampling
-phases on failed candidates and track unmatched output and late copies.
+The [follow-up experiments](RECEIVER_ANALYSIS.md#held-out-results) tested
+alternate sampling phases, sequence detection and address-checked repair.
+On weak seeds 424 and 425, the full profile recovered 964 of 6,721 replies
+versus 719 for the original study receiver. On multipath runs it recovered
+3,952 of 6,839 versus 3,510, with 37 unmatched outputs including 36 late
+copies. These tests ran our MATLAB-language receiver under GNU Octave 9.4.
+The stock MathWorks results above used MATLAB R2025b.
 
 ## Optional RF experiments
 

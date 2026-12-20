@@ -215,12 +215,15 @@ To replay traffic near the initial Chicago map view:
 3. Under **Dashboard replay**, click **Replay this run**. For a saved
    capture, use **Open a map capture**. Choose one file or select both
    SigMF files together. For archives containing several receivers or clips,
-   pick the recording you want, then click **Replay file on map**.
+   pick the recording you want. Choose **Replay file on map** for Beast
+   or ADSBREC and **Load map and RF analysis** for IQ or SigMF.
 4. Watch the dashboard play the recording in real time. It holds the last
    frame when playback ends. Click **Return to usual feed** to restore
    the dashboard’s configured gateway.
 
-The picker accepts up to 32 GiB per upload. It recognizes ADSBREC recordings,
+The picker accepts up to 32 GiB per upload. RF analysis also limits each
+IQ channel to 1 GiB. For larger inputs, [prepare the recording on disk](../coherent/RECORDINGS.md#open-a-large-local-capture-on-the-dashboard).
+The picker recognizes ADSBREC recordings,
 Beast frames, timestamped Box RX1/RX2 captures (SC16Q11 at 2.4 MS/s), and
 single-channel SigMF pairs. ZIP and tar archives can contain any of these.
 Gzip and bzip2 tar compression are detected from the file contents. For

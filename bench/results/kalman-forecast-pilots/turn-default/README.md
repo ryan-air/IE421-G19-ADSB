@@ -1,6 +1,14 @@
 # Turn-aware map forecast default evaluation
 
-The three-mode filter passed the short-horizon point-error checks on the two additional archived sessions. The observed turn-region coverage and the unavailable live feed leave the default decision open. The gateway accepts `--map-forecast shadow` for side-by-side timing and `--map-forecast turn-aware` for explicit one-to-six-second map API requests. The enriched endpoint defaults to 300-second cones. [Gateway usage](../../../../gateway/README.md#short-horizon-turn-aware-forecasts)
+The fixed three-mode filter reduced six-second point error on two additional
+archived sessions. Its uncertainty radius missed several higher-course-change
+cases, and no live traffic reached the test listeners during this study.
+
+The gateway still defaults to `--map-forecast constant-velocity` with
+300-second cones. Use `--map-forecast shadow` for side-by-side timing or
+`--map-forecast turn-aware` for explicit one-to-six-second map API requests.
+These results apply to the [gateway experiment](../../../../gateway/README.md#short-horizon-turn-aware-forecasts).
+The dashboard runs a separate [adaptive filter](../flight-observations.md).
 
 ## Port verification
 
@@ -17,8 +25,20 @@ The November 30 RX1 and December 8 RX1/RX2 clean Beast captures came from earlie
 | Pooled | 1,350 | 90.95 m | 71.22 m | 98.65% |
 | Higher recent course change, pooled | 54 | 172.89 m | 142.17 m | 90.20% |
 | Lower recent course change, pooled | 1,084 | 53.68 m | 47.60 m | 99.29% |
+| Unclassified course change, pooled | 212 | 633.83 m | 633.83 m | 97.14% |
 
-The hybrid met the proposed 10% p95 improvement target on both days for all six-second forecasts. The lower-course-change proxy stayed within the proposed 5% degradation limit and improved on both days. The candidate ran on 966 of the 1,350 pooled forecasts. December 8 coverage for higher recent course change was 18 of 23 candidate forecasts, or 78.26%. The radius covered 98.65% of candidate forecasts overall. A fresh set with more independently labeled turns is needed to tune and validate the displayed uncertainty. The saved table also includes 12- and 30-second exploratory scores. [Scores](held-out.csv)
+The hybrid met the proposed 10% p95 improvement target on both days. It
+used the candidate for 966 forecasts and the gateway fallback for 384.
+The recent course-change groups use the [same 0.8°/s threshold](../gateway-comparison/README.md)
+as the earlier study. Of the 212 cases without sufficient speed or velocity
+history to classify, only 70 used the candidate. Both methods had the same
+p95 in that group.
+
+The nominal 95% radius covered 98.65% of candidate forecasts overall. For
+higher course change on December 8 it covered 18 of 23, or 78.26%. A fresh
+set with more independently labeled turns is needed to tune and validate
+the displayed uncertainty. The [saved table](held-out.csv) also includes
+three-, 12- and 30-second scores.
 
 ## Gateway shadow run
 
@@ -28,20 +48,35 @@ The run produced 32 nonempty polls, peaked at 68 tracks, and evaluated 616 eligi
 
 ## Reproduce
 
-Run the deterministic synthetic parity check with `python3 core/bench/check_turn_forecast_port.py`. Python needs NumPy. The [archival forecast replay](../gateway-comparison/README.md) documents how to verify the field cases with local observations.
-
-Run from the repository root with Node 22 and the existing Release import, decoder and publisher executables. Allow temporary space for decoded recordings. Use locally retained clean Beast files with the filenames and hashes in the manifest. The recorded inputs are kept with the local study data. [SHA-256 manifest](inputs.sha256)
+From the repository root, run the synthetic parity check with Python 3.11+,
+NumPy and Node 22. It checks 56 centers and 56 covariances without recordings.
+The [archival forecast replay](../gateway-comparison/README.md#reproduce)
+documents verification of the 892 earlier forecasts.
 
 ```sh
-base=bench/results/kalman-forecast-pilots
-dir=/absolute/path/to/clean-beast-files
-manifest="$PWD/$base/turn-default/inputs.sha256"
-(cd "$dir" && shasum -a 256 -c "$manifest")
-for source in "$dir"/*.beast; do
-  core/build/release/tools/adsb-beast-import "$source" -o "$source.rec"
-  core/build/release/tools/adsb-decode "$source.rec" -o "$source.jsonl"
-done
-node core/bench/replay_turn_readiness.mjs "$dir"/*.jsonl
 python3 core/bench/check_turn_forecast_port.py
-python3 core/bench/check_turn_shadow.py "$dir/20261208_rx1-clean.beast.rec"
+```
+
+For the two additional sessions, build the [Release tools](../../../../REPRODUCING.md#presets)
+and use the three locally retained [Beast files](inputs.sha256).
+The following commands verify the inputs before decoding, then write a new
+directory under `build/` with intermediate files and both CSVs. Allow disk
+space for the decoded recordings. Timing varies between shadow runs.
+
+```sh
+(
+set -e
+dir=/absolute/path/to/clean-beast-files
+manifest="$PWD/bench/results/kalman-forecast-pilots/turn-default/inputs.sha256"
+(cd "$dir" && shasum -a 256 -c "$manifest")
+mkdir -p build
+out=$(mktemp -d build/turn-replay.XXXXXX)
+while read -r digest capture; do
+  core/build/release/tools/adsb-beast-import "$dir/$capture" -o "$out/$capture.rec"
+  core/build/release/tools/adsb-decode "$out/$capture.rec" -o "$out/$capture.jsonl"
+done < "$manifest"
+node core/bench/replay_turn_readiness.mjs "$out"/*.jsonl > "$out/held-out.csv"
+python3 core/bench/check_turn_shadow.py "$out/20261208_rx1-clean.beast.rec" > "$out/shadow.csv"
+echo "$out"
+)
 ```

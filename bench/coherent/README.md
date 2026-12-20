@@ -4,13 +4,22 @@ Group 09 measures how many distinct DF17 broadcasts a two-channel receiver
 recovers by combining samples. We compare the individual decodes, their
 union, magnitude combining and phase-steered beams.
 
-- [December 9 batch](DEC09_BATCH.md) measures channel coverage over 25 paired recordings.
-- [December 14 helicopter replay](DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows) adds 62 replies to the 745 decoded on either channel. MATLAB repeated the 62 decodes on the combined samples. One also decoded in MATLAB on an individual channel.
-- [Skyline alignment](../../README.md#a-missing-helicopter-report-over-chicago) compares the radio track with a candidate light in the camera recording. The identity remains provisional.
+| Study | What the counts measure |
+|---|---|
+| [December 9 batch](DEC09_BATCH.md) | Over 25 paired recordings RX1 decoded 482,471 clean DF17 replies. RX2 contributed another 127,890 to the two-channel union, for 610,361 distinct replies. |
+| [December 14 helicopter replay](DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows) | Across two helicopters in IQ seconds 24–288, the C++ decoder found 745 distinct replies on either channel. Combining the samples added 62 across the full pass, bringing the total to 807. |
+| [Skyline alignment](SKYLINE.md#camera-fit-and-candidate-checks) | A candidate light followed the projected N4174L track. The camera fit used three other aircraft. The identification remains provisional. |
+
+The helicopter replay combines 20 additions from 19 six-second windows
+with 42 from the 69 windows originally skipped. MATLAB reproduced all 62
+on the same combined IQ. It also decoded one of the original 20 on RX2
+alone. Excluding that reply consistently gives **61 additions**. The
+separate RTL-SDR matched six of the 42 geometry-based additions.
 
 Use the [dashboard](../group05/README.md#helicopter-demo-script) to replay
-saved results. The synthetic tests below use generated IQ and require no
-private recordings.
+all 62 recoveries or [recount them with Python](../../DEMO_EVIDENCE.md#how-the-helicopter-counts-were-checked).
+Both use saved results. The synthetic tests below use generated IQ and
+require no private recordings.
 
 ## Analyze a recording
 
@@ -167,14 +176,18 @@ checks on the same samples from independent RTL-SDR reception.
 
 ## Beamforming for the skyline demo
 
-Use the short real-clip procedure on a known-bearing calibration pass, then
-compare the individual channels, independent frame union, magnitude diversity
-and coherent beams on a separate evaluation pass. Retain receiver and channel
-IDs, per-channel and beam SNR, frequency estimates with their time window and
-spread, and corroboration for added decodes. A two-antenna phase result
-constrains the arriving direction. Use local 3D geometry for the separate RF
-ray trace and label paths as modeled unless the capture corroborates them.
-[Demo measurement plan](../../REPRODUCING.md#rf-evidence-for-the-skyline-demo)
+The [December 14 study](DEC14.md#steering-and-checks) used a
+[December 9 estimate of antenna geometry](RECORDINGS.md#which-lab-antenna-was-rx1)
+and recent single-channel fixes to predict the relative phase each second.
+Recovered messages never fed back into that prediction. Flipping the phase
+by 180° recovered 27 replies under the same strict rule, versus 42 with
+the predicted phase. Magnitude combining also recovered nine of those 42.
+The gains therefore include diversity from using two channels.
+
+For a new pass, keep the [RF measurements](TRACK_PASS.md#per-reply-rf-evidence)
+separate from the [camera clock and pose fit](SKYLINE.md#clock-comparison).
+The image can support a track association. It cannot verify the payload of a
+particular burst or establish a reflected RF path.
 
 ## Provenance
 

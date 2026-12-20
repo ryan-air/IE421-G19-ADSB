@@ -974,7 +974,7 @@ extends the [synthetic controls](bench/coherent/README.md) to recorded helicopte
 Compare the [full-pass RF statistics](bench/group05/README.md#full-pass-rf-statistics)
 with the [carrier study](#transponder-carrier-frequency-study-method) for
 the distinction between received frequency and corrected transmitter offset.
-The [camera fit](README.md#a-missing-helicopter-report-over-chicago) remains provisional.
+The [camera fit](bench/coherent/SKYLINE.md) remains provisional.
 
 ### Offline coherent diversity and angle of arrival
 

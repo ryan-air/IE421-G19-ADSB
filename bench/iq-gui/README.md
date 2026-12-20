@@ -2,12 +2,15 @@
 
 Use a browser to configure synthetic 1090 MHz traffic, generate an IQ recording,
 and compare decoded DF17 messages against the exact transmission truth. The
-workbench runs the repository's release tools on the same computer. The C++
-generator uses Python 3.9+ and the release tools. The MATLAB generator uses an
-optional local MATLAB installation. Anyone with the C++ tools can
-[import MATLAB-generated IQ](USER_GUIDE.md#import-a-recording) without MATLAB.
-Choose **Import IQ recording** under **IQ source**, select the matching
-`.sigmf-meta` and `.sigmf-data` files together, then click **Analyze recording**.
+Workbench runs locally with Python 3.9+ and the C++ tools. MATLAB is optional
+for waveform generation. Choose the workflow that matches your input.
+
+| Input | Where to start | What you can measure |
+|---|---|---|
+| Synthetic traffic | **IQ source → C++ generator** or **MATLAB generator** | Compare the decoded payloads and arrival times against the generator's transmission list. |
+| [Single-channel SigMF](USER_GUIDE.md#import-a-recording) | **IQ source → Import IQ recording** | Select the matching `.sigmf-meta` and `.sigmf-data` files together, then choose **Analyze recording**. Without transmission annotations you get decoded counts only. MATLAB-generated files work without MATLAB. |
+| [Raw IQ or SigMF from one or two channels](../coherent/RECORDINGS.md#import-a-recording-in-the-browser) | **Analyze IQ with beamforming** | Inspect per-reply SNR and carrier measurements. Two synchronized channels also support steered SNR estimates. |
+| [Beast or ADSBREC](#replay-in-the-dashboard) | **Dashboard replay → Open a map capture** in the embedded Workbench | Replay decoded frames on the map. RF measurements require the original IQ. |
 
 **[Launch and use the IQ Workbench](USER_GUIDE.md)** for a first-time build,
 a nine-message example, a guide to the scores, and a dashboard replay.
@@ -102,20 +105,28 @@ through `runAdsbScenarioSigmf` in base MATLAB. For observed-track RX1/RX2
 recordings, use the standalone paired MATLAB API and score the two SigMF
 recordings with the corridor scorer. [MATLAB generation](../matlab/WAVEFORM_GENERATOR.md)
 
-The scenario builder analyzes one channel per run. To compare synchronized
-channels, install NumPy in the server’s Python environment, build `adsb-decode`
-alongside the Workbench tools and use [Analyze IQ with beamforming](../coherent/RECORDINGS.md#import-a-recording-in-the-browser).
-Terrain and reflector controls supply modeled paths. The [recorded-pass lab](../group05/README.md#full-pass-rf-statistics)
-reports SNR and carrier estimates from the paired IQ. The [camera study](../../README.md#a-missing-helicopter-report-over-chicago)
-compares a projected aircraft track with the video.
+For RF analysis, install NumPy in the server’s Python environment and build
+`adsb-decode` alongside the Workbench tools. The [recording importer](http://127.0.0.1:8765/beam.html)
+measures replies decoded on either channel. The [recorded-pass lab](../group05/README.md#full-pass-rf-statistics)
+also shows saved experiments that searched for additional replies after
+combining channels. Terrain and reflector controls supply modeled paths.
 
 ## Replay in the dashboard
 
 The [normal dashboard launch](../group05/README.md#launch) starts the
 Workbench server. Open **IQ Workbench** from the dashboard and use
-**Dashboard replay** to play a completed run or open a saved recording, Beast capture, raw receiver IQ, SigMF pair, or capture archive.
-The separate replay feed takes over the map until you select **Return to
-usual feed**. [Chicago walkthrough](USER_GUIDE.md#open-the-workbench-in-the-dashboard)
+**Dashboard replay**. Choose **Replay this run** for a completed experiment
+or **Open a map capture** for a saved file. For ZIP or tar archives, select
+the member to replay.
+
+- Choose **Replay file on map** for Beast or ADSBREC.
+- Choose **Load map and RF analysis** for raw IQ or a SigMF pair. The
+  picker accepts up to 32 GiB per upload, with a separate 1 GiB IQ limit
+  per channel for RF analysis. For larger IQ files, [prepare a recording
+  from disk](../coherent/RECORDINGS.md#open-a-large-local-capture-on-the-dashboard).
+
+The replay feed takes over the map until you select **Return to usual feed**.
+[Chicago walkthrough](USER_GUIDE.md#open-the-workbench-in-the-dashboard)
 
 Choose **Busy airspace** for a fleet that broadcasts positions.
 The Workbench exports the baseline decoded Beast frames as

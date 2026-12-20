@@ -1,8 +1,13 @@
 # Historical Pipeline Benchmark Against Fall 2025
 
-Measures the Fall 2025 system as delivered (the "before") and the new pipeline end to end (the "after"), on the same synthetic traffic, frame by frame against ground truth (README_UPDATES.md §11.5). See the [historical results](../results/legacy-baseline/report.md) and [current signal-recovery measures](../../README_UPDATES.md#current-analytics-plan).
+The benchmark compares the Fall 2025 database and polling path with the C++
+publisher and WebSocket gateway on the same synthetic traffic. It measures
+delivery to probes and estimates the retired map's update time. It does not
+launch the [Group 09 dashboard](../group05/README.md#launch) or measure
+browser rendering. See the [historical findings](../results/legacy-baseline/README.md)
+and [current signal-recovery measures](../../README_UPDATES.md#current-analytics-plan).
 
-Run from the repository root with Docker Compose and about 2 GB of free disk.
+Run from the repository root with Git, Docker Compose and about 3 GB of free disk.
 The examples use separate output directories to preserve the published
 summaries in `bench/results/legacy-baseline/`.
 
@@ -15,8 +20,9 @@ RESULTS_DIR="$PWD/build/legacy-full" bench/legacy/run.sh
 ```
 
 Set `SCENARIOS="6000"` for the heavier load and check feeder lateness in
-the report. Set `KEEP_RAW=1` to retain logs in `bench/legacy/out/` until
-the next run.
+the report. Each run replaces `bench/legacy/out/` and
+`bench/legacy/fall2025/`. Set `KEEP_RAW=1` to retain the raw recordings,
+probe CSVs and decoder output in `out/` until the next run.
 
 ## What runs
 
@@ -25,7 +31,7 @@ adsb-synth → .adsbrec → feeder.py → Beast → readsb
                                               ↓ SBS-1 on port 30003
                                    adsb_streamer_optimized.py
                                               ↓
-Browser ← /api/aircraft ← ads/server.js ← Postgres
+API probe ← /api/aircraft ← ads/server.js ← Postgres
 ```
 
 | Piece | Stand-in for | Notes |
@@ -57,7 +63,7 @@ select a different revision explicitly.
 
 The Fall 2025 code is not modified. Two database fixes are applied at startup, both as separate init scripts:
 - [`supabase_roles.sql`](supabase_roles.sql) creates the Supabase roles (`authenticated`, ...) that `schema.sql` grants permissions to.
-- [`position_history.sql`](position_history.sql) creates `aircraft_position_history`. The streamer writes this table and the server reads it, but `ads-b-receiver/schema.sql` does not create it. The definition is taken from PROJECT_REPORT.md. **This is a bug in the committed schema:** a fresh deployment from the repository fails on every batch insert.
+- [`position_history.sql`](position_history.sql) creates `aircraft_position_history` from the [Fall 2025 report](../../PROJECT_REPORT.md). The original schema omits this table. Without it, a batch containing a position history row fails.
 
 ## What is measured
 
@@ -69,16 +75,26 @@ All timestamps are taken inside one container, so every probe shares one clock.
 | `probe.py db` | Polls `aircraft_real` every 100 ms and logs each change of an aircraft's position |
 | `probe.py api` | Polls `GET /api/aircraft` (what the map uses) every 100 ms: changes, plus a full snapshot every second |
 | `probe.py cpu` | CPU time of readsb, the streamer, and the web server (after pass: readsb, `adsb-live`, the gateway), from `/proc` |
-| `probe.py ws` | After pass: connects to the gateway's WebSocket as a browser does; logs every position change with the arrival time of its frame, and a full snapshot of the table every second |
+| `probe.py ws` | Reads the gateway WebSocket without browser acknowledgments. Logs position changes with frame arrival times and a full snapshot every second. |
 
-`analyze.py` matches every position shown at each stage to the **transmitted frame it came from**. Per aircraft, the source is the ground-truth position nearest the shown one: frames are at least 0.4 s apart (about 100 m at airliner speed) and CPR error is about 5 m, so the match is unambiguous. Anything farther than 50 m is counted as unmatched, not guessed. From that it computes:
-- **Latency** from frame received to visible, at each stage. Before: readsb output, database, API, and the browser (API plus the map's uniformly distributed 0–2 s poll wait). After: WebSocket arrival, the same API probe against the gateway, and the browser (WebSocket arrival plus the new map's render wait: uniform 0–100 ms plus one animation frame). Inside the new pipeline, `adsb-live` reports receive → track state and the gateway reports publish → book and publish → WebSocket write.
-- **Coverage:** the share of transmitted positions that ever reach the database (before) or the WebSocket (after). The generator models reception loss, so neither reaches 100%.
-- **The map view:** how old the shown position is, and how far it is from where the aircraft actually is at that moment. The browser variant holds each snapshot until the next 2 s poll.
+[The analyzer](analyze.py) skips the first 20 seconds of delivery data.
+For each position it looks for the same aircraft in the synthetic truth from
+60 seconds before to 50 ms after the observation. A nearest match more than
+50 m away counts as unmatched. For slow or stationary aircraft it chooses
+the most recent candidate within 2 m of the best distance.
+
+- **Latency** starts at the scheduled frame arrival. The historical browser estimate adds a uniform 0–2 s poll wait to measured API latency. The WebSocket estimate adds 0–100 ms and a wait of up to one 60 Hz animation frame to probe arrival. The publisher and gateway also record internal stage timings.
+- **Coverage** divides distinct matched positions at each probe by transmitted airborne positions. The database and WebSocket probes can include surface fixes in the numerator. Treat this ratio as a delivery comparison, not an airborne decode rate.
+- **Map error** compares the displayed position with the aircraft's interpolated position at the modeled display time.
 - **Keeping up:** median database latency early against late in the run (growth means a backlog), CPU per process, and how late the feeder delivered frames.
 - **Decoder comparison:** readsb's positions, altitudes, callsigns, and squawks against the new C++ decoder's, both checked against ground truth. readsb's positions are its SBS `MSG,3` (airborne) and `MSG,2` (surface) lines; the new decoder emits both kinds.
 
 ### Position by position: `compare-positions.sh`
+
+This separate comparison runs [the matching script](compare_positions.py)
+on the host after Docker exits. Install Python 3 and NumPy locally. To
+check the analysis scripts without Docker, run
+`python3 -m unittest discover -s bench/legacy -p 'test_*.py'`.
 
 `bench/legacy/compare-positions.sh [AIRCRAFT] [SECONDS] [SEED]` (default 300, 90, 5; about a minute plus the duration) feeds one synthetic recording to readsb in this image and replays it through `adsb-replay --out`. `compare_positions.py` then matches every position one to one, by aircraft and coordinates (within 2e-5°, the SBS rounding), and explains whatever is left on each side. Results go to `bench/legacy/out/positions-nN/summary.txt`. At 1,000 aircraft for 60 s (seed 7):
 

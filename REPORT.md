@@ -1,8 +1,8 @@
-# ADS-B Signal Recovery and Aircraft Analytics Report
+# ADS-B signal recovery and aircraft analytics · Engineering notes
 
 IE 421, University of Illinois Urbana-Champaign, **Group 09**. Advisor Prof. David Lariviere. Updated December 15, 2026.
 
-This working report records the recovery, calibration and replay evidence. Section 1 summarizes the current project. Subsequent sections retain the original pipeline design and supporting engineering benchmarks, including historical targets and unmeasured test configurations. [Reproduction guide](REPRODUCING.md) · [Current plan](README_UPDATES.md#current-analytics-plan)
+The **[final report draft](README.md)** is the current project summary. This December 15 snapshot preserves earlier experiments, workstreams, targets and open tasks. For subsequent results, see the [helicopter recovery study](bench/coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows), [skyline comparison](bench/coherent/SKYLINE.md) and [Xeon reruns](bench/results/2026-12-20-xeon.md). [Reproduction guide](REPRODUCING.md) · [Current plan](README_UPDATES.md#current-analytics-plan)
 
 ## Contents
 

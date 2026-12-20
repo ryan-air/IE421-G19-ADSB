@@ -142,21 +142,22 @@ replies** that passed a second decoder check on the beam and were absent
 from both individual receiver checks. These include 16 position, 19 velocity
 and seven other broadcasts.
 
-The [helicopter demo](http://127.0.0.1:8001/?demo=helicopters) shows
+The [full-pass analysis](../../DEMO_EVIDENCE.md#how-the-helicopter-counts-were-checked) found
 **62 extra replies** across both tracks, bringing the full pass from
 **745 to 807 distinct broadcasts (+8.3%)**. The baseline includes every
 reply the C++ decoder read on either channel during IQ seconds 24–288,
 counting a shared reply once. The 62 additions include 27 position reports,
 28 velocity reports and seven other messages.
 
-| Aircraft | Either channel | Original additions | Geometry additions | Demo total | Gain |
+| Aircraft | Either channel | Original additions | Geometry additions | Full-pass total | Gain |
 |---|---:|---:|---:|---:|---:|
 | N4174L | 497 | 11 | 9 | 517 | 4.0% |
 | N145MC | 248 | 9 | 33 | 290 | 16.9% |
 | Both | 745 | 20 | 42 | 807 | 8.3% |
 
-The demo keeps the original 20 and adds the 42 that passed the stricter
-check below. The recorded-pass lab still scores the original 19 windows.
+The full-pass count keeps the original 20 and adds the 42 that passed the stricter
+check below. The [helicopter map](../group05/README.md#helicopter-demo-script)
+shows all 62. The recorded-pass lab still scores the original 19 windows.
 The following table covers only the other 69 windows.
 
 | Aircraft | Skipped windows | Full / partial / no coverage | Receiver union in all skipped windows | C++ additions | MATLAB repeated on beam | Also on a MATLAB single | Beam only |
@@ -173,7 +174,7 @@ For example, N4174L position messages at IQ 130.432 and 130.914 s reduced
 the longest interval between position messages from 1.336 s to 0.482 s
 between IQ 130.028 and 131.364 s.
 
-The original demo counts a reply absent from the two full C++ streams
+The first experiment counts a reply absent from the two full C++ streams
 when MATLAB also reads it on the beam. That rule gives **49** new replies
 in the skipped windows. Across all 88 windows (IQ 24–288 s), this yields
 745 + 20 + 49 = **814**. Applying the stricter single-channel exclusion
@@ -228,11 +229,11 @@ python3 bench/coherent/export_geometry_demo.py \
 
 The [demo export](../matlab/beamforming/dec14-geometry.json) includes 16
 positions decoded by global CPR using the recovered messages and the
-receiver frames in the RF log. These fixes extend only the demo tracks.
-The map interpolates 43 other markers between fixes at most 10 seconds
-apart. For three replies in gaps, the details show the age of the last
-known fix, at most 4.78 seconds. None of these display positions feed
-back into the steering or forecasts.
+receiver frames in the RF log. The helicopter map uses these
+fixes and interpolates 43 other markers between fixes at most 10 seconds
+apart. For three replies in gaps, it uses the last known fix, at most
+4.78 seconds old. None of these display positions feed back into the
+steering or forecasts.
 
 ## Input checksums
 

@@ -1,0 +1,24 @@
+N280KL 114 1090ES samples, largest PosToa gap (ms) 1617
+N416DJ 112 1090ES samples, largest PosToa gap (ms) 1969
+116 additional UAT samples
+Flag intervals (s relative to collision), after two consecutive hits. Limits (NM) [ 0.1, 0.2, 0.3, 0.5 ]
+base [ '-9…0', '-22…0', '-25…0', '-32…0' ]
+with UAT [ '-9…0', '-22…0', '-27…0', '-33…0' ]
+last fix advanced to tick [ '-9…0', '-21…0', '-26…0', '-33…0' ]
+vertical rates zeroed [ '-9…0', '-22…0', '-25…0', '-32…0' ]
+2 s extra latency [ '-7…0', '-20…0', '-23…0', '-30…0' ]
+5 s extra latency [ '-4…0', '-17…0', '-20…0', '-27…0' ]
+15 s horizon [ '-9…0', '-18…0', '-21…0', '-24…0' ]
+30 s horizon [ '-9…0', '-22…0', '-25…0', '-32…0' ]
+60 s horizon [ '-9…0', '-22…0', '-25…0', '-32…0' ]
+N280KL shifted later 0 s, min horizontal NM 0.0295 at -1.0 s
+N280KL shifted later 5 s, min horizontal NM 0.1653 at -1.0 s
+N280KL shifted later 10 s, min horizontal NM 0.3281 at -1.0 s
+N280KL shifted later 15 s, min horizontal NM 0.4920 at -1.0 s
+N280KL shifted later 20 s, min horizontal NM 0.6557 at -1.0 s
+N280KL shifted later 30 s, min horizontal NM 0.9845 at -1.0 s
+Gateway overlap with 15 s horizon: [[-31,0]]
+Gateway overlap with 30 s horizon: [[-52,0]]
+Gateway overlap with 45 s horizon: [[-65,0]]
+Gateway overlap with 60 s horizon: [[-72,0]]
+Gateway overlap with 300 s horizon: [[-112,-108],[-105,-105],[-100,-97],[-48,-11],[-3,-3],[-1,0]]

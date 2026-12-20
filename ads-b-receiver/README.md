@@ -9,8 +9,11 @@ or its database.
 
 | Program | Database writes |
 |---|---|
-| [Basic streamer](adsb_streamer.py), also started by [run.sh](run.sh) | Updates `aircraft_real` and `aircraft_sessions_real` at most once per aircraft per second per process. It does not store position trails. |
-| [Optimized streamer](adsb_streamer_optimized.py) | Batches updates to the same tables and writes position fixes to `aircraft_position_history` for the archived tracker. The defaults are 100 records and a one-second flush interval. |
+| [Basic streamer](adsb_streamer.py), also started by [run.sh](run.sh) | Updates `aircraft_real` and `aircraft_sessions_real` immediately for each accepted message. It does not store position trails. |
+| [Optimized streamer](adsb_streamer_optimized.py) | Batches updates to the same tables. It writes a trail point to `aircraft_position_history` when latitude, longitude and altitude are present. By default, it flushes at 100 distinct aircraft or checks for a one-second timeout as data arrives. |
+
+Both programs accept at most one message per aircraft per second per process.
+A velocity or identification message can take the slot before a position arrives.
 
 To reproduce the original performance comparison, use the
 [historical benchmark](../bench/legacy/README.md). It extracts the streamer
@@ -45,19 +48,29 @@ Start one streamer in that directory. The basic version connects to
 python3 adsb_streamer.py
 ```
 
-For the batch writer, or to connect to another dump1090 host, use the
-corresponding options. Replace the example address with the receiver’s address.
+Both Python programs take `--host`, `--port` and `--receiver-id` on the
+command line. Only `run.sh` reads `DUMP1090_HOST`, `DUMP1090_PORT` and
+`RECEIVER_ID` from the required local `.env` file. For a remote receiver,
+test the same host and port before starting the batch writer.
 
 ```bash
+python3 test_connection.py --host 192.168.1.100 --port 30003
 python3 adsb_streamer_optimized.py --host 192.168.1.100 --port 30003 \
   --receiver-id receiver-pi-1 --batch-size 100 --flush-interval 1.0
 ```
 
 ## Check the data
 
+`test_connection.py` checks only the three original aircraft tables. For the
+optimized streamer and [archived web app](../FALL2025_README.md#installation),
+also check that the last query returns `aircraft_position_history`. A null
+result means the [additional schema](../bench/legacy/position_history.sql)
+is missing.
+
 ```sql
 SELECT * FROM active_aircraft_real LIMIT 10;
 SELECT * FROM active_sessions_real LIMIT 10;
+SELECT to_regclass('public.aircraft_position_history');
 ```
 
 Use a distinct `--receiver-id` for each input. The current aircraft row

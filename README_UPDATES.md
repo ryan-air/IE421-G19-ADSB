@@ -2,6 +2,10 @@
 
 IE 421, University of Illinois Urbana-Champaign. Updated December 20, 2026.
 
+The [final report draft](README.md) presents the project and measured results.
+Use this file to find [current priorities](#current-analytics-plan), the
+[repository layout](#16-repository-layout) and the original workstream numbers.
+
 ## Current analytics plan
 
 The project studies how many valid aircraft signals can be recovered from real noise, interference and collisions. The evidence comes from controlled synthetic IQ, recorded single- and dual-channel IQ, and independent decoder comparisons. Track quality, repeatable RF measurements, and a well-aligned skyline demo support the recovery work. Feed timing remains a supporting engineering measurement.
@@ -9,9 +13,13 @@ The project studies how many valid aircraft signals can be recovered from real n
 | Priority | Deliverable | Current evidence and next milestone |
 |---|---|---|
 | 1 | Weak-signal recovery on held-out IQ | In the [five-path comparison](core/bench/RECOVERY_COMPARISON.md), SIC added the most candidates beyond default. A [longer scan after weak-bit repairs](bench/coherent/DEC09_BATCH.md#why-bounded-repair-skipped-nine-clean-replies) restored all nine missing December 9 replies. Check unresolved additions against an independent receiver. |
-| 2 | Dual-channel recovery and direction | The [December 14 helicopter replay](bench/coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows) gained 62 broadcasts over the 745 heard on either channel. Check the fitted antenna geometry and hardware phase against a surveyed installation before claiming absolute bearing. |
+| 2 | Dual-channel recovery and direction | The [December 14 helicopter replay](bench/coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows) gained 62 broadcasts over the 745 heard on either channel. Excluding all single-channel matches in both decoders leaves 61 additions. Check the fitted antenna geometry and hardware phase against a surveyed installation before claiming absolute bearing. |
 | 3 | Scenario generator and calibrated frequency analytics | November settings approximated the main carrier spread on [December 9](bench/coherent/DEC09_BATCH.md#traffic-and-carrier-measurements). Check the updated traffic mix against the same DF0 and DF17 rates, high-offset tail and drift. |
-| 4 | Skyline association and RF demonstration | A [camera fit using three aircraft](README.md#a-missing-helicopter-report-over-chicago) put N4174L within 10 pixels of a candidate light in 100 of 104 frames. Verify the identity and clock alignment on another clip. Compare [replay measurements](bench/group05/README.md#full-pass-rf-statistics) with [modeled paths](bench/coherent/TRACK_PASS.md#per-reply-rf-evidence). |
+| 4 | Skyline association and RF demonstration | A [camera fit using three aircraft](bench/coherent/SKYLINE.md#camera-fit-and-candidate-checks) put N4174L within 10 pixels of a candidate light in 100 of 104 frames. Verify the identity and clock alignment on another clip. Compare [replay measurements](bench/group05/README.md#full-pass-rf-statistics) with [modeled paths](bench/coherent/TRACK_PASS.md#per-reply-rf-evidence). |
+
+The [six-second forecast evaluation](bench/results/kalman-forecast-pilots/turn-default/README.md#accuracy-and-calibration)
+and [dual Xeon reruns](bench/results/2026-12-20-xeon.md#core-reruns) cover separate tracking and performance questions.
+The [Centennial study](bench/group05/README.md#centennial-collision-replay) uses published surveillance reports and runs separately from the radio replay.
 
 On synthetic inputs, report exact payload and time matches, false outputs, distinct aircraft, and timestamp error by SNR and overlap. On recorded IQ, give each decoder and channel its own counts and state what evidence verifies a candidate. A shared frame is corroboration. Candidates seen only by one path need separate reporting. Use the [professor feedback tracker](PROFESSOR_FEEDBACK.md) for experiments, references and open questions, [TEAM.md](TEAM.md) for owners, and [SETUP.md](SETUP.md) for commands.
 
@@ -19,8 +27,9 @@ On synthetic inputs, report exact payload and time matches, false outputs, disti
 
 The Fall 2025 UI described in this historical plan is [archived](archive/fall-2025/README.md). Use [Group 09’s dashboard](bench/group05/README.md#launch) for current work. It builds on the original Spring 2025 renderer by Group 05.
 
-Sections 1–21 retain the original design and numbered workstreams for reference. Their latency targets, timelines and release gates describe the earlier pipeline program. See [the current analytics plan](#current-analytics-plan) for Group 09 priorities and [the reproduction guide](REPRODUCING.md) for measurement details.
-
+Sections 1–15 and 17–21 retain the original proposals, targets and timeline.
+Some features, including the FPGA decoder and exchange project, remained proposals.
+Section 16 lists the current code. [Section 22](#22-professor-feedback-and-progress-november-2026) records the change in focus.
 
 1. [Where We Are Starting From](#1-where-we-are-starting-from)
 2. [Goals, Targets, and Non-Goals](#2-goals-targets-and-non-goals)
@@ -79,9 +88,7 @@ This latency budget describes the Fall 2025 Pi/RTL-SDR setup and explains why th
 | Decode → state → publish (the code we would otherwise optimize) | **1–10 µs** | us |
 | Database write and poll | **1,000–2,000 ms** | Fall 2025 design |
 
-Optimizing only the µs-scale segment would improve something that is under 0.1% of the real path. So this project takes ownership of the whole path, from the first sample of a preamble to the moment its update reaches the wire.
-
-The existing Kalman filter ([ads/kalman-filter.js](archive/fall-2025/ads/kalman-filter.js)), probability cones, collision detection, and Leaflet/Cesium frontend are reused as **subscribers** of the new feed.
+These estimates motivated the original sample-to-wire target. The [paced IQ measurement](REPRODUCING.md#iq-into-the-live-pipeline) covers the interval from the last sample of a frame to UDP submission. The [browser comparison](bench/results/legacy-baseline/README.md) estimates update times for the earlier UI. The current [Cesium viewer](bench/group05/README.md) receives track updates through the gateway.
 
 ---
 
@@ -362,10 +369,9 @@ A feed handler is judged by what it does when it cannot keep up, not only by how
 ## 11. Workstream G — Record, Replay, and Measurement
 
 ### 11.1 Recording formats
-- **`.iqrec`:** raw 8-bit IQ samples with periodic `(sample_index, host_time)` anchors and a header (line ID, sample rate, gain, center frequency, receiver position). It is the input for the demodulator, the readsb diff, and the FPGA work.
-- **`.adsbrec`:** frames (`rx_ns`, `sample_index`, line, type, signal, payload) with a header and a footer CRC. It is the input for the decoder and state benchmarks.
-- Recorders are taps on their own SPSC rings, so disk I/O never blocks the hot path. A full ring drops records and counts them.
-- **Datasets:** a quiet hour, a peak hour, a 24-hour frame run, and A/B IQ captures (a few minutes at a time, about 4.8 MB/s per line at 2.4 MS/s).
+
+- The proposed `.iqrec` format was superseded by [raw IQ and SigMF](bench/iq-gui/README.md). At 2.4 MS/s, each Pluto+ SC16Q11 channel uses 9.6 MB/s. The RTL-SDR cu8 stream uses 4.8 MB/s.
+- [`.adsbrec` version 2](core/include/adsb/record/recording.hpp) stores received frames, event and radio timestamps, receiver line, type, signal and repair flags. The reader also accepts version 1 files. The footer contains a record count and CRC-32.
 
 ### 11.2 Deterministic replay
 - Speeds: `1×`, `N×`, `max`.
@@ -494,23 +500,27 @@ The current checkout contains the following parts of the ADS-B project.
 
 | Path | Purpose |
 |---|---|
+| [README.md](README.md) and [REPORT.md](REPORT.md) | Final report draft and earlier engineering notes |
 | [core/](core/README.md) | C++20 generator, demodulator, tracking, feed and replay tools |
 | [protocol/](protocol/feed_spec.md) and [spec/](spec/README.md) | Feed v1 schema, generated messages and verification models |
 | [gateway/](gateway/README.md) | Live and replayed tracks over WebSocket |
 | [bench/group05/](bench/group05/README.md) and [bench/iq-gui/](bench/iq-gui/README.md) | Dashboard adapter, replay controls and IQ Workbench |
 | [bench/coherent/](bench/coherent/README.md), [bench/matlab/](bench/matlab/README.md) and [bench/crosscheck/](bench/crosscheck/README.md) | Paired IQ studies, waveforms and decoder comparisons |
 | [bench/lab/](bench/lab/README.md) and [bench/results/](bench/results/) | Benchmark scripts and published measurements |
-| [data/](data/) | Lookup data and [recording instructions](data/BOX_IQ_PULL.md) |
+| [data/](data/) | Lookup data and the [on-demand Box IQ workflow](data/BOX_IQ_PULL.md#on-demand-box-iq-downloads) |
 | [archive/fall-2025/](archive/fall-2025/README.md), [ads-b-receiver/](ads-b-receiver/README.md) and [data-generator/](data-generator/README.md) | Retired web app, streamer and mock data service |
 
 ---
 
 ## 17. Toolchain and Dependencies
 
+The table records the original toolchain plan. For a current build, follow
+[setup](SETUP.md#2-install-prerequisites) and the [test instructions](REPRODUCING.md#build-and-test-suites).
+
 | Area | Choice |
 |---|---|
 | Language | C++20 (GCC ≥ 12 / Clang ≥ 15), `-O3 -march=native`, LTO, **profile-guided optimization** for benchmark builds |
-| Build | CMake + Ninja. Presets: `debug-asan`, `tsan`, `release`, `bench`, `bench-pgo`, `naive-baseline` |
+| Build | [CMake presets](core/CMakePresets.json) include `debug`, `asan`, `tsan`, `release`, `bench`, `naive-baseline`, `fuzz` and `fuzz-standalone`. Ninja is optional. |
 | SDR | librtlsdr; readsb (oracle and baseline) |
 | Kernel interfaces | liburing; AF_XDP and eBPF through raw syscalls (`<linux/if_xdp.h>`, `bpf()`), no libxdp / libbpf; `SO_TIMESTAMPING`, `resctrl` |
 | Time sync | linuxptp (`ptp4l`, `phc2sys`), chrony |
@@ -519,13 +529,17 @@ The current checkout contains the following parts of the ADS-B project.
 | Reference libraries | Abseil `flat_hash_map` (benchmark baseline only), pyModeS |
 | Fusion | Python 3.11, OpenCV, NumPy, ONNX Runtime |
 | Profiling | `perf`, `ftrace`, `bpftrace` |
-| CI | GitHub Actions ([`.github/workflows/core.yml`](.github/workflows/core.yml)): GCC + Clang × debug/ASan/TSan/release, libFuzzer smoke run, benchmark build; later: oracle diffs, determinism hash, TLC model check, nightly simulation runs |
+| CI | GitHub Actions runs [core checks](.github/workflows/core.yml), [analytics and dashboard tests](.github/workflows/analytics.yml) and [nightly simulations](.github/workflows/dst-nightly.yml). |
 
-**Platform note:** macOS can be used to edit and to run unit tests, but **all latency numbers come from Linux**. macOS has no hard thread affinity, no `isolcpus`, no AF_XDP, and no `perf`.
+Timing measurements identify their host. Keep [M2 replay measurements](REPRODUCING.md#iq-into-the-live-pipeline) separate from [Linux Xeon benchmarks](bench/results/2026-12-20-xeon.md).
 
 ---
 
 ## 18. Hardware and Test Environments
+
+The environments below were proposed for the original benchmarks.
+The [project receiver](SETUP.md#receiver-data) supplied the Pluto+ recordings.
+The [lab guide](bench/lab/README.md) describes the checks for a benchmark host.
 
 | Environment | Hardware | Used for |
 |---|---|---|
@@ -537,7 +551,8 @@ The current checkout contains the following parts of the ADS-B project.
 | **Camera node** | Pi HQ Camera or USB camera + telephoto | Fusion |
 | **Stretch** | FPGA board; extra receiver kits for MLAT | §15 |
 
-Host tuning is scripted in `core/scripts/`: core isolation, IRQ affinity, governor, huge pages, PTP, and `resctrl` partitions. The applied configuration is captured in every result file.
+[`check-host.sh`](core/scripts/check-host.sh) reports Linux host capabilities.
+[`tune-host.sh`](core/scripts/tune-host.sh) previews runtime changes by default and prints boot-time recommendations.
 
 ---
 
@@ -601,7 +616,7 @@ Build a useful ADS-B fleet waveform generator for SDR testing, compare with Math
 
 ### 22.2 Progress so far
 
-The C++ generator and decoder run on synthetic and recorded IQ, and the MATLAB adapter gives a second view of candidate detection and timestamp accuracy. The November 30 readsb comparison matched 95.82% overall and 98.42% of DF17. The [December 9 batch](bench/coherent/DEC09_BATCH.md) measured coverage across 25 recording pairs. MATLAB reproduced all 62 additions from the [December 14 beamforming replay](bench/coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows) on the combined samples. One of those replies also decoded on an individual channel in MATLAB. Absolute bearing and the [camera identification](README.md#a-missing-helicopter-report-over-chicago) still need independent validation. [Results and commands](REPRODUCING.md)
+The C++ generator and decoder run on synthetic and recorded IQ, and the MATLAB adapter gives a second view of candidate detection and timestamp accuracy. The November 30 readsb comparison matched 95.82% overall and 98.42% of DF17. The [December 9 batch](bench/coherent/DEC09_BATCH.md) measured coverage across 25 recording pairs. MATLAB reproduced all 62 additions from the [December 14 beamforming replay](bench/coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows) on the combined samples. One of those replies also decoded on an individual channel in MATLAB. Absolute bearing and the [camera identification](bench/coherent/SKYLINE.md) still need independent validation. [Results and commands](REPRODUCING.md)
 
 ### 22.3 What MATLAB offers
 

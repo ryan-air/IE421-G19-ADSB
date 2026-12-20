@@ -55,7 +55,7 @@ jobs:
       - name: Build the offline receiver and generator
         run: |
           cmake -S core -B "$ADSB_BUILD" -DADSB_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$ADSB_BUILD" --parallel 4 --target adsb-iqsynth adsb-demod adsb-beast-import adsb-replay adsb-decode adsb-carrier adsb-publish
+          cmake --build "$ADSB_BUILD" --parallel 4 --target adsb-iqsynth adsb-demod adsb-beast-import adsb-replay adsb-decode adsb-carrier adsb-publish adsb-synth
       - name: Dashboard replay with the real publisher (needs ADSB_BUILD)
         run: node --test --test-timeout 120000 bench/group05/dashboard-replay.test.mjs
       - name: Workbench settings, generation, scoring and replay

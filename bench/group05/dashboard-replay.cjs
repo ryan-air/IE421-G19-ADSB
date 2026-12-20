@@ -1,7 +1,7 @@
 const {createHash, randomUUID} = require('node:crypto');
 const {spawn} = require('node:child_process');
 const {createWriteStream, readFileSync, rmSync} = require('node:fs');
-const {access, copyFile, link, mkdtemp, open, readFile, rm, stat} = require('node:fs/promises');
+const {access, copyFile, link, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, stat} = require('node:fs/promises');
 const http = require('node:http');
 const https = require('node:https');
 const {tmpdir} = require('node:os');
@@ -12,6 +12,60 @@ const {pipeline} = require('node:stream/promises');
 const {pathToFileURL} = require('node:url');
 
 const maxRecording = 32 * 1024 ** 3;
+// A seek restarts the publisher, which replays everything before the target
+// unpaced. Allow the usual two minutes plus the estimated recording bytes before
+// the target at 1 MB/s. Measured on a loaded laptop: 3.6 to 9 MB/s.
+const startFloorMs = 120_000;
+const fastForwardBytesPerSecond = 1e6;
+function startTimeoutMs(bytes, positionMs, durationMs, {floorMs = startFloorMs,
+  bytesPerSecond = fastForwardBytesPerSecond} = {}) {
+  const share = durationMs > 0 ? Math.min(1, Math.max(0, positionMs / durationMs)) : 0;
+  const before = Math.min(bytes, maxRecording) * share;
+  return Math.ceil(floorMs + before / bytesPerSecond * 1000);
+}
+
+// Prepared recordings and captures (each up to 32 GiB) live in one directory
+// per dashboard process, <tmp>/spring-dashboard-<uid>/<pid>-XXXXXX. A dashboard
+// that was killed cannot remove its own; the next one removes directories of
+// that form whose process is gone. Nothing else in the root is touched.
+const scratchEntry = /^(\d+)-[A-Za-z0-9]{6}$/;
+const scratchDirs = new Set(); // this process's own, which are in use
+function ownDirectory(info) {
+  return info.isDirectory() && !info.isSymbolicLink() &&
+    (typeof process.getuid !== 'function' || info.uid === process.getuid());
+}
+function processRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
+async function prepareScratch(root) {
+  try {
+    await mkdir(root, {mode: 0o700});
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+  }
+  if (!ownDirectory(await lstat(root))) throw new Error('Temporary directory ' + root + ' is not ours.');
+  for (const name of await readdir(root)) {
+    const match = scratchEntry.exec(name);
+    const path = join(root, name);
+    if (!match || scratchDirs.has(path) ||
+        (Number(match[1]) !== process.pid && processRunning(Number(match[1])))) continue;
+    try {
+      if (!ownDirectory(await lstat(path)) || scratchDirs.has(path)) continue;
+      await rm(path, {recursive: true, force: true});
+      console.log('Removed recordings left by an earlier dashboard: ' + path);
+    } catch (error) {
+      console.error('Could not remove ' + path + ':', error.message);
+    }
+  }
+  const dir = await mkdtemp(join(root, process.pid + '-'));
+  scratchDirs.add(dir);
+  return dir;
+}
 const loopback = '127.0.0.1';
 const playbackRates = require('./playback-rates.cjs');
 const beamPresets = require('./beam-replay-presets.json');
@@ -81,7 +135,8 @@ function startPublisher(replay, publisher) {
     child.once('close', () => resolve());
   });
   return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error('The replay publisher did not start.')), 120_000);
+    const timeout = setTimeout(() => reject(new Error('The replay publisher did not start.')),
+      replay.startTimeoutMs ?? startFloorMs);
     child.once('error', (error) => {
       clearTimeout(timeout);
       reject(error);
@@ -176,8 +231,12 @@ function connectUsualGateway(target, req, socket, head) {
   upstream.end();
 }
 
-function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenchOrigin, gatewayModule, publisher, captureScript}) {
+function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenchOrigin, gatewayModule, publisher, captureScript,
+  scratchRoot = join(tmpdir(), 'spring-dashboard-' + (process.getuid?.() ?? 'user')), startTimeout}) {
   const allowedOrigins = ['http://127.0.0.1:' + dashboardPort, 'http://localhost:' + dashboardPort];
+  let scratchDir;
+  const scratch = prepareScratch(scratchRoot).then(dir => { scratchDir = dir; return dir; });
+  scratch.catch(error => console.error('Replay temporary directory:', error.message));
   let capture;
   let expiry;
   async function clearCapture() {
@@ -207,13 +266,15 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
   let pending;
   let busy = false;
   process.once('exit', () => {
-    for (const replay of [active, pending, capture]) {
-      if (!replay) continue;
-      replay.child?.kill('SIGKILL');
-      try { rmSync(replay.dir, {recursive: true, force: true}); }
-      catch (error) { console.error('Could not clean up recording:', error.message); }
-    }
+    for (const replay of [active, pending, capture]) replay?.child?.kill('SIGKILL');
+    if (!scratchDir) return;
+    try { rmSync(scratchDir, {recursive: true, force: true}); }
+    catch (error) { console.error('Could not clean up recordings:', error.message); }
   });
+  // Without a handler, these signals end Node without running 'exit' handlers.
+  for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) {
+    process.once(signal, () => process.exit(code));
+  }
 
   async function dispose(replay) {
     if (!replay) return;
@@ -236,7 +297,7 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
     return {replayId:replay.id, positionMs:replay.positionMs, startedAtMs:replay.startedAtMs,
       rate:replay.rate, paused:replay.paused, ended:Boolean(replay.ended), durationMs:replay.durationMs};
   }
-  async function start(req, res, getRecording, importedIQ = false, positionMs = 0, paused = false, rate = 1) {
+  async function start(req, res, getRecording, importedIQ = false, positionMs = 0, paused = false, rate = 1, durationMs = 0) {
     if (!authorized(req, res)) return;
     if (busy) return res.status(409).json({error: 'A replay request is already in progress.'});
     busy = true;
@@ -244,10 +305,11 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
       await access(publisher).catch(() => {
         throw new Error('Build adsb-publish in the dashboard’s configured IQ build directory.');
       });
-      const dir = await mkdtemp(join(tmpdir(), 'spring-feed-replay-'));
+      const dir = await mkdtemp(join(await scratch, 'feed-'));
       pending = {id:randomUUID(), dir, path:join(dir, 'recording.adsbrec'), positionMs, paused, importedIQ, rate};
       const captureDay = await getRecording(pending.path);
       pending.captureDay = captureDay;
+      pending.startTimeoutMs = startTimeoutMs((await stat(pending.path)).size, positionMs, durationMs, startTimeout);
       const beamPass = await matchBeamSample(pending.path);
       const iqStartSeconds = importedIQ ? await firstSampleSeconds(pending.path) : null;
       const {Gateway} = await import(pathToFileURL(gatewayModule).href);
@@ -300,7 +362,7 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
         throw new Error('Invalid capture upload.');
       }
       await clearCapture();
-      const dir = await mkdtemp(join(tmpdir(), 'spring-map-capture-'));
+      const dir = await mkdtemp(join(await scratch, 'capture-'));
       capture = {dir, path: join(dir, 'input'), id: randomUUID()};
       await saveRecording(req, Number(req.get('Content-Length')), capture.path);
       capture.choices = JSON.parse(await captureTool([captureScript, 'inspect', capture.path], {name, offset}));
@@ -396,7 +458,7 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
       return start(req, res, async path => {
         await link(replay.path, path);
         return replay.captureDay;
-      }, replay.importedIQ, offset, req.query.paused === '1', replay.rate);
+      }, replay.importedIQ, offset, req.query.paused === '1', replay.rate, replay.durationMs);
     }
     let command;
     const rate = Number(req.query.rate);
@@ -459,4 +521,4 @@ function registerReplay(app, {dashboardPort, usualGateway, addressFile, workbenc
   };
 }
 
-module.exports = {registerReplay, maxRecording, matchBeamSample, firstSampleSeconds};
+module.exports = {registerReplay, maxRecording, matchBeamSample, firstSampleSeconds, startTimeoutMs};

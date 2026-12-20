@@ -328,6 +328,8 @@ The [gateway](gateway/README.md) streams tracks to the [Spring 2025 Group 05 das
 
 ## 7. Measurement
 
+The [dual Xeon measurements](bench/results/2026-12-20-xeon.md) cover replay, overload, saturation, shared memory, demodulation and UDP loopback. They include the initial failed checks and the subsequent reruns on a shared host. Each CPU pair had one core rerun, so the results are preliminary.
+
 ### 7.1 Method
 
 `TODO (write)`, from README_UPDATES.md §11.3: timestamp points, histograms (p50, p90, p99, p99.9, p99.99, max), coordinated omission (latency from the intended send time), warm-up, ≥ 5 runs per configuration, pinned frequency, isolated cores, host configuration recorded with every result. Describe the host: `TODO (benchmark host)` (from `host.json` of the lab run).

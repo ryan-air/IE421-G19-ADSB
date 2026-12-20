@@ -61,8 +61,8 @@ we used the antenna geometry estimated on December 9 and recent aircraft fixes.
 We retained 284 original reports and added 42. The full-pass denominator
 includes windows where we lacked a recent fix and could not steer.
 
-The presentation includes both experiments. The [dashboard walkthrough](bench/group05/README.md#helicopter-demo-script)
-uses the first experiment. At 3:39 the video
+The presentation and [helicopter map](bench/group05/README.md#helicopter-demo-script)
+include both experiments. At 3:39 the video
 jumps from IQ 160.720 s to 173.079 s. The recovered position report takes
 N4174L from +9 to +10. N145MC goes from +16 to +26 over the same interval.
 At 4:14 the video shows the first test on N4174L, followed by the full

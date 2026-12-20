@@ -17,9 +17,9 @@ alone. Excluding that reply consistently gives **61 additions**. The
 separate RTL-SDR matched six of the 42 geometry-based additions.
 
 Use the [dashboard](../group05/README.md#helicopter-demo-script) to replay
-the original 20 recoveries. The [full-pass check](../../DEMO_EVIDENCE.md#how-the-helicopter-counts-were-checked)
-counts all 62 using saved results. The synthetic tests below use generated IQ
-and require no private recordings.
+all 62 recoveries or [recount them with Python](../../DEMO_EVIDENCE.md#how-the-helicopter-counts-were-checked).
+Both use saved results. The synthetic tests below use generated IQ and
+require no private recordings.
 
 ## Analyze a recording
 

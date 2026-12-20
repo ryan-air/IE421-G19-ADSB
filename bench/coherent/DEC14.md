@@ -156,8 +156,8 @@ counting a shared reply once. The 62 additions include 27 position reports,
 | Both | 745 | 20 | 42 | 807 | 8.3% |
 
 The full-pass count keeps the original 20 and adds the 42 that passed the stricter
-check below. The [dashboard replay](../group05/README.md#helicopter-demo-script)
-and recorded-pass lab cover the original 19 windows.
+check below. The [helicopter map](../group05/README.md#helicopter-demo-script)
+shows all 62. The recorded-pass lab still scores the original 19 windows.
 The following table covers only the other 69 windows.
 
 | Aircraft | Skipped windows | Full / partial / no coverage | Receiver union in all skipped windows | C++ additions | MATLAB repeated on beam | Also on a MATLAB single | Beam only |
@@ -229,7 +229,7 @@ python3 bench/coherent/export_geometry_demo.py \
 
 The [demo export](../matlab/beamforming/dec14-geometry.json) includes 16
 positions decoded by global CPR using the recovered messages and the
-receiver frames in the RF log. The full-pass presentation uses these
+receiver frames in the RF log. The helicopter map uses these
 fixes and interpolates 43 other markers between fixes at most 10 seconds
 apart. For three replies in gaps, it uses the last known fix, at most
 4.78 seconds old. None of these display positions feed back into the

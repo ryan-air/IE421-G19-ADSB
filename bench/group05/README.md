@@ -173,23 +173,28 @@ while running or paused. **Fit both tracks** returns to the overview.
 
 #### Helicopter demo script
 
-1. Drag **Recording time** to about **160.7 s**. Note the counter on
-   the blue track (N4174L).
+1. Drag **Recording time** to about **160.7 s**. The blue track (N4174L)
+   shows **+9** and the green track (N145MC) shows **+16**.
 2. Under **Inspect a forecast or extra reply**, select
    **N4174L · 173.079 s · Equal-weight reply**. The blue counter advances
-   by one. The orange marker shows where the helicopter was estimated to
-   be at that instant, interpolated between nearby fixes.
-3. Click **Fit both tracks** to return to the full pass. The original
-   replay shows **+11** for N4174L and **+9** for N145MC.
+   to **+10** and the green counter reaches **+26**. The orange marker
+   shows the estimated position interpolated between nearby fixes.
+3. Click **Fit both tracks** to return to the overview. The **62 extra replies**
+   split into **+20** for N4174L and **+42** for N145MC. If you see only
+   20 replies in total, [refresh the staged dashboard](#launch).
 
-The [full-pass presentation](../../DEMO.md) also includes the
+The map and [full-pass presentation](../../DEMO.md) include both the
+original 20 recoveries and the 42 from the
 [follow-up experiment](../coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows).
-Its counters reach **+20** for N4174L and **+42** for N145MC. Across IQ
-seconds 24–288, the two C++ single-channel decodes contained 745 distinct
+Across IQ seconds 24–288, the two C++ single-channel decodes contained 745 distinct
 DF17 replies from these helicopters. The two experiments added 62, including
 27 position reports, bringing the total to 807 (+8.3%). MATLAB repeated
 all 62 on the same combined samples and one on RX2 alone.
 [Recount the full pass with Python](../../DEMO_EVIDENCE.md#how-the-helicopter-counts-were-checked).
+
+Select a reply to see how the map placed its marker. Of the 62 markers,
+16 use decoded positions and 43 interpolate between nearby fixes. Three
+fall in gaps where the map shows the last known fix and how old it is.
 
 Choose **Dec 14 · N4174L and N145MC** for the two-helicopter map replay.
 Each aircraft’s recorded-pass view shows six-second Kalman endpoint errors on

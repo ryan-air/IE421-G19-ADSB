@@ -144,7 +144,7 @@ The [dashboard](bench/group05/README.md#launch) and [IQ Workbench](bench/iq-gui/
 
 On macOS or Linux, install [CMake 3.24+ and a C++20 compiler](SETUP.md#2-install-prerequisites), Python 3.9+, Node.js 22+ with npm, `curl` and `lsof`. From the repository root run `./start.sh`. The first launch fetches the pinned Spring 2025 dashboard and its dependencies and builds the tools. Later launches reuse the staged copy. If the viewer is out of date, [refresh the stage](bench/group05/README.md#launch). Stop the services with `./stop.sh`.
 
-1. **[Replay the helicopter pass](http://127.0.0.1:8001/?demo=helicopters).** Select **N4174L · 173.079 s · Equal-weight reply** under **Inspect a forecast or extra reply**. Follow the [demo script](bench/group05/README.md#helicopter-demo-script) to see one of the original 20 recoveries. [Recount all 62](DEMO_EVIDENCE.md#how-the-helicopter-counts-were-checked) with Python 3, including the 42 found in the follow-up study.
+1. **[Replay the helicopter pass](http://127.0.0.1:8001/?demo=helicopters).** The overview shows **62 extra replies**, 20 for N4174L and 42 for N145MC. Follow the [demo script](bench/group05/README.md#helicopter-demo-script) to inspect the recovered position at 173.079 s or [recount all 62](DEMO_EVIDENCE.md#how-the-helicopter-counts-were-checked) with Python 3.
 2. **[Simulate a collision](http://127.0.0.1:8765/).** Keep **C++ generator**, choose **Scheduled collisions** and click **Run scenario**. Expect 6 of 9 matches. Switch to **Radio horizon** and run again for 7 of 9. [What changed between the runs](bench/iq-gui/USER_GUIDE.md#first-experiment)
 
 <details>

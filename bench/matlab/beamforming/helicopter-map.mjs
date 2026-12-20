@@ -5,6 +5,22 @@ import {loadRecording} from './recordings.mjs';
 const gapSeconds = 10;
 const colors = {A4F110:'#6ddfff', A0B659:'#82efb3'};
 const demoId = 'dec14-helicopters';
+const clockHz = 12e6;
+
+// Keep the original receiver fixes and scored windows intact for the recorded lab.
+export function demoTracks(report, recovery) {
+  if (JSON.stringify(recovery.inputs) !== JSON.stringify(report.inputs))
+    throw Error('Recovered replies belong to a different recording.');
+  const tracks = {};
+  for (const [icao, track] of Object.entries(report.tracks)) {
+    const replies = recovery.tracks[icao];
+    if (!replies?.length || replies.some(r => r.payload.slice(2,8) !== icao))
+      throw Error('Missing or mismatched helicopter replies for ' + icao);
+    const fixes = replies.filter(r => r.position).map(r => [r.tick / clockHz, ...r.position]);
+    tracks[icao] = {...track, recovered:replies, fixes:[...track.fixes, ...fixes].sort((a,b) => a[0] - b[0])};
+  }
+  return tracks;
+}
 
 export function trackSegments(fixes) {
   const segments = [];
@@ -29,16 +45,31 @@ export function replyPosition(fixes, seconds) {
 
 export function mapEvents(track) {
   const events = [];
+  function addReply(kind, reply) {
+    const seconds = reply.tick / clockHz;
+    let position = replyPosition(track.fixes, seconds);
+    let location = reply.position ? 'decoded position' : 'interpolated position';
+    if (!position) {
+      // Never draw a line across a gap. Anchor the marker to a recent fix if available.
+      const last = track.fixes.findLast(f => f[0] < seconds);
+      if (last && seconds - last[0] <= 5) {
+        position = last.slice(1);
+        const age = seconds - last[0];
+        location = 'last fix ' + (age < .001 ? 'under 1 ms' : age.toFixed(2) + ' s') + ' earlier';
+      } else location = 'no nearby fix';
+    }
+    events.push({kind, seconds, reply, position, location});
+  }
   for (const trial of track.kalman.find(r => r.receiver === 'RX1').trials) {
     events.push({kind:'forecast', seconds:trial.cutoffMs / 1000, trial});
   }
   for (const row of track.trials) {
-    for (const [kind, replies] of [['equal',row.additions], ['weighted',row.weighted?.added]]) {
-      for (const reply of replies ?? []) {
-        const seconds = reply.tick / 12e6;
-        events.push({kind, seconds, reply, position:replyPosition(track.fixes, seconds)});
-      }
-    }
+    for (const reply of row.additions ?? []) addReply('equal', reply);
+    for (const reply of row.weighted?.added ?? []) addReply('weighted', reply);
+  }
+  for (const reply of track.recovered ?? []) {
+    if (reply.weights.includes('1:1')) addReply('equal', reply);
+    else addReply('weighted', {...reply, paths:reply.weights});
   }
   return events;
 }
@@ -73,7 +104,7 @@ export function bindHelicopterMap(viewer, launcher) {
     otherLayers.set(layer, layer.show);
     layer.show = false;
   }
-  const overview = 'Six-second RX1 predictions. Reply markers interpolate between recorded fixes. Track lines break at gaps over 10 s.';
+  const overview = 'RX1 forecasts look six seconds ahead. Track lines break at gaps over 10 s. In gaps, replies mark the last fix up to 5 s earlier.';
   const replayNote = 'Forecasts appear for their six-second horizon. Extra replies stay marked as the recording advances.';
   function drawTime(time) {
     seconds = time;
@@ -172,6 +203,7 @@ export function bindHelicopterMap(viewer, launcher) {
     if (selection) source.entities.remove(selection);
     selection = undefined;
     const event = events[index];
+    for (const track of tracks) track.marker.label.show = !event?.reply || track.callsign !== event.callsign;
     if (!event) {
       detail.textContent = overview;
       if (moveCamera) focus(allPoints, 2500);
@@ -193,7 +225,7 @@ export function bindHelicopterMap(viewer, launcher) {
     } else {
       detail.textContent = callsign + ' · ' + eventTime.toFixed(6) + ' s · ' +
         (kind === 'weighted' ? 'RX1:RX2 weights ' + reply.paths.join(', ') : 'Equal-weight addition') +
-        ' · ' + reply.payload + (event.position ? ' · interpolated aircraft position.' : ' · outside nearby fixes.');
+        ' · ' + reply.payload + ' · ' + event.location + '.';
       if (!event.position) return;
       anchor = position(event.position);
       if (moveCamera) focus([anchor], 850);
@@ -230,9 +262,13 @@ export function bindHelicopterMap(viewer, launcher) {
       for (const event of entries) events.push({...event, callsign, entities:[]});
     }
     events.sort((a,b) => a.seconds - b.seconds);
+    el('total').textContent = events.filter(e => e.reply).length + ' extra replies';
     for (const [i,e] of events.entries()) {
       const name = e.kind === 'forecast' ? '6 s forecast' : e.kind === 'weighted' ? 'Unequal-weight reply' : 'Equal-weight reply';
-      select.add(new Option(e.callsign + ' · ' + e.seconds.toFixed(3) + ' s · ' + name, i));
+      // Successive position and velocity broadcasts can fall in the same millisecond.
+      const sameMs = other => other?.callsign === e.callsign && other.seconds.toFixed(3) === e.seconds.toFixed(3);
+      const time = e.seconds.toFixed(sameMs(events[i-1]) || sameMs(events[i+1]) ? 6 : 3);
+      select.add(new Option(e.callsign + ' · ' + time + ' s · ' + name, i));
       const tagged = spec => e.entities.push(source.entities.add({...spec, name:e.callsign + ' · ' + name, properties:{helicopterEvent:i}}));
       if (e.kind === 'forecast') {
         for (const [model, css] of [['constantVelocity','#ffffff'], ['turnAware','#edb9ff']]) {
@@ -266,14 +302,18 @@ export function bindHelicopterMap(viewer, launcher) {
     if (source || launcher.disabled) return;
     launcher.disabled = true;
     try {
-      const report = await loadRecording(demoId);
+      const [report, response] = await Promise.all([
+        loadRecording(demoId), fetch(new URL('dec14-geometry.json', import.meta.url))
+      ]);
+      if (!response.ok) throw Error('Could not load the recovered helicopter replies.');
+      const combined = {...report, tracks:demoTracks(report, await response.json())};
       previousShow = viewer.entities.show;
       const camera = viewer.camera;
       previousCamera = {destination:C.Cartesian3.clone(camera.positionWC), orientation:{
         heading:camera.heading, pitch:camera.pitch, roll:camera.roll}};
       source = new C.CustomDataSource(demoId);
       await viewer.dataSources.add(source);
-      render(report);
+      render(combined);
       previousTracked = viewer.trackedEntity;
       viewer.selectedEntity = undefined;
       viewer.trackedEntity = undefined;

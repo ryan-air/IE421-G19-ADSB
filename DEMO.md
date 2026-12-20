@@ -6,7 +6,7 @@ This script follows the five-minute presentation. The video, rehearsal player an
 
 If you have the local presentation bundle, open `build/demo/Rehearse.html` in Chrome. **Play** follows the script. **Audience view** shows just the video and captions. The silent `IE421-demo.mp4` plays at 2560 × 1440 and 30 frames per second. Follow `START-HERE.txt` to record narration from `Narration.txt` or use `Manuscript.md` for a longer presentation. The [live setup](#live-setup) is optional.
 
-**The result to remember** is 62 additional messages across the two helicopters, from **745 to 807 (+8.3%)**. The video includes both recovery experiments. Its overview shows **+20** for N4174L and **+42** for N145MC. The original dashboard replay covers the first 20 additions across both aircraft.
+**The result to remember** is 62 additional messages across the two helicopters, from **745 to 807 (+8.3%)**. The video and helicopter map both show **+20** for N4174L and **+42** for N145MC. During playback, the counters advance as each recovered message arrives.
 
 Practice at **1×**. Read each line at a conversational pace, then wait for the next timestamp. If you prefer to speak from notes, select **Cues only**. Leave a beat for the counter to change at **3:39**. If three people are presenting, switch speakers when the helicopter map appears at **1:50** and when the camera comes back at **3:00**.
 

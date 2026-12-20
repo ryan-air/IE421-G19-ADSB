@@ -17,9 +17,11 @@
 
 Default steps: `host build test core demod transports`, plus `xdp` when ports are given. `legacy`, `carrier` and `iqlatency` run only when asked for. A failing step does not stop the others. If the build fails, the steps that need it are skipped.
 
+See the [dual Xeon benchmark report](../results/2026-12-20-xeon.md) for a worked example with [both UDP sweep directions](../results/2026-12-20-xeon-sweeps.csv) and [commands to repeat the sweeps](../results/2026-12-20-xeon.md#repeating-the-sweeps).
+
 ## Runbook for the lab machine
 
-Everything below runs in your own terminal on the lab machine. The code gets there only through `git clone` / `git pull`; results come back as one `.tar.gz`.
+This runbook assumes a Git checkout on the lab machine. Each run produces one `.tar.gz` archive.
 
 ### 1. Prerequisites
 

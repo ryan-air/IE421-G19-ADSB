@@ -1,10 +1,16 @@
 # Offline two-channel coherent ADS-B diversity
 
-The main metric is additional correctly identified DF17 transmissions. The
-prototype runs the same C++ demodulator on each aligned channel, on Philip's
-existing magnitude combiner, and on a bank of complex sums. It retains the
-per-path events and emits a combined DF17 Beast candidate file. It is an
-offline experiment on short, continuous two-channel recordings.
+Group 09 measures how many distinct DF17 broadcasts a two-channel receiver
+recovers by combining samples. We compare the individual decodes, their
+union, magnitude combining and phase-steered beams.
+
+- [December 9 batch](DEC09_BATCH.md) measures channel coverage over 25 paired recordings.
+- [December 14 helicopter replay](DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows) adds 62 replies to the 745 decoded on either channel. MATLAB repeated the 62 decodes on the combined samples. One also decoded in MATLAB on an individual channel.
+- [Skyline alignment](../../README.md#a-missing-helicopter-report-over-chicago) compares the radio track with a candidate light in the camera recording. The identity remains provisional.
+
+Use the [dashboard](../group05/README.md#helicopter-demo-script) to replay
+saved results. The synthetic tests below use generated IQ and require no
+private recordings.
 
 ## Analyze a recording
 
@@ -15,8 +21,9 @@ aircraft throughout the recording.
 
 ## Reproduce
 
-Requires Python 3, NumPy, and current C++20 tools. Measurements below used
-NumPy 2.5.5 and a release build with Clang 22.1.7 on the Apple Silicon laptop.
+Use Python 3.11–3.13, NumPy, SciPy and the C++20 tools. The pinned
+packages below match [analytics CI](../../.github/workflows/analytics.yml).
+The original measurements used NumPy 2.5.5 and a release build with Clang 22.1.7 on the Apple Silicon laptop.
 Run from the root:
 
 ```bash
@@ -25,8 +32,8 @@ python3 -m venv "$run/venv"
 source "$run/venv/bin/activate"
 python -m pip install numpy==2.2.4 scipy==1.15.2
 cmake -S core -B "$run/core" -DADSB_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release
-cmake --build "$run/core" --target adsb-iqsynth adsb-demod adsb-beast-import adsb-decode -j 4
-python -m unittest discover -s bench/coherent -v
+cmake --build "$run/core" --target adsb-iqsynth adsb-demod adsb-beast-import adsb-decode adsb-carrier -j 4
+ADSB_BUILD="$run/core" python -m unittest discover -s bench/coherent -v
 python bench/coherent/run.py "$run/core/tools" "$run/results"
 ```
 
@@ -124,7 +131,7 @@ seed 31 yielded one angle for 216 of 222 matched events (median absolute
 error 0.43°, p95 1.66°). Seed 79 yielded 216 of 217 (0.53°, p95 2.33°).
 These cases omit multipath in the AoA measurement. A unit test separately
 checks spatial aliases at 1.2 wavelengths and rejects a phase change within
-a burst. There is no real-capture accuracy result.
+a burst. Absolute angle-of-arrival accuracy on recorded IQ remains unverified.
 
 ## Short real clips
 
@@ -139,7 +146,7 @@ split the segment. Start with:
 
 ```bash
 python core/scripts/coherent_iq.py RX1.sc16 RX2.sc16 /tmp/coherent-real \
-  --demod core/build/release/tools/adsb-demod --format sc16q11 --rate 2400000
+  --demod "$run/core/tools/adsb-demod" --format sc16q11 --rate 2400000
 ```
 
 For angular results add independently measured `--spacing-m`,
@@ -154,9 +161,9 @@ fractional delay filter or local calibration.
 Compare additions to actual independent corroboration on a held-out capture.
 The same two ADC streams processed by a second decoder offer shared-sample
 corroboration. Record clean matches to an independent receiver separately.
-CRC validity alone does not establish correctness. No short original paired
-capture was available in the workspace or local capture locations inspected.
-The full external archive was not fetched.
+CRC validity alone does not establish correctness. The [recorded pass study](TRACK_PASS.md)
+details the matching rules and [December 14 results](DEC14.md) distinguish
+checks on the same samples from independent RTL-SDR reception.
 
 ## Beamforming for the skyline demo
 

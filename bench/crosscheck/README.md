@@ -68,7 +68,7 @@ the position it accepted from each frame. Three comparisons:
 * Found a track-engine bug: one CRC-valid frame with corrupt CPR fields made
   phantom positions (A12AA1 near Chicago shown in Antarctica for 5 s; 83
   positions > 500 km from the receiver in day 1). Fixed in
-  ryan-air/IE421-G19-ADSB#35 (readsb-style bad-position handling: 83 → 4,
+  [PR #35](https://github.com/ryan-air/IE421-G19-ADSB/pull/35) (readsb-style bad-position handling: 83 → 4,
   the 4 from one real aircraft at 505 km; surface frames only pyModeS
   placed 37 → 0).
 * pyModeS 3.7.0 itself places some Midway surface aircraft at

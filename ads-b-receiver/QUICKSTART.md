@@ -1,8 +1,8 @@
 # Quick Start Guide
 
-> **Fall 2025 ADS-B streamer setup.** These instructions apply to the archived Group 19 stack. For Group 09, start with the [current project tools](../SETUP.md).
+> **Fall 2025 archive.** This streamer writes to the retired tracker’s database. For Group 09, use the [current setup guide](../SETUP.md).
 
-Get your ADS-B streamer running in 5 minutes!
+See the [streamer notes](README.md) for the database requirements of each version.
 
 ## 1. Copy to Raspberry Pi
 
@@ -19,6 +19,9 @@ SSH into your Pi and run:
 
 ```bash
 cd ~/ads-b-receiver
+python3 -m venv venv
+source venv/bin/activate
+python3 -m pip install -r requirements.txt
 
 # Create .env file with your database credentials
 cp .env.example .env
@@ -58,9 +61,6 @@ Should show:
 
 **Or manually:**
 ```bash
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
 python3 adsb_streamer.py
 ```
 
@@ -118,38 +118,5 @@ SELECT * FROM active_aircraft_real LIMIT 10;
 1. Ensure dump1090 is running: `ps aux | grep dump1090`
 2. Check port 30003 is open: `netstat -ln | grep 30003`
 
-## File Structure
-
-```
-ads-b-receiver/
-├── adsb_streamer.py        # Main streamer application
-├── schema.sql              # Database schema (run in Supabase)
-├── requirements.txt        # Python dependencies
-├── .env.example           # Environment template
-├── .gitignore             # Git ignore rules
-├── run.sh                 # Quick start script
-├── test_connection.py     # Connection test utility
-├── adsb-streamer.service  # Systemd service file
-├── README.md              # Full documentation
-└── QUICKSTART.md          # This file
-```
-
-## Key Differences from Synthetic Data
-
-| Aspect | Synthetic (`aircraft`) | Real (`aircraft_real`) |
-|--------|----------------------|---------------------|
-| Source | Mock generator | dump1090 receiver |
-| Tables | `aircraft`, `aircraft_history` | `aircraft_real`, `aircraft_history_real` |
-| Data | Simulated flights | Real ADS-B signals |
-| Coverage | Within configured range | Actual radio range |
-
-Both can run simultaneously!
-
-## Next Steps
-
-- Configure your frontend to display `aircraft_real` table
-- Set up multiple receivers for better coverage
-- Monitor receiver stats
-- Adjust cleanup intervals as needed
-
-For more details, see [README.md](README.md)
+See the [streamer reference](README.md) for the optimized writer, history
+retention and the database tables each version updates.

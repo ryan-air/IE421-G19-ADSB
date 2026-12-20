@@ -132,7 +132,7 @@ For a browser-based comparison, follow the [IQ Workbench user guide](../bench/iq
 After a release build, run `python3 bench/iq-gui/server.py` from the repository root.
 Both `adsb-iqsynth` and the optional MATLAB generator write SigMF for
 `adsb-demod`. The workbench scores DF17 by payload and time and can export
-the decoded frames as a Group 05 replay.
+the decoded frames as an `.adsbrec` file for [dashboard replay](../bench/group05/README.md#iq-workbench-and-feed-replay).
 
 [`adsb/sim/iq.hpp`](include/adsb/sim/iq.hpp) turns the synthetic traffic into the complex baseband samples a 1090 MHz receiver would record, with the truth for every message. It is the test input for our demodulator (next section), and a scenario generator for testing other SDR receivers, as the professor asked (§22.1).
 
@@ -397,6 +397,10 @@ Nothing on the hot path allocates, throws, or takes a lock (except deliberately,
 
 ## Build and test
 
+The [presets](CMakePresets.json) require CMake 3.25 or later. For prerequisites
+and platform notes, see [setup](../SETUP.md#2-install-prerequisites).
+Start at the repository root.
+
 ```bash
 cd core
 cmake --preset debug && cmake --build --preset debug -j && ctest --preset debug
@@ -413,6 +417,16 @@ cmake --preset debug && cmake --build --preset debug -j && ctest --preset debug
 | `fuzz` / `fuzz-standalone` | Fuzz targets (`beast`, `decoder`, `packet`, `feed`, `demod`, `carrier`) with libFuzzer or the portable driver |
 
 ## Using the tools
+
+From `core/`, build the release tools. The comparison and determinism
+examples also use the naive baseline.
+
+```bash
+cmake --preset release && cmake --build --preset release --parallel 4
+cmake --preset naive-baseline && cmake --build --preset naive-baseline --parallel 4
+```
+
+Run each example you need from the same directory.
 
 ```bash
 # 2 minutes of traffic from 200 aircraft seen by two receivers (A/B lines)
@@ -867,11 +881,6 @@ The Apple timer runs at 24 MHz, so latencies are quantized to about 42 ns. Lapto
 - **Overload:** defined and tested for `adsb-live` (above), and the conflated feed (§10.2) is built. The SDR → IQ ring boundary is defined and tested for IQ files paced like a receiver and for the RTL-SDR device path with a test device (`adsb-live --iq`); not yet on a real dongle, and there is no overload test of the replay/publish tools. `adsb-live`'s state thread spins when idle (one core), by design.
 - **Feed transports:** kernel UDP, io_uring (publisher side only; subscribers receive with `recv()` or AF_XDP), and the shared-memory ring. AF_XDP is measured in copy mode only (zero-copy needs a supporting NIC); its reception binds one device queue (a multi-queue NIC needs flow steering to that queue, or feed frames on other queues go through the kernel socket) and takes the device's feed frames, so one AF_XDP subscriber per device; hardware timestamps (§9.4) are not built. io_uring sends are not zero-copy (`SEND_ZC` costs more than a copy below about 1.5 KB). The shm ring is not yet backed by explicit huge pages (Linux gets transparent huge pages when the kernel allows them for shmem). Its slot protocol (both the fence form and the TSan form) is model-checked with GenMC (`spec/memory-model/`); after a lap, readers resume with `resume_after_lap()`, since `next_seq()` can lag the lap just seen. IPv4 only. The subscriber's snapshot fetch blocks its thread (datagrams queue in the kernel meanwhile). The snapshot server copies the whole book on the recovery thread, which delays retransmits by that long (about 20 µs per 1,000 tracks). The retransmit server answers any requester (LAN only: no rate limit against spoofed requests). If the recovery thread stalls for long enough to fill its 65,536-entry log, the publisher waits rather than lose retransmit state. A reused session id cannot be detected by subscribers, so the tools generate a unique one per start.
 - **Demodulator:** tested on synthetic IQ, the [November 30 single-channel recording](../REPRODUCING.md#november-30-real-iq-results) and [paired IQ](../REPRODUCING.md#december-8-paired-capture). It uses 4-lane SIMD through GCC/Clang vector extensions. It runs in `adsb-live` on IQ files and stdin. The live `--iq rtlsdr` path has passed tests with a test device and still needs a physical dongle run.
-- **A/B processing.** The independent paired-capture decode union and [aligned offline magnitude diversity](../REPRODUCING.md#offline-ab-iq-diversity) have real-data results. Coherent beamforming needs phase, delay, gain and antenna-geometry calibration. Relative IQ clock agreement is distinct from coherent array calibration.
-- **Demo measurements.** Preserve physical receiver and channel IDs before
-  frame arbitration. Join aligned event matches with per-channel SNR and
-  calibrated carrier estimates, then summarize mean frequency and sample
-  standard deviation over a stated window. The coherent beam comparison and
-  site-specific ray trace are part of the planned RF demo.
-  [Method and display requirements](../REPRODUCING.md#rf-evidence-for-the-skyline-demo)
+- **A/B processing.** The [December 9 study](../bench/coherent/DEC09_BATCH.md) compares the independent channels. The [December 14 helicopter replay](../bench/coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows) adds 62 broadcasts through beamforming. Absolute bearing still needs independent verification of the antenna positions and hardware phase.
+- **Demo measurements.** The [RF statistics](../bench/group05/README.md#full-pass-rf-statistics) preserve receiver and channel evidence before frame arbitration. The [skyline study](../README.md#a-missing-helicopter-report-over-chicago) reports a provisional match between a moving light and the projected helicopter track.
 - The WebSocket gateway (Node) is in [`gateway/`](../gateway/README.md).

@@ -1,6 +1,6 @@
 # ADS-B System Deployment Guide for Raspberry Pi
 
-> **Fall 2025 deployment guide.** These instructions apply to the archived Group 19 stack. For Group 09, start with the [current project tools](../../SETUP.md).
+> **Fall 2025 archive.** These instructions assume the [original checkout layout](README.md). Set the service account and home directory in the systemd and Nginx examples to match the Pi. For Group 09, use the [current setup guide](../../SETUP.md).
 
 This guide covers deploying both the optimized ADS-B streamer and web application on a Raspberry Pi.
 

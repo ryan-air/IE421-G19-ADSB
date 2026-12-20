@@ -1,4 +1,4 @@
-// Browser client for the track gateway. The staged Group 05 viewer supplies
+// Browser client for the track gateway. The staged Cesium viewer supplies
 // websocketUrl and serves a local copy of the protocol module. Same-origin
 // clients can use the default /gateway/ws and /gateway/gateway_protocol.mjs.
 // onRender receives the latest synchronized table on an animation frame.

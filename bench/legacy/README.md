@@ -2,22 +2,30 @@
 
 Measures the Fall 2025 system as delivered (the "before") and the new pipeline end to end (the "after"), on the same synthetic traffic, frame by frame against ground truth (README_UPDATES.md §11.5). See the [historical results](../results/legacy-baseline/report.md) and [current signal-recovery measures](../../README_UPDATES.md#current-analytics-plan).
 
+Run from the repository root with Docker Compose and about 2 GB of free disk.
+The examples use separate output directories to preserve the published
+summaries in `bench/results/legacy-baseline/`.
+
 ```bash
-bench/legacy/run.sh                                   # full sweep: 50, 200, 1000, 3000 aircraft, 120 s each, both systems (~25 min)
-SCENARIOS="6000" bench/legacy/run.sh                   # heavier load: needs ~2 GB free disk; check feeder lateness
-SCENARIOS="50 200" DURATION=60 bench/legacy/run.sh    # quick run
+# Quick run
+RESULTS_DIR="$PWD/build/legacy-check" SCENARIOS="50 200" DURATION=60 bench/legacy/run.sh
+
+# Full sweep of 50, 200, 1,000 and 3,000 aircraft, 120 seconds each, about 25 minutes
+RESULTS_DIR="$PWD/build/legacy-full" bench/legacy/run.sh
 ```
 
-Requires Docker and about 2 GB of free disk. Results go to `bench/results/legacy-baseline/`. Each run's raw logs are deleted once analyzed; set `KEEP_RAW=1` to keep them in `bench/legacy/out/` (not committed).
+Set `SCENARIOS="6000"` for the heavier load and check feeder lateness in
+the report. Set `KEEP_RAW=1` to retain logs in `bench/legacy/out/` until
+the next run.
 
 ## What runs
 
 ```
-adsb-synth ──.adsbrec──▶ feeder.py ──Beast──▶ readsb ──SBS-1 :30003──▶ adsb_streamer_optimized.py ──▶ Postgres
- (traffic +            (real-time pace)     (dump1090                   (Fall 2025, production flags:      │
-  ground truth)                              stand-in)                   --batch-size 100 --flush 1.0)      ▼
-                                                                                         ads/server.js  /api/aircraft
-                                                                                         (Fall 2025)    (the map polls every 2 s)
+adsb-synth → .adsbrec → feeder.py → Beast → readsb
+                                              ↓ SBS-1 on port 30003
+                                   adsb_streamer_optimized.py
+                                              ↓
+Browser ← /api/aircraft ← ads/server.js ← Postgres
 ```
 
 | Piece | Stand-in for | Notes |
@@ -26,7 +34,7 @@ adsb-synth ──.adsbrec──▶ feeder.py ──Beast──▶ readsb ──S
 | `feeder.py` | RTL-SDR | Sends each frame to readsb's Beast input at the moment it would have arrived |
 | readsb v3.16.21 | dump1090 on the Pi | Same software family, default output buffering. Pinned tag, built from source. |
 | Postgres 16 | Supabase | Local, SSL on: the Fall 2025 server always connects with SSL |
-| Streamer, web server | — | Run exactly as delivered: `ads-b-receiver/` and `ads/` from the git tag `fall2025-final` |
+| Streamer, web server | — | The `fall2025-final` versions use 100-record batches, a one-second flush interval and two-second browser polling. |
 
 **The after pass.** For each fleet size, the same recording is then fed again, in real time, to a fresh readsb, and the new pipeline runs alone:
 
@@ -36,9 +44,16 @@ feeder.py ──Beast──▶ readsb ──Beast :30005──▶ adsb-live ─�
                                                publisher, retransmit)         conflated fan-out)  + /api/aircraft from memory
 ```
 
-readsb is the same build and configuration in both passes; it stays in the "after" path as the receiver stand-in until the project's own demodulator (Workstream A) replaces it. The gateway runs on the image's Node.js, the same one that runs the Fall 2025 web server.
+Both passes use the same readsb build and configuration so the comparison
+measures the pipeline downstream of the receiver. To measure Group 09’s
+own IQ demodulator, use the [receiver comparison](../../REPRODUCING.md#november-30-real-iq-results).
 
-**The Fall 2025 code comes from the git tag `fall2025-final`, not from the working tree.** The tag points at the last commit of the Fall 2025 GitLab repository (`7b52633`, 2025-12-21). `run.sh` extracts `ads/` and `ads-b-receiver/` from it with `git archive` into `bench/legacy/fall2025/` (gitignored, recreated every run), and the image, the database schema and the processes all use that copy. The working-tree `ads/` and `ads-b-receiver/` may be changed by later work, and the "before" numbers stay those of the delivered system. `environment.json` records the tag and commit measured. Override with `FALL2025_REF=<ref>` only to measure something else on purpose.
+[The extraction script](extract-fall2025.sh) takes `ads/` and `ads-b-receiver/`
+from the Git tag `fall2025-final` (`7b52633`, December 21, 2025) and recreates
+`bench/legacy/fall2025/` on every run. Changes to the [archived web app](../../archive/fall-2025/README.md)
+or the [streamer](../../ads-b-receiver/README.md) leave this baseline intact.
+`environment.json` records the measured revision. Use `FALL2025_REF` to
+select a different revision explicitly.
 
 The Fall 2025 code is not modified. Two database fixes are applied at startup, both as separate init scripts:
 - [`supabase_roles.sql`](supabase_roles.sql) creates the Supabase roles (`authenticated`, ...) that `schema.sql` grants permissions to.
@@ -104,9 +119,9 @@ Finally the recording is replayed through the new pipeline's core alone (`adsb-r
 
 - **Lower bound on production latency:** Postgres is local. In production every batch crossed the internet to Supabase.
 - **Browser columns:** estimates, as described above. Rendering itself is not included for either system, nor the Fall 2025 map's 2 s marker animation (the new map moves markers immediately).
-- **readsb buffering is in both paths:** with default settings it batches its output, which accounts for most of the new pipeline's WebSocket latency. Removing it is Workstream A's job, not this benchmark's.
+- **readsb buffering is in both paths:** with default settings it batches its output, which accounts for most of the new pipeline's WebSocket latency. The [direct IQ path](../../REPRODUCING.md#iq-into-the-live-pipeline) measures latency without this step.
 - **Probe resolution:** about 100 ms, which adds about 50 ms on average to database and API latencies (in both passes). The WebSocket probe has no polling delay.
-- **Machine dependence:** throughput limits and CPU use depend on the machine. Rerun on the benchmark host for the final report. The latency structure (batch flush, rate limit, polling) is machine-independent.
+- **Machine dependence:** throughput limits and CPU use depend on the machine. The latency structure (batch flush, rate limit, polling) is machine-independent.
 - **One system at a time:** the two passes run sequentially on the same input, so neither competes with the other for CPU. Background load on the host still affects both.
 - **CPU:** `adsb-live`'s track-state thread spins instead of sleeping, so it uses one core even at light load (a latency-for-CPU trade, as in feed handlers).
 - **Load-generator limit:** at very high load the Python feeder itself may fall behind, so check "feeder lateness" in the report. Where it is large, that run measures the feeder, not the pipeline.

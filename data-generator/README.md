@@ -1,43 +1,28 @@
-# Aircraft Data Generator
+# Fall 2025 mock aircraft generator
 
-> **Fall 2025 database traffic generator.** These instructions apply to the archived Group 19 stack. For Group 09, start with the [current project tools](../core/README.md#synthetic-iq-workstream-a-readme_updatesmd-224).
+This archived Node.js service writes simulated tracks to PostgreSQL.
+For Group 09’s signal experiments, use the [IQ Workbench](../bench/iq-gui/USER_GUIDE.md)
+or the [C++ generator](../core/README.md#synthetic-iq-workstream-a-readme_updatesmd-224).
+The current dashboard receives tracks through the gateway.
 
-A separate service that continuously generates and inserts mock aircraft data into Supabase for testing purposes.
+## Run the archived generator
 
-## Setup
+Use a disposable database with the legacy `aircraft`, `aircraft_history` and
+`aircraft_sessions` tables. The [receiver schema](../ads-b-receiver/schema.sql)
+creates a separate set of tables for real traffic. The generator deletes old
+history and removes generated aircraft when they leave range or the service
+shuts down.
 
-1. **Install dependencies:**
-   ```bash
-   cd data-generator
-   npm install
-   ```
+Set `DATABASE_URL` in your shell or in `data-generator/.env`. From the
+repository root, run
 
-2. **Configure database:**
-   - Make sure the parent directory has a `.env` file with `DATABASE_URL` set
-   - Or create a `.env` file in this directory with your Supabase connection string
+```bash
+cd data-generator
+npm ci
+npm start
+```
 
-3. **Run the service:**
-   ```bash
-   npm start
-   ```
-
-## How it works
-
-- Generates 3-8 mock aircraft around Champaign, IL
-- Updates aircraft positions every 2 seconds (simulating movement)
-- Aircraft move in their current heading direction
-- Occasionally adds/removes aircraft to simulate traffic
-- Inserts all data directly into Supabase
-
-## Features
-
-- Realistic aircraft movement simulation
-- Random flight numbers and hex codes
-- Varying altitudes (10,000-40,000 ft)
-- Varying speeds (200-600 kt)
-- Continuous updates every 2 seconds
-
-## Usage
-
-Run this service in a separate terminal while your main web server is running. The website will automatically display the aircraft as they're added to the database.
-
+[The generator](index.js) starts with three to eight aircraft around
+Champaign, Illinois, and updates their positions every two seconds.
+`MAX_RANGE_NM` controls the sensor radius in nautical miles and defaults to 200.
+Use **Ctrl+C** to stop the service. See [NOTICE](../NOTICE) for attribution and reuse.

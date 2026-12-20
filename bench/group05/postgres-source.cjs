@@ -41,7 +41,7 @@ function registerPostgres(app) {
   if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600) {
     throw new Error('GROUP05_DB_WINDOW_SECONDS must be an integer from 1 to 3600.');
   }
-  if (!process.env.PGDATABASE) throw new Error('Set PGDATABASE for the Group 05 PostgreSQL source.');
+  if (!process.env.PGDATABASE) throw new Error('Set PGDATABASE for the dashboard PostgreSQL source.');
 
   let inFlight;
   let lastSuccess;

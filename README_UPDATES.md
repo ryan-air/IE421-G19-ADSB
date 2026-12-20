@@ -1,6 +1,6 @@
 # Group 09 Project Plan and Updates
 
-IE 421, University of Illinois Urbana-Champaign. Updated December 19, 2026.
+IE 421, University of Illinois Urbana-Champaign. Updated December 20, 2026.
 
 ## Current analytics plan
 
@@ -9,15 +9,15 @@ The project studies how many valid aircraft signals can be recovered from real n
 | Priority | Deliverable | Current evidence and next milestone |
 |---|---|---|
 | 1 | Weak-signal recovery on held-out IQ | In the [five-path comparison](core/bench/RECOVERY_COMPARISON.md), SIC added the most candidates beyond default. A [longer scan after weak-bit repairs](bench/coherent/DEC09_BATCH.md#why-bounded-repair-skipped-nine-clean-replies) restored all nine missing December 9 replies. Check unresolved additions against an independent receiver. |
-| 2 | Dual-channel recovery and direction | Retaining both receivers and adding beams recovered 19 more replies in a [three-aircraft December 9 test](bench/coherent/DEC09_BATCH.md#what-a-beam-actually-decoded). Measure the directed baseline and relative hardware phase to check absolute bearing. |
+| 2 | Dual-channel recovery and direction | The [December 14 helicopter replay](bench/coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows) gained 62 broadcasts over the 745 heard on either channel. Check the fitted antenna geometry and hardware phase against a surveyed installation before claiming absolute bearing. |
 | 3 | Scenario generator and calibrated frequency analytics | November settings approximated the main carrier spread on [December 9](bench/coherent/DEC09_BATCH.md#traffic-and-carrier-measurements). Check the updated traffic mix against the same DF0 and DF17 rates, high-offset tail and drift. |
-| 4 | Skyline association and RF demonstration | Use a small matching IQ/video interval. Verify camera time and pose against independent visual aircraft passes, then use the previous group's **Spring 2025 UI** to show one aircraft pass with a beamforming comparison, a site-specific RF ray trace, and the number and identities of channels that decoded each reply. Include SNR, estimated carrier frequency and its standard deviation. [Demo measurements](REPRODUCING.md#rf-evidence-for-the-skyline-demo) [Skyline pilot](REPRODUCING.md#december-9-skyline-pilot) · [UI baseline](bench/group05/README.md#launch) |
+| 4 | Skyline association and RF demonstration | A [camera fit using three aircraft](README.md#a-missing-helicopter-report-over-chicago) put N4174L within 10 pixels of a candidate light in 100 of 104 frames. Verify the identity and clock alignment on another clip. Compare [replay measurements](bench/group05/README.md#full-pass-rf-statistics) with [modeled paths](bench/coherent/TRACK_PASS.md#per-reply-rf-evidence). |
 
 On synthetic inputs, report exact payload and time matches, false outputs, distinct aircraft, and timestamp error by SNR and overlap. On recorded IQ, give each decoder and channel its own counts and state what evidence verifies a candidate. A shared frame is corroboration. Candidates seen only by one path need separate reporting. Use the [professor feedback tracker](PROFESSOR_FEEDBACK.md) for experiments, references and open questions, [TEAM.md](TEAM.md) for owners, and [SETUP.md](SETUP.md) for commands.
 
 ## Earlier engineering plan
 
-The Fall 2025 UI described in this historical plan is [archived](archive/fall-2025/README.md). Use the [Spring 2025 Group 05 dashboard](bench/group05/README.md#launch) for current work.
+The Fall 2025 UI described in this historical plan is [archived](archive/fall-2025/README.md). Use [Group 09’s dashboard](bench/group05/README.md#launch) for current work. It builds on the original Spring 2025 renderer by Group 05.
 
 Sections 1–21 retain the original design and numbered workstreams for reference. Their latency targets, timelines and release gates describe the earlier pipeline program. See [the current analytics plan](#current-analytics-plan) for Group 09 priorities and [the reproduction guide](REPRODUCING.md) for measurement details.
 
@@ -489,33 +489,19 @@ Each stretch goal is planned to build on the core rather than start from scratch
 
 ## 16. Repository Layout
 
-New directories are added next to the existing ones. The Fall 2025 code is kept as the system-level baseline.
+The original plan also proposed exchange, backtesting and FPGA projects.
+The current checkout contains the following parts of the ADS-B project.
 
-```
-group_19_project/
-├── README.md                 # Current project entry point
-├── README_UPDATES.md         # This document
-├── PROJECT_REPORT.md         # Archived Fall 2025 report
-├── core/                     # NEW — C++20 low-latency pipeline
-│   ├── CMakeLists.txt
-│   ├── include/adsb/         #   spsc_ring, shm_ring, clock, histogram, iq, demod, arbiter, beast, modes, cpr, track_table, feed
-│   ├── src/                  #   ingest/, demod/, arbiter/, decode/, state/, publish/, transports/{udp,uring,xdp,shm}/, recovery/, conflate/
-│   ├── tools/                #   iq-recorder, frame-recorder, replayer, loadgen, feed-cli
-│   ├── tests/  fuzz/  bench/
-│   └── scripts/              #   tune-host.sh, ptp-setup.sh, resctrl-setup.sh
-├── itch/                     # NEW — ITCH 5.0 parser, L3 book, MoldUDP64 replayer
-├── backtest/                 # NEW (stretch) — strategy API, matching simulation
-├── fpga/                     # NEW (stretch) — SystemVerilog + Verilator testbenches
-├── spec/                     # NEW — TLA+ models of the feed protocol
-├── protocol/                 # NEW — feed_spec.md + schema → C++ / JS / Python generators
-├── gateway/                  # NEW — Node multicast → WebSocket bridge
-├── fusion/                   # NEW — Python camera fusion
-├── bench/results/            # NEW — benchmark JSON + plots
-├── data/recordings/          # NEW — small samples (large files kept outside git)
-├── ads/                      # Existing web app — modified to consume the gateway
-├── ads-b-receiver/           # Existing Python streamer — "before" baseline
-└── data-generator/           # Existing mock generator
-```
+| Path | Purpose |
+|---|---|
+| [core/](core/README.md) | C++20 generator, demodulator, tracking, feed and replay tools |
+| [protocol/](protocol/feed_spec.md) and [spec/](spec/README.md) | Feed v1 schema, generated messages and verification models |
+| [gateway/](gateway/README.md) | Live and replayed tracks over WebSocket |
+| [bench/group05/](bench/group05/README.md) and [bench/iq-gui/](bench/iq-gui/README.md) | Dashboard adapter, replay controls and IQ Workbench |
+| [bench/coherent/](bench/coherent/README.md), [bench/matlab/](bench/matlab/README.md) and [bench/crosscheck/](bench/crosscheck/README.md) | Paired IQ studies, waveforms and decoder comparisons |
+| [bench/lab/](bench/lab/README.md) and [bench/results/](bench/results/) | Benchmark scripts and published measurements |
+| [data/](data/) | Lookup data and [recording instructions](data/BOX_IQ_PULL.md) |
+| [archive/fall-2025/](archive/fall-2025/README.md), [ads-b-receiver/](ads-b-receiver/README.md) and [data-generator/](data-generator/README.md) | Retired web app, streamer and mock data service |
 
 ---
 
@@ -615,7 +601,7 @@ Build a useful ADS-B fleet waveform generator for SDR testing, compare with Math
 
 ### 22.2 Progress so far
 
-The C++ generator and decoder run on synthetic and recorded IQ, and the MATLAB adapter gives a second view of candidate detection and timestamp accuracy. The November 30 readsb comparison matched 95.82% overall and 98.42% of DF17. The December 8 paired capture and the December 9 pilot have usable RF alignment. Offline magnitude diversity is measured, track-aided repair and SIC are experimental, and calibrated coherent beamforming and a verified video overlay remain open. [Results and commands](REPRODUCING.md)
+The C++ generator and decoder run on synthetic and recorded IQ, and the MATLAB adapter gives a second view of candidate detection and timestamp accuracy. The November 30 readsb comparison matched 95.82% overall and 98.42% of DF17. The [December 9 batch](bench/coherent/DEC09_BATCH.md) measured coverage across 25 recording pairs. MATLAB reproduced all 62 additions from the [December 14 beamforming replay](bench/coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows) on the combined samples. One of those replies also decoded on an individual channel in MATLAB. Absolute bearing and the [camera identification](README.md#a-missing-helicopter-report-over-chicago) still need independent validation. [Results and commands](REPRODUCING.md)
 
 ### 22.3 What MATLAB offers
 
@@ -660,11 +646,10 @@ Estimate carrier from the phase across decoded pulses, subtract line-of-sight Do
 
 | Need | Experiment |
 |---|---|
-| Paired IQ with capture metadata and antenna geometry | Relative delay, phase and gain calibration, beamforming and angle of arrival on held-out sessions |
+| Surveyed antenna positions and a hardware phase reference for paired IQ | Relative delay, phase and gain calibration, beamforming and angle of arrival on held-out sessions |
 | Long captures plus documented, independently checked oscillator reference | Frequency offset, jitter and drift by aircraft and session. Include a stationary-point control when possible. |
-| Matching skyline clips with phone and recorder timestamp metadata | Camera pose, timestamp offset, visible aircraft associations and weather controls |
-| Original Spring 2025 UI source and revision | Demo integration using the professor's required interface |
-| Physical RTL-SDR and a NIC-capable benchmark host | Optional live-ingest and transport characterization |
+| Independent skyline clips with verified aircraft identities and timing | Camera pose, timestamp offset, visible aircraft associations and weather controls |
+| Physical RTL-SDR and a host with two spare zero-copy NIC ports | Optional live-ingest and transport characterization |
 
 ### 22.7 Ideas from the discussion of 2026-12-02
 

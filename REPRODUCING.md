@@ -39,8 +39,8 @@ From [SETUP.md](SETUP.md) §2:
 
 | Need | For |
 |---|---|
-| CMake ≥ 3.24, a C++20 compiler (GCC or Clang; Apple clang 15+ on macOS), git; Ninja optional | Everything in `core/` |
-| Internet access on the first configure | GoogleTest and Google Benchmark are downloaded |
+| CMake 3.25+ for presets or 3.24+ for direct builds, a C++20 compiler (GCC or Clang, Apple Clang 15+ on macOS) and Git. Ninja is optional. | Everything in `core/` |
+| Internet access on the first test or benchmark build | CMake downloads GoogleTest or Google Benchmark as needed |
 | Python 3 | `protocol/gen.py`, the scoring scripts, the benchmark analysis |
 | Node 22 | `gateway/`, the JavaScript protocol test |
 | Java 11+ and curl | TLC (`spec/run-tlc.sh`) |
@@ -345,12 +345,11 @@ gateway/scripts/check-gateway.sh core/build/release
 
 ### Live map
 
-Use the [Spring 2025 Group 05 launch guide](bench/group05/README.md#launch)
-for the dashboard on port 8001. The gateway exposes
-[statistics](http://127.0.0.1:8080/gateway/stats) and the WebSocket
-`ws://127.0.0.1:8080/gateway/ws`. The optional
-[IQ Workbench replay](bench/iq-gui/USER_GUIDE.md#open-the-workbench-in-group-05)
-uses a separate local gateway on port 8180.
+Use the [dashboard launch guide](bench/group05/README.md#launch) for the
+map on port 8001. The gateway exposes [statistics](http://127.0.0.1:8080/gateway/stats)
+and the map WebSocket at `ws://127.0.0.1:8080/gateway/map/ws`.
+[IQ Workbench replay](bench/iq-gui/USER_GUIDE.md#open-the-workbench-in-the-dashboard)
+starts a separate local gateway on an automatically assigned port.
 
 Browser stand-in with latency (gateway/README.md): `node gateway/bin/adsb-ws-client.mjs` (`--slow-ms N` for a slow client, `--window N` for flow control).
 
@@ -362,11 +361,12 @@ Browser stand-in with latency (gateway/README.md): `node gateway/bin/adsb-ws-cli
 
 ---
 
-## Spring 2025 Group 05 demo
+## Group 09 dashboard demo
 
-The [Group 05 launch and verification guide](bench/group05/README.md) retrieves
-the pinned Box source, stages its original Cesium GUI outside the checkout,
-and connects it to the gateway for replay or paced IQ.
+The [launcher](bench/group05/README.md#launch) stages the original Spring 2025
+Cesium viewer by Group 05 in `core/build/spring-dashboard-bundle/` and
+connects Group 09’s track feed. Use the [manual setup](bench/group05/README.md#manual-setup-and-test-flight)
+to prepare a separate copy and generate a Chicago test flight.
 
 ## Before/after benchmark against the Fall 2025 system
 
@@ -380,7 +380,7 @@ SCENARIOS="50 200 1000 3000 6000" bench/legacy/run.sh # adds the 6,000-aircraft 
 
 | | |
 |---|---|
-| Runtime | About 25 minutes for the default sweep (SETUP.md says about 20) |
+| Runtime | About 25 minutes for the default sweep |
 | Disk | About 2 GB free; image `legacy-bench:latest` |
 | Output | `bench/results/legacy-baseline/report.md`, `environment.json`, `n<N>/{summary.txt,metrics.json,new_pipeline.txt}` (overwrites the committed results; set `RESULTS_DIR` to write elsewhere) |
 | Options | `KEEP_RAW=1` keeps raw logs in `bench/legacy/out/`; `FALL2025_REF=<ref>` measures another ref (only on purpose) |
@@ -503,7 +503,7 @@ rotation uses wall-clock receipt time. Use the offline path for historical
 event times. When appending to an existing test database, Group 24's
 `--id-offset` avoids reusing message IDs.
 
-For the recorded Beast TCP → Group 24 ingestion → PostgreSQL → Spring Group 05
+For the recorded Beast TCP → Group 24 ingestion → PostgreSQL → Group 09
 dashboard reproduction, see the [database-backed demo](bench/group05/POSTGRES.md).
 
 **Existing work reused.** Aadyanth Rao and Aryan Patel's
@@ -515,8 +515,8 @@ top-level license grant. This integration invokes their separate checkout
 and does not copy its implementation. Their decoder gitlink pins this
 repository at `af48290cf0db3b73d3a6ef1d30379ea75f6ca983`; their FlightAware
 `dump1090-fa` reference pins `465e06330372ab0586a6a5063c66b60a8750f2b6`
-and is not built or used here. The commands select our current decoder with
-`G19_CORE`, validated against baseline `f5f5e77`. Ryan Santosh's recording,
+and is not built or used here. Group 24’s CMake option
+`G19_CORE` selects the Group 09 decoder, validated against baseline `f5f5e77`. Ryan Santosh's recording,
 Beast and decoder paths, and the team's RF improvements, supply the wire data.
 The wire and file contracts were checked against `core/include/adsb/ingest/beast.hpp`,
 `beast_import.hpp`, and `core/include/adsb/record/recording.hpp`. See
@@ -524,9 +524,9 @@ The wire and file contracts were checked against `core/include/adsb/ingest/beast
 
 **New contribution.** Aniket Shandilya's integration adds the offline
 recording export, conversion checks and demonstration with AI-assisted
-development. The Spring 2025 Group 05 GUI source, revision, reuse terms,
-and frontend query/API contract remain to be supplied or verified. No Group
-05 code or substitute GUI is included.
+development. See the [dashboard credits](bench/group05/README.md#existing-work-reused)
+for the original Group 05 source, pinned version and reuse terms, and
+[the PostgreSQL integration](bench/group05/POSTGRES.md) for the query path.
 
 ---
 
@@ -969,11 +969,12 @@ cover per-reply channel and beam SNR, a known-bearing reference fit, and a
 finite horizontal reflector model. The supplied recording has measured SNR;
 absolute azimuth and modeled site paths require the installation survey.
 
-The [coherent comparison](bench/coherent/README.md) has tested synthetic
-controls. The [carrier study](#transponder-carrier-frequency-study-method)
-provides frequency estimation methods. Joining their output with the track
-and the validated video pass in the [Spring 2025 viewer](bench/group05/README.md#planned-rf-demo-overlay)
-is a demo deliverable.
+The [December 14 replay](bench/coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows)
+extends the [synthetic controls](bench/coherent/README.md) to recorded helicopter passes.
+Compare the [full-pass RF statistics](bench/group05/README.md#full-pass-rf-statistics)
+with the [carrier study](#transponder-carrier-frequency-study-method) for
+the distinction between received frequency and corrected transmitter offset.
+The [camera fit](README.md#a-missing-helicopter-report-over-chicago) remains provisional.
 
 ### Offline coherent diversity and angle of arrival
 

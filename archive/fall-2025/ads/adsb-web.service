@@ -7,16 +7,16 @@ Wants=network-online.target
 Type=simple
 User=jdoe
 Group=jdoe
-WorkingDirectory=/home/jdoe/adsb-receiver/group_19_project/ads
+WorkingDirectory=/home/jdoe/adsb-web
 
 # Load environment variables from .env file (for DATABASE_URL)
-EnvironmentFile=/home/jdoe/adsb-receiver/group_19_project/ads/.env
+EnvironmentFile=/home/jdoe/adsb-web/.env
 
 # Set Node environment to production
 Environment="NODE_ENV=production"
 
 # Run the Node.js server
-ExecStart=/usr/bin/node /home/jdoe/adsb-receiver/group_19_project/ads/server.js
+ExecStart=/usr/bin/node /home/jdoe/adsb-web/server.js
 
 # Restart on failure
 Restart=always

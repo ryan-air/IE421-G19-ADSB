@@ -101,7 +101,15 @@ missing terrain grids, choose **Import original IQ** and supply the pair.
 
 ## Enable MATLAB
 
-Stop the server and restart it with the path to a licensed MATLAB executable.
+**C++ generator** is the default. When `./start.sh` finds MATLAB, it enables
+**MATLAB generator** in the **IQ source** menu. The launcher checks for
+`matlab` on your `PATH` first, then looks for the newest MATLAB release in
+`/Applications`, `~/Applications`, `/usr/local/MATLAB`, `/opt/MATLAB` and
+`~/MATLAB`. If you install MATLAB or change your `PATH` while the dashboard
+is running, run `./stop.sh` and then `./start.sh`. The startup log lists the
+selected executable. MATLAB starts only when you run a MATLAB scenario.
+
+For the standalone Workbench, restart the server with the path to a licensed MATLAB executable.
 For example, on macOS with R2025b installed in Applications, run
 
 ```bash

@@ -4,6 +4,27 @@
 set -euo pipefail
 source "$(dirname "$0")/stop.sh"
 
+find_matlab() {
+  local candidate latest= release=
+  if candidate=$(type -P matlab) && [[ -f $candidate && -x $candidate ]]; then
+    printf '%s\n' "$candidate"
+    return
+  fi
+
+  # Release names sort chronologically across both app bundles and Linux installs.
+  for candidate in /Applications/MATLAB_R*.app/bin/matlab ~/Applications/MATLAB_R*.app/bin/matlab \
+                   /usr/local/MATLAB/R*/bin/matlab /opt/MATLAB/R*/bin/matlab ~/MATLAB/R*/bin/matlab; do
+    [[ -f $candidate && -x $candidate ]] || continue
+    [[ $candidate =~ (R[0-9]{4}[ab])(\.app)?/bin/matlab$ ]] || continue
+    if [[ ${BASH_REMATCH[1]} > $release ]]; then
+      release=${BASH_REMATCH[1]}
+      latest=$candidate
+    fi
+  done
+  [[ -n $latest ]] || return 1
+  printf '%s\n' "$latest"
+}
+
 # This process stays in the background and owns both Node children.
 if [[ ${1:-} == --supervise ]]; then
   stage=$2
@@ -19,7 +40,12 @@ if [[ ${1:-} == --supervise ]]; then
   trap 'exit 0' INT TERM HUP
   node "$gateway_cli" --listen 127.0.0.1:8080 --feed 127.0.0.1:41900 &
   gateway_pid=$!
-  PORT=${PORT:-8001} node "$stage/server.js" &
+  dashboard=(node "$stage/server.js")
+  if matlab=$(find_matlab); then
+    echo "IQ Workbench MATLAB: $matlab"
+    dashboard+=(--matlab "$matlab")
+  fi
+  PORT=${PORT:-8001} "${dashboard[@]}" &
   dashboard_pid=$!
   # macOS ships Bash 3.2, which lacks wait -n.
   while kill -0 "$gateway_pid" 2>/dev/null && kill -0 "$dashboard_pid" 2>/dev/null; do sleep 1; done

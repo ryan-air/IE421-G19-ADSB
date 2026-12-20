@@ -21,8 +21,14 @@ try {
   if (await workbench.count()) {
     const panel = page.locator('#group05-iq-panel');
     assert.equal(await panel.locator('iframe').getAttribute('src'), null);
+    const schemaResponse = page.waitForResponse(response => response.url().endsWith('/api/schema'));
     await workbench.click();
-    const aircraft = panel.frameLocator('iframe').locator('input[name="aircraft"]');
+    const {matlab} = await (await schemaResponse).json();
+    const frame = panel.frameLocator('iframe');
+    const source = frame.locator('#source:enabled');
+    assert.equal(await source.inputValue(), 'cpp');
+    assert.equal(await source.locator('option[value="matlab"]').isEnabled(), matlab);
+    const aircraft = frame.locator('input[name="aircraft"]');
     await aircraft.fill('17');
     await panel.locator('#group05-iq-close').click();
     const importButton = page.locator('#dashboard-import');

@@ -17,7 +17,8 @@ provides anomaly training and scoring. The aircraft feed does not use it.
 The adapter stages the original application outside this repository. It
 replaces the simulation input with the existing Group 09 WebSocket feed and
 hands positions to Group 05's existing entity renderer and collision view.
-Group 24 is the parallel archival path for the same Beast messages.
+Group 24 also archives Beast messages into PostgreSQL. The dashboard can use
+that database as an opt-in aircraft source. [Launch and measurements](POSTGRES.md)
 
 ```text
 IQ → adsb-demod → Beast → adsb-beast-import → .adsbrec
@@ -25,7 +26,7 @@ IQ → adsb-demod → Beast → adsb-beast-import → .adsbrec
                   │                        adsb-publish
                   │                             ↓
                   │                       Group 09 gateway → Group 05 Cesium
-                  └→ Group 24 beast2parquet → load_parquet.py → PostgreSQL
+                  └→ Group 24 ingestion → PostgreSQL → Group 05 Express → Cesium
 ```
 
 The live path is `adsb-live --iq ... --publish` into the same gateway. Recorded

@@ -81,3 +81,60 @@ test('withhold invalid positions and retain missing kinematics as null', () => {
   assert.equal(convert({...aircraft, lat: NaN}, u), null);
   assert.equal(convert({...aircraft, lon: 181}, u), null);
 });
+
+test('map PostgreSQL positions with UTC precision and their original altitude reference', () => {
+  const row = {hex: '00BEEF', callsign: 'TEST123', lat: 41.9, lon: -87.6,
+    altitude: 4500, gnss: true, surface: false, eventNs: '1797357600123456000', category: 'A3'};
+  const fromPostgres = window.group05Tracks.fromPostgres;
+  const a = fromPostgres(row);
+  assert.equal(a.hex, '00BEEF');
+  assert.equal(a.label, 'TEST123');
+  assert.equal(a.eventNs, row.eventNs);
+  assert.equal(a.alt_baro, 4500);
+  assert.equal(a.altitudeReference, 'gnss');
+  assert.equal(a.emitterClass, 'Large (ADS-B)');
+  assert.equal(a.gs, null);
+  assert.equal(a.track, null);
+  assert.equal(fromPostgres({...row, gnss: false}).altitudeReference, 'barometric');
+  assert.equal(fromPostgres({...row, altitude: null}), null);
+  const surface = fromPostgres({...row, surface: true, altitude: null, gnss: null});
+  assert.equal(surface.alt_baro, 0);
+  assert.equal(surface.altitudeReference, null);
+  assert.equal(surface.surfacePosition, true);
+  assert.equal(fromPostgres({...row, lon: 181}), null);
+});
+
+test('replay takes over the database source and cancels any outstanding snapshot', async () => {
+  const adapterWindow = {};
+  const source = {value: 'feed', addEventListener() {}};
+  const status = {textContent: ''};
+  const pending = [];
+  const snapshots = [];
+  const sockets = [];
+  adapterWindow.startLiveFeed = ({websocketUrl}) => {
+    sockets.push(websocketUrl);
+    return {stop() {}};
+  };
+  vm.runInNewContext(readFileSync(new URL('./track-adapter.js', import.meta.url), 'utf8'), {
+    window: adapterWindow, URLSearchParams, AbortController, AbortSignal, setTimeout, clearTimeout,
+    location: {search: '?source=postgres'},
+    document: {getElementById: id => id === 'group05-aircraft-source' ? source : status},
+    fetch: (_url, {signal}) => new Promise(resolve => pending.push({signal, resolve})),
+  });
+
+  const adapter = adapterWindow.group05Tracks;
+  adapter.connect(tracks => snapshots.push(tracks));
+  assert.match(status.textContent, /PostgreSQL/);
+  adapter.useReplay('ws://localhost/replay');
+  assert.ok(pending[0].signal.aborted);
+  assert.equal(source.disabled, true);
+  assert.deepEqual(sockets, ['ws://localhost/replay']);
+  pending[0].resolve({ok: true, json: async () => ({tracks: [{}]})});
+  await new Promise(setImmediate);
+  assert.equal(snapshots.length, 2); // The initial clear and the source-switch clear.
+  assert.match(status.textContent, /replay/);
+  adapter.useReplay(null);
+  assert.equal(source.disabled, false);
+  assert.equal(pending.length, 2);
+  assert.match(status.textContent, /PostgreSQL/);
+});

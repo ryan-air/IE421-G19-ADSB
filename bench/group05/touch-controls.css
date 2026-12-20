@@ -60,7 +60,7 @@
 #collisionBox li button { display: block; padding: 8px; min-height: 44px; }
 #collisionBox span { display: block; }
 #collisionBox .risk-info { white-space: pre-line; }
-#group05-feed-status {
+#group05-source-control, #group05-feed-status {
   max-width: 100%; box-sizing: border-box; padding: 3px 9px;
   border-radius: 4px; background: var(--panel); font-size: 12px;
 }

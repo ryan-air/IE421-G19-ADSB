@@ -10,12 +10,13 @@ import {validateSite} from '../matlab/beamforming/site-trace.mjs';
 import {playbackSpeedSelect, workbenchPanel} from './workbench-panel.mjs';
 
 const {values, positionals: [source, destination, socket = 'ws://127.0.0.1:8080/gateway/ws', extra]} = parseArgs({
-  options: {'with-workbench': {type: 'boolean'}, 'without-workbench': {type: 'boolean'}, 'iq-build': {type: 'string'}, 'beam-site': {type: 'string'}},
+  options: {'with-postgres': {type: 'boolean'}, 'with-workbench': {type: 'boolean'}, 'without-workbench': {type: 'boolean'}, 'iq-build': {type: 'string'}, 'beam-site': {type: 'string'}},
   allowPositionals: true
 });
 if (!source || !destination || extra) {
-  throw new Error('usage: prepare.mjs GROUP05_SOURCE NEW_STAGE [GATEWAY_WS_URL] [--iq-build BUILD_DIR] [--beam-site SURVEY.json] [--with-workbench | --without-workbench]');
+  throw new Error('usage: prepare.mjs GROUP05_SOURCE NEW_STAGE [GATEWAY_WS_URL] [--with-postgres] [--iq-build BUILD_DIR] [--beam-site SURVEY.json] [--with-workbench | --without-workbench]');
 }
+const postgres = values['with-postgres'];
 const bundled = values['with-workbench'];
 const managed = !values['without-workbench'];
 if (bundled && !managed) throw new Error('Choose either --with-workbench or --without-workbench.');
@@ -217,6 +218,7 @@ index = replaceOnce(index, '    <div id="collisionBox">', `    <div id="group05-
     <div id="group05-traffic">
     <div id="collisionBox">`);
 index = replaceOnce(index, '    <div id="controlPanel">', `
+    ${postgres ? '<label id="group05-source-control">Aircraft source <select id="group05-aircraft-source"><option value="feed">Track feed</option><option value="postgres">PostgreSQL</option></select></label>' : ''}
     <output id="group05-feed-status" aria-live="polite"></output>
     <div id="group05-activity">
       <details id="group05-tools" open>
@@ -293,6 +295,11 @@ index = replaceOnce(index, '<script src="config-fetch.js"></script>',
     <script src="track-adapter.js"></script>
     <script src="config-fetch.js"></script>`);
 let server = await load('server.js');
+if (postgres) {
+  const staticFiles = "app.use(express.static(path.join(__dirname, 'public')));";
+  server = replaceOnce(server, staticFiles,
+    "require('./postgres-source.cjs').registerPostgres(app);\n" + staticFiles);
+}
 if (managed) {
   const originalListen = 'app.listen(PORT, () => {\n  console.log(`Server running at http://localhost:${PORT}`);\n});';
   const workbenchPort = Number(new URL(workbenchOrigin).port || 80);
@@ -396,6 +403,7 @@ for (const model of ['prediction.mjs', 'turn_forecast.mjs', 'flight_models.mjs',
 }
 await cp(new URL('../../gateway/public/gateway_protocol.mjs', import.meta.url),
   join(stage, 'public/gateway/gateway_protocol.mjs'));
+if (postgres) await cp(new URL('./postgres-source.cjs', import.meta.url), join(stage, 'postgres-source.cjs'));
 await writeFile(join(stage, 'server.js'), server);
 await writeFile(join(stage, 'public/index.html'), index);
 await writeFile(join(stage, 'public/atc_collision_tracker.js'), renderer);

@@ -503,6 +503,9 @@ rotation uses wall-clock receipt time. Use the offline path for historical
 event times. When appending to an existing test database, Group 24's
 `--id-offset` avoids reusing message IDs.
 
+For the recorded Beast TCP → Group 24 ingestion → PostgreSQL → Spring Group 05
+dashboard reproduction, see the [database-backed demo](bench/group05/POSTGRES.md).
+
 **Existing work reused.** Aadyanth Rao and Aryan Patel's
 [Group 24 repository](https://github.com/AadyanthRao/IE421_ADSB_DB/tree/5d6e62636cffc9cdd92f693c209b1a7f7e6702db)
 supplies `converter/src/beast2parquet.cpp`, `db/schema.sql`,

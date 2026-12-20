@@ -6,6 +6,16 @@ We use recorded 1090 MHz radio samples to find aircraft messages buried in noise
 
 **[Launch the IQ Workbench](bench/iq-gui/USER_GUIDE.md)** to try a nine-message collision experiment in your browser. Generate IQ with C++ or [import a MATLAB recording](bench/iq-gui/USER_GUIDE.md#import-a-recording) and see which transmissions the decoder recovered. Both paths work without a MATLAB installation. The first run needs no radio hardware, recorded data, or database.
 
+## A missing helicopter report over Chicago
+
+In our December 14, 2026 recording, two position reports from helicopter **N4174L** arrived 944 milliseconds apart. We aligned and added the signals from two channels of one Pluto+ radio. At **173.079 seconds**, the decoder found a [position report](bench/matlab/beamforming/dec14-helicopters-rf.jsonl#L464-L468) that neither channel had decoded alone. It split the gap into 518 ms and 426 ms.
+
+Across both helicopters, beamforming recovered **62 additional messages**, bringing the [December 14 replay](bench/coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows) from **745 to 807 distinct broadcasts (+8.3%)**. We counted each broadcast once when the C++ decoder read it on either or both channels. N4174L gained 20 messages and N145MC gained 42.
+
+We used the antenna spacing and orientation estimated from December 9 recordings to steer the beam during gaps in the original analysis. A second decoder in MATLAB reproduced all 62 additions on the combined samples. They included 27 position reports, 28 velocity reports and seven other messages.
+
+**Replay the helicopter pass.** Open the [helicopter map](http://127.0.0.1:8001/?demo=helicopters) to see all 62 extra replies. Under **Inspect a forecast or extra reply**, select **N4174L · 173.079 s · Equal-weight reply**. Use **Next event** to step through recovered messages and forecast comparisons.
+
 ## How it fits together
 
 ```text

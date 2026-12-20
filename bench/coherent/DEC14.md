@@ -142,11 +142,22 @@ replies** that passed a second decoder check on the beam and were absent
 from both individual receiver checks. These include 16 position, 19 velocity
 and seven other broadcasts.
 
-The [helicopter demo](http://127.0.0.1:8001/?demo=helicopters) shows all
-**62 extra replies** in one timeline. N4174L has 20 (11 + 9) and N145MC
-has 42 (9 + 33). The demo keeps the original 20 and adds only the 42 that
-passed the stricter check below. The recorded-pass lab still scores the
-original 19 windows.
+The [helicopter demo](http://127.0.0.1:8001/?demo=helicopters) shows
+**62 extra replies** across both tracks, bringing the full pass from
+**745 to 807 distinct broadcasts (+8.3%)**. The baseline includes every
+reply the C++ decoder read on either channel during IQ seconds 24–288,
+counting a shared reply once. The 62 additions include 27 position reports,
+28 velocity reports and seven other messages.
+
+| Aircraft | Either channel | Original additions | Geometry additions | Demo total | Gain |
+|---|---:|---:|---:|---:|---:|
+| N4174L | 497 | 11 | 9 | 517 | 4.0% |
+| N145MC | 248 | 9 | 33 | 290 | 16.9% |
+| Both | 745 | 20 | 42 | 807 | 8.3% |
+
+The demo keeps the original 20 and adds the 42 that passed the stricter
+check below. The recorded-pass lab still scores the original 19 windows.
+The following table covers only the other 69 windows.
 
 | Aircraft | Skipped windows | Full / partial / no coverage | Receiver union in all skipped windows | C++ additions | MATLAB repeated on beam | Also on a MATLAB single | Beam only |
 |---|---:|---:|---:|---:|---:|---:|---:|

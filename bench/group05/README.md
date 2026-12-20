@@ -131,9 +131,19 @@ The details show when a marker uses the last known fix during a gap.
 Adjust **Playback speed** while running or paused. **Fit both tracks**
 returns to the overview. [Launch the two-helicopter demo](http://127.0.0.1:8001/?demo=helicopters).
 
+**Helicopter demo script.** Select **N4174L · 173.079 s · Equal-weight reply**,
+then click **Fit both tracks** to show the full-pass counts.
+
+> This position report fills a gap of almost a second. Neither channel
+> decoded it alone. Across both flights, we counted 745 distinct messages
+> when we decoded the channels separately. Beamforming recovered 62 more,
+> bringing the total to 807. That’s an 8.3% gain.
+
 Choose **Dec 14 · N4174L and N145MC** for the two-helicopter map replay.
 Each aircraft’s recorded-pass view shows six-second Kalman endpoint errors on
 the three receivers and weighted-beam decodes on the paired Pluto channels.
+The two recorded-pass views cover the original 19 qualifying windows. The helicopter
+demo includes the recoveries from previously skipped windows as well.
 [N4174L dashboard](http://127.0.0.1:8001/?lab=recorded&recording=dec14-helicopters&track=A4F110)
 and [N145MC dashboard](http://127.0.0.1:8001/?lab=recorded&recording=dec14-helicopters&track=A0B659).
 

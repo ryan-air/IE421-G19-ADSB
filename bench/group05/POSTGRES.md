@@ -2,10 +2,10 @@
 
 Group 24's `live/pi_ingest.py` connects to a Beast TCP source. It archives the
 stream in rotating files, runs `beast2parquet` on closed files and commits each
-batch with `db/load_parquet.py`. The Group 05 Express server queries the
+batch with `db/load_parquet.py`. The dashboard’s Express server queries the
 committed observations with a read-only PostgreSQL session. The browser polls
 the same-origin snapshot endpoint about once per second and hands the selected
-positions to the existing Group 05 track adapter and Cesium renderer.
+positions to Group 09’s track adapter and the original Group 05 Cesium renderer.
 
 Stage with `--with-postgres` and select **PostgreSQL** under **Aircraft source**,
 or open `/?source=postgres`. The dashboard remains on its normal track feed by

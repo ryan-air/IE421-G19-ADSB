@@ -49,7 +49,7 @@ Every UDP datagram:
 
 Rules:
 - Sequence numbers start at 1 for each session, count **messages** (not packets), and never repeat or skip within a session.
-- A datagram is at most **1,472 bytes** (1,500-byte MTU − IP − UDP), which holds 22 `TrackUpdate`s.
+- A datagram is at most **1,472 bytes** (1,500-byte MTU − IP − UDP). The 20-byte header leaves room for 19 version 1 `TrackUpdate` messages of 72 bytes each plus a two-byte length per message.
 - Heartbeat or end-of-session packets have no body.
 - Receivers must reject a datagram whose blocks run past its end or leave trailing bytes, and a heartbeat or end-of-session packet that has a body. `parse_packet()` in C++, `decodePacket` in JS, and `decode_packet` in Python all enforce this, and the golden-packet tests check that they agree.
 - Receivers must skip (not fail on) messages with an unknown `msg_type`, so new message types can be added.

@@ -82,7 +82,7 @@ A second replay of the same stream with a test antenna at 41.88° N,
 track. This exercises the path from recording header to browser.
 
 The native suite passed 517 tests on macOS and skipped six Linux transport
-tests. The gateway and Group 05 JavaScript suites passed 97 and 11 tests
+tests. The gateway and dashboard JavaScript suites passed 97 and 11 tests
 respectively.
 
 ## Reproduction

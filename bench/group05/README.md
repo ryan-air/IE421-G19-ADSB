@@ -1,32 +1,65 @@
-# Spring 2025 Group 05 GUI integration
+# Group 09 aircraft dashboard
 
-This is the project’s aircraft dashboard. Open [the viewer](http://127.0.0.1:8001/)
-after [launch](#launch). The gateway on port 8080 supplies the track feed and
-API. The viewer stages its browser client from `gateway/public/` and runs
-independently of the archived Fall 2025 maps.
+Group 09 added live tracks, recorded flights, forecasts and radio measurements
+to the Spring 2025 Cesium tracker by Group 05. The directory name
+`bench/group05/` refers to that original tracker. The [source credits](#existing-work-reused)
+describe the original renderer and the optional Group 24 PostgreSQL archive.
+The [Fall 2025 maps](../../archive/fall-2025/README.md) are separate.
 
-Group 05's active demo is the Cesium **ATC Collision Tracker**, with the
-conflict panel, yellow prediction cones, and aircraft type filter. Its Express
-`server.js` serves `public/index.html`, the Cesium package and `/config`.
-`public/config-fetch.js` loads `public/atc_collision_tracker.js`. The original
-tracker starts 50 randomly generated aircraft and advances their positions on
-a timer. It has no aircraft database, track retrieval endpoint, WebSocket
-consumer, or historical replay input. Its optional Flask isolation forest
-provides anomaly training and scoring. The aircraft feed does not use it.
+[Launch](#launch) · [Helicopter demo](#helicopter-demo-script) · [IQ Workbench](#iq-workbench-and-feed-replay) · [Beamforming Lab](#beamforming-lab) · [Forecasts](#kalman-forecast-comparison) · [Centennial study](#centennial-collision-replay)
 
-The adapter stages the original application outside this repository. It
-replaces the simulation input with the existing Group 09 WebSocket feed and
-hands positions to Group 05's existing entity renderer and collision view.
-Group 24 also archives Beast messages into PostgreSQL. The dashboard can use
-that database as an opt-in aircraft source. [Launch and measurements](POSTGRES.md)
+## Launch
+
+On macOS or Linux, install [CMake 3.24+ and a C++20 compiler](../../SETUP.md#2-install-prerequisites),
+Python 3.9+, Node.js 22+ with npm, `curl` and `lsof`. From the repository root, run
+
+```bash
+./start.sh
+```
+
+The first launch downloads the pinned source and dependencies, builds the
+C++ tools and stages the dashboard in `core/build/spring-dashboard-bundle/`.
+Later launches reuse that copy. The launcher automatically detects
+[local MATLAB installations](../iq-gui/USER_GUIDE.md#enable-matlab).
+
+- Open the [helicopter replay](http://127.0.0.1:8001/?demo=helicopters) for a saved pass that needs no radio or database.
+- Open the [main map](http://127.0.0.1:8001/) for the usual feed. It needs a publisher or a replay to populate the aircraft list.
+- Run `./stop.sh` to stop the background services. Check `core/build/manual-run/services.log` if startup fails.
+
+After pulling viewer changes, a restart alone reuses the existing stage.
+If you previously used the default launcher, you can refresh the viewer
+and tools without downloading the Group 05 source again. The following
+commands keep the old stage and saved Workbench runs in place. Use the
+printed path with `./start.sh` to return to the new stage later.
+
+```bash
+./stop.sh
+base=core/build/manual-run
+stage=$(mktemp -d "$base/refresh.XXXXXX")/staged
+cmake --build "$base/core" --parallel 4 --target adsb-iqsynth adsb-demod adsb-carrier \
+  adsb-beast-import adsb-decode adsb-publish adsb-live
+node bench/group05/prepare.mjs "$base/group05" "$stage" --iq-build "$base/core"
+echo "$stage"
+./start.sh "$stage"
+```
+
+For a custom build or an example publisher, follow
+[manual setup](#manual-setup-and-test-flight).
+
+## Track sources
+
+The adapter replaces the original 50-aircraft simulation with Group 09’s
+WebSocket feed. The dashboard serves the map on port 8001. The gateway on
+port 8080 provides tracks and diagnostics. The [database option](POSTGRES.md)
+reads positions from Group 24’s archive.
 
 ```text
 IQ → adsb-demod → Beast → adsb-beast-import → .adsbrec
                   │                             ↓
                   │                        adsb-publish
                   │                             ↓
-                  │                       Group 09 gateway → Group 05 Cesium
-                  └→ Group 24 ingestion → PostgreSQL → Group 05 Express → Cesium
+                  │                       Group 09 gateway → Cesium map
+                  └→ Group 24 ingestion → PostgreSQL → Express → Cesium
 ```
 
 The live path is `adsb-live --iq ... --publish` into the same gateway. Recorded
@@ -37,8 +70,9 @@ but carries no per-frame Beast signal byte or upstream RF method flag.
 Retain a coherent report and its source Beast alongside the archive for
 candidate provenance.
 
-
-Open **Replay and labs** on the Spring map and choose **Import recording** to select raw IQ or SigMF from RX1
+For [RF analysis of your own IQ](../coherent/RECORDINGS.md#import-a-recording-in-the-browser),
+install NumPy in the Python environment that runs the Workbench. Open
+**Replay and labs → Import recording** and select raw IQ or SigMF from RX1
 and optionally a synchronized RX2. One submission starts RX1 map decoding
 and RF analysis in parallel. The map starts once its replay is available.
 The **Recording analysis** panel shows reply measurements from that same run.
@@ -48,30 +82,38 @@ archive members use this flow up to 1 GiB per channel. Selecting a named
 `_rx1.dat` member also includes its matching `_rx2.dat` sibling when available.
 Beast and ADSBREC imports continue to replay decoded frames.
 
-For the full December 14 capture, choose **Import recording → Prepared recordings**
-and select the paired RX1/RX2 or independent RTL-SDR recording. The paired
-replay includes both rotorcraft N4174L and N145MC. [Capture results and preparation](../coherent/DEC14.md)
+For the full December 14 capture, [prepare the local files](../coherent/RECORDINGS.md#open-a-large-local-capture-on-the-dashboard)
+first. Then choose **Import recording → Prepared recordings** and select the
+paired RX1/RX2 or independent RTL-SDR recording. The saved helicopter demo
+works without these files.
 
 ## IQ Workbench and feed replay
 
-The normal launch below starts the dashboard and the local IQ Workbench
-server together. The dashboard loads the Workbench window on the first click
-of **IQ Workbench**. Closing the window keeps the current experiment open in
-the background. Stop both servers with **Ctrl+C** in the launch terminal.
+The [launcher](#launch) starts the Workbench at [127.0.0.1:8765](http://127.0.0.1:8765/).
+Click **IQ Workbench** on the dashboard to open it. Closing the window
+keeps the current experiment running. The server saves results in
+`workbench-runs/` inside the staged dashboard.
 
-Run `npm --prefix "$run/staged" start` or `node "$run/staged/server.js"`.
-Optional Workbench arguments such as `--matlab PATH` can follow `server.js`.
-Runs are saved in `workbench-runs/` inside the staged dashboard by default.
-The Workbench uses port 8765. To use a different local port, set
-`GROUP05_IQ_WORKBENCH` to that origin when preparing the dashboard.
+For a manually prepared dashboard, pass optional arguments such as
+`--matlab PATH` after `node "$run/staged/server.js"`. To change the
+Workbench port, set `GROUP05_IQ_WORKBENCH` to the desired local origin
+when preparing the dashboard.
 
 The dashboard opens on the usual feed. A saved recording link displays **Play saved recording** and waits for a click, including after a reload. The helicopter demo opens in overview and waits for **Play**.
 
 In the Workbench, use **Replay this run** after a completed experiment or
-choose **Open a map capture** under **Dashboard replay**. Select a recording,
-Beast capture, receiver IQ, SigMF pair, or ZIP/tar archive and click **Replay file on map**. The dashboard plays the recording in real time on a separate local
-feed and holds the last frame. Preset beamforming passes, imported captures and completed runs share the playback controls. Use **Pause** or **Play**, drag the recording slider to seek, or check **Loop** to repeat. **Playback speed** ranges from 0.25× to 8× and carries through pause, seek, and loop. Seeking rebuilds the aircraft state up to the selected time and keeps the RF and beam overlays on the recording clock. Click **Return to usual feed** to restore the
-dashboard’s configured gateway. [Experiment walkthrough](../iq-gui/USER_GUIDE.md#open-the-workbench-in-group-05)
+choose **Open a map capture** under **Dashboard replay**. Select a file or
+a member of a ZIP or tar archive. Choose **Replay file on map** for Beast
+or ADSBREC, or **Load map and RF analysis** for raw IQ or a SigMF pair.
+
+The dashboard plays the recording on a separate local feed and holds the
+last frame. Preset passes, imported captures and completed runs share
+the playback controls. Use **Pause** or **Play**, drag the recording slider
+to seek, or check **Loop** to repeat. **Playback speed** ranges from 0.25×
+to 8× and carries through pause, seek and loop. Seeking rebuilds the
+aircraft state and keeps the RF and beam overlays on the recording clock.
+Click **Return to usual feed** to restore the configured gateway.
+[Experiment walkthrough](../iq-gui/USER_GUIDE.md#open-the-workbench-in-the-dashboard)
 
 The dashboard keeps its copy of the selected recording in
 `$TMPDIR/spring-dashboard-<uid>/` until **Return to usual feed**, another
@@ -123,11 +165,36 @@ window in each paired excerpt. Each has its own RX1 recording, radio clock,
 map fixes, candidate checks and RF measurements. The recorded lab also offers
 the per-window counts and exact added payloads for each choice.
 
-Open **Replay and labs → Helicopter demo map** to show both recorded tracks, six-second RX1 forecast paths and the locations of extra beam replies. Adjust **Playback speed** while the helicopter clock runs or while paused. Use **Next event** to zoom to an individual forecast or reply, and **Fit both tracks** for the overview. [Launch the two-helicopter demo](http://127.0.0.1:8001/?demo=helicopters).
+Open **Replay and labs → Helicopter demo map** to see six-second RX1
+forecasts and recovered replies. Use **Next event** to inspect a forecast
+or reply, including messages whose markers overlap. Adjust **Playback speed**
+while running or paused. **Fit both tracks** returns to the overview.
+[Launch the two-helicopter demo](http://127.0.0.1:8001/?demo=helicopters).
+
+#### Helicopter demo script
+
+1. Drag **Recording time** to about **160.7 s**. Note the counter on
+   the blue track (N4174L).
+2. Under **Inspect a forecast or extra reply**, select
+   **N4174L · 173.079 s · Equal-weight reply**. The blue counter advances
+   by one. The orange marker shows where the helicopter was estimated to
+   be at that instant, interpolated between nearby fixes.
+3. Click **Fit both tracks** to return to the full pass. The original
+   replay shows **+11** for N4174L and **+9** for N145MC.
+
+The [full-pass presentation](../../DEMO.md) also includes the
+[follow-up experiment](../coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows).
+Its counters reach **+20** for N4174L and **+42** for N145MC. Across IQ
+seconds 24–288, the two C++ single-channel decodes contained 745 distinct
+DF17 replies from these helicopters. The two experiments added 62, including
+27 position reports, bringing the total to 807 (+8.3%). MATLAB repeated
+all 62 on the same combined samples and one on RX2 alone.
+[Recount the full pass with Python](../../DEMO_EVIDENCE.md#how-the-helicopter-counts-were-checked).
 
 Choose **Dec 14 · N4174L and N145MC** for the two-helicopter map replay.
 Each aircraft’s recorded-pass view shows six-second Kalman endpoint errors on
 the three receivers and weighted-beam decodes on the paired Pluto channels.
+The two recorded-pass views cover the original 19 qualifying windows.
 [N4174L dashboard](http://127.0.0.1:8001/?lab=recorded&recording=dec14-helicopters&track=A4F110)
 and [N145MC dashboard](http://127.0.0.1:8001/?lab=recorded&recording=dec14-helicopters&track=A0B659).
 
@@ -148,8 +215,26 @@ aligned radio time, decoding channel(s) or beam addition, and RX1 / RX2 / beam
 SNR. A dash means the local estimator or steering reference was unavailable.
 Full-window medians use the same replies on all displayed paths. Both IQ
 channels belong to one Pluto+. The optional `--beam-site SURVEY.json` argument
-to `prepare.mjs` enables geometry for a documented installation.
+to `prepare.mjs` validates the survey against the December 9 08:25:43
+recording and copies the site into that report. Keep this stage private.
 [Measurement method, results and survey fields](../coherent/TRACK_PASS.md#per-reply-rf-evidence)
+
+## Centennial collision replay
+
+This separate [replay study](CENTENNIAL_DATA.md) uses FAA ADS-B positions
+for N280KL and N416DJ. The [replay code](centennial-track.mjs) evaluates
+the final minute at one-second intervals using only reports available
+at each tick. **Recorded** follows the two aircraft. **Avoidance** assumes
+N280KL starts a turn immediately at the first modeled alert while N416DJ
+stays on its recorded path. The simulated turn cannot establish what
+the pilots would have done or whether the collision was avoidable.
+
+The standard launcher does not stage this prototype. Check its data and
+trajectory calculations offline from the repository root with
+
+```bash
+node --test bench/group05/centennial-*.test.mjs bench/group05/conflict-model.test.mjs
+```
 
 ## Aircraft type filter
 
@@ -160,7 +245,7 @@ last check restores every track. Counts include the controlled conflict
 pair when enabled. A checked category stays listed at zero while its
 aircraft are absent, including during a replay seek.
 
-An exact type recognized by Group 05 takes priority. Otherwise the filter
+An exact type in the original Group 05 lookup takes priority. Otherwise the filter
 uses the transmitted ADS-B category, including small, large, high-vortex
 large, heavy and high performance. These classes alone cannot establish
 jet propulsion or military use. **Unknown** covers tracks with neither a
@@ -212,22 +297,25 @@ For a standalone recording publisher, start the receiving gateway with
 `--replay-history` before playback. Workbench enables this automatically.
 
 The sample and comparison overlays are drawn locally in Cesium. They do not
-produce feed traffic or contribute to the Group 05 collision score.
+produce feed traffic or contribute to the dashboard’s collision score.
 
-## Launch
+Chicago airborne forecasts also evaluate published airway, SID and STAR legs against recent ground tracks. Selecting a matching aircraft shows its route-conditioned alternative in the Kalman panel. The bundled FAA cycles cover October 29 through the December 24, 2026 changeover. [Coverage, vectoring rules and replay comparison](../results/kalman-forecast-pilots/chicago-routes.md)
 
-Requires Node 22+, Python 3, curl, CMake and a C++20 compiler. Run from the
-Group 09 checkout. On macOS with an older system C++ library, select a recent
-Clang when configuring CMake.
+## Manual setup and test flight
+
+Use this alternative to [the launcher](#launch) for a fresh copy of the
+viewer and a synthetic Chicago flight. Stop an existing launch with
+`./stop.sh` first to free the ports. Run from the repository root in Bash.
 
 ```bash
 run=$(mktemp -d /tmp/adsb-group05.XXXXXX)
 python3 bench/group05/fetch-source.py "$run/group05"
-npm --prefix "$run/group05" ci --no-audit --no-fund
-node --test bench/group05/*.test.mjs
+npm --prefix "$run/group05" ci --ignore-scripts --no-audit --no-fund
 
 cmake -S core -B "$run/core" -DADSB_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release
-cmake --build "$run/core" --target adsb-iqsynth adsb-demod adsb-carrier adsb-beast-import adsb-decode adsb-publish adsb-live -j 4
+cmake --build "$run/core" --parallel 4 --target adsb-iqsynth adsb-demod adsb-carrier \
+  adsb-beast-import adsb-decode adsb-publish adsb-live adsb-synth
+ADSB_BUILD="$run/core" node --test --test-timeout 120000 bench/group05/*.test.mjs
 node bench/group05/prepare.mjs "$run/group05" "$run/staged" --iq-build "$run/core"
 tools="$run/core/tools"
 "$tools/adsb-iqsynth" -o "$run/chicago" --receiver 41.88,-87.63 \
@@ -248,6 +336,7 @@ trap 'kill "$gui_pid" "$gateway_pid" 2>/dev/null || true' EXIT
   --bind 127.0.0.1 --speed 0.7
 ```
 
+The two Node processes run in the background until you exit this shell.
 Use `--no-flush` for a demo that holds the final scene after the replay. Without
 it, the default replay sends deletes and the tracker clears the aircraft.
 Restart the publisher to replay again. For direct, live-style IQ with the same
@@ -280,10 +369,14 @@ nautical miles for display. It checks pairs across the demo's track set
 and displays a heuristic score. This small replay visualization has no
 operational collision-warning validation.
 
-To replay coherent output, reproduce the fixture in PR #59 and import its
-`combined.beast` through the same decoder/state path:
+To replay the [synthetic coherent study](../coherent/README.md#reproduce),
+keep the manual setup's `run` and `tools` variables and activate the study's
+Python environment. Generate the fixtures once, then import the combined
+Beast stream for seed 31 through the same decoder and track engine.
 
 ```bash
+coherent_results="$run/coherent-results"
+python3 bench/coherent/run.py "$tools" "$coherent_results"
 "$tools/adsb-beast-import" "$coherent_results/equal-31/result/combined.beast" \
   -o "$run/coherent.adsbrec" --receiver 40.04,-88.28
 "$tools/adsb-publish" "$run/coherent.adsbrec" --feed 127.0.0.1:41900 \
@@ -339,26 +432,37 @@ PLAYWRIGHT_DIR="$run/browser" node bench/group05/check-browser.mjs \
   "$tools" "$run/chicago.adsbrec" "$run/group05.png"
 ```
 
-Camera association remains separate. The skyline pilot provides provisional
-timing. The Group 05 renderer has Cesium entity and line primitives that could
-draw calibrated camera rays or AoA constraints, but its feed input has no
-optical-ray or RF angular measurement contract. Treat a two-antenna AoA
-projection as a constraint, with reference and uncertainty, before associating
-it with a displayed track.
+## Full pass RF statistics
 
-## Planned RF demo overlay
+The [December 14 measurements](../matlab/beamforming/dec14-helicopters-rf.jsonl)
+cover IQ seconds 24–288. RX1 and RX2 are two channels on one Pluto+ radio.
+Of N4174L’s 497 distinct C++ decodes, RX1 alone heard 44, RX2 alone heard
+309 and both heard 144. For N145MC those counts were 201, 12 and 35.
 
-For an independently identified pass, show the aircraft track alongside the
-calibrated beamforming comparison and site-specific RF ray trace. Label modeled
-direct and reflected paths and show the uncertainty of any measured direction.
-For the selected reply, list the count and IDs of receiver units and channels
-that decoded it, mark combined-only detections, and show SNR and carrier
-frequency estimates. Add the mean frequency, sample standard deviation,
-observation count and interval for the pass. Show missing measurements as
-unavailable.
+| Aircraft | Channel | Mean SNR (dB) | SNR samples | Mean received carrier (Hz) | Sample SD (Hz) | High-confidence fits / all fits |
+|---|---|---:|---:|---:|---:|---:|
+| N4174L | RX1 | 25.4 | 377 | 1,089,977,944 | 2,695 | 0 / 188 |
+| N4174L | RX2 | 30.3 | 383 | 1,089,977,983 | 1,722 | 0 / 453 |
+| N145MC | RX1 | 28.2 | 114 | 1,089,970,674 | 193 | 236 / 236 |
+| N145MC | RX2 | 19.5 | 120 | 1,089,970,689 | 163 | 45 / 47 |
 
-The December 9 replay includes joined channel and beam SNR. Field verification of absolute bearing and reflections, and pass-level carrier statistics, remain open.
-[Demo measurements](../../REPRODUCING.md#rf-evidence-for-the-skyline-demo)
+These summaries use [the viewer’s statistics function](../matlab/beamforming/replay-rf.mjs)
+over the full interval. Each mean uses all available measurements for its
+channel. A high-confidence carrier fit needs coherence ≥ 0.9 and a fit
+standard error ≤ 300 Hz. **No N4174L fit met both criteria.** Received
+frequencies include Doppler and receiver oscillator error.
+
+In **Recorded aircraft passes**, choose **Reply by IQ time** to inspect
+individual estimates and six-second window statistics. The original
+[19 scored windows](../coherent/DEC14.md#helicopter-replay-results)
+added 20 replies. The follow-up study recovered [42 more](../coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows)
+from windows that used the December 9 antenna geometry estimate.
+
+The separate [skyline study](../coherent/SKYLINE.md#camera-fit-and-candidate-checks)
+compares N4174L’s projected trajectory with a moving light. The standard
+helicopter map shows the radio replay only. The light's identification
+remains provisional. The [site model](../coherent/TRACK_PASS.md#per-reply-rf-evidence)
+requires separate checks for absolute bearing and reflections.
 
 ## Existing work reused
 
@@ -370,8 +474,9 @@ The December 9 replay includes joined channel and beam SNR. Field verification o
   `90247ce45184f9403def6983dea2eb14eeedb8a5fa7264ba99d4a5bf0955547a`.
   No Git origin or revision was in the inspected source. `package.json`
   declares ISC. There is no standalone license in the archive listing or
-  separate verified license for the model asset. Source and assets stay in
-  the external checkout. The staging edits target `server.js`,
+  separate verified license for the model asset. The launcher keeps the
+  source and assets in an ignored build directory. Manual staging can use
+  an external directory. The staging edits target `server.js`,
   `public/index.html` and `public/atc_collision_tracker.js`; `config-fetch.js`
   and the fallback aircraft model are used unchanged.
 - **Group 24**, Aadyanth Rao and Aryan Patel. [Pinned checkout](https://github.com/AadyanthRao/IE421_ADSB_DB/tree/5d6e62636cffc9cdd92f693c209b1a7f7e6702db).
@@ -382,17 +487,13 @@ The December 9 replay includes joined channel and beam SNR. Field verification o
   and browser feed expose live and replayed tracks. Philip Westling's RF
   validation and diversity work inform the upstream pipeline. Aniket's [PR #58](https://github.com/ryan-air/IE421-G19-ADSB/pull/58)
   covers Group 24 archival compatibility and [PR #59](https://github.com/ryan-air/IE421-G19-ADSB/pull/59)
-  covers coherent DF17 output. This branch starts at `6fc4f5e` and uses the
-  existing Beast and track interfaces. See [repository attribution](../../NOTICE)
+  covers coherent DF17 output. The original integration used the Beast and track
+  interfaces at `6fc4f5e`. See [repository attribution](../../NOTICE)
   and [Apache-2.0 license](../../LICENSE).
 - The Group 05 lockfile selects CesiumJS 1.129.0 (Apache-2.0), Express 5.1.0
   (MIT), and dotenv 16.5.0 (BSD-2-Clause). Optional verification uses
   Playwright 1.66.0 (Apache-2.0).
 
-## New contribution
-
 Aniket Shandilya implemented external source retrieval, testable staging and
 track mapping, and exercised the integrated browser and archival paths with
 AI-assisted development.
-
-Chicago airborne forecasts also evaluate published airway, SID and STAR legs against recent ground tracks. Selecting a matching aircraft shows its route-conditioned alternative in the Kalman panel. The bundled FAA cycles cover October 29 through the December 24, 2026 changeover. [Coverage, vectoring rules and replay comparison](../results/kalman-forecast-pilots/chicago-routes.md)

@@ -1,25 +1,25 @@
 # Memory-model verification of the lock-free rings
 
-Plan §12: the two lock-free structures on the hot path are checked against
-the C++ memory model, not just tested on one machine.
+Two lock-free structures move data between pipeline stages and subscribers.
+The [core workflow](../../.github/workflows/core.yml) tests their C++
+implementations and checks bounded C models of the same ordering rules.
 
 | Structure | Code | Model |
 |---|---|---|
-| SPSC queue between pipeline stages | `core/include/adsb/common/spsc_ring.hpp` | `spsc_ring.c` |
-| Shared-memory broadcast ring, slot seqlock | `core/include/adsb/feed/shm_ring.hpp` (`RingView::write` / `read`) | `shm_slot.c` |
+| SPSC queue between pipeline stages | [`spsc_ring.hpp`](../../core/include/adsb/common/spsc_ring.hpp) | [`spsc_ring.c`](spsc_ring.c) |
+| Shared-memory broadcast ring, slot seqlock | [`shm_ring.hpp`](../../core/include/adsb/feed/shm_ring.hpp) (`RingView::write` / `read`) | [`shm_slot.c`](shm_slot.c) |
 
-Three layers, each catching what the one before cannot:
-
-1. **ThreadSanitizer** (`ctest --preset tsan`; CI `gcc / tsan`, `clang / tsan`):
-   races in the real code, on the interleavings that happen to run. TSan does
-   not model `atomic_thread_fence`, so the shm ring's TSan build compiles the
-   fence-free form (see `shm_ring.hpp`); the fence form is covered by layer 3.
-2. **Stress runs on real hardware** (`adsb-ring-stress`; CI `ring stress` on
-   x86 and ARM, 60 s each): billions of operations with jitter, every message
-   checked for order, exactly-once delivery, and torn contents.
-3. **GenMC model checking** (`run.sh`; CI `memory-model`): every execution the
-   C11 memory model (RC11) allows, for a small configuration, of a line-for-line
-   C transcription of each protocol.
+1. **ThreadSanitizer** checks for races in the C++ executions that run.
+   From `core/`, [build and test](../../core/README.md#build-and-test)
+   with the `tsan` preset. TSan does not model `atomic_thread_fence`, so
+   the instrumented build uses the fence-free shared-memory protocol.
+   GenMC checks both forms.
+2. **Stress runs on real hardware** use [`adsb-ring-stress`](../../core/tools/adsb_ring_stress.cpp)
+   for 60 s each on x86 and ARM in CI. The queue must deliver every message
+   exactly once and in order. A broadcast reader may fall behind and report
+   a lap. Every message it accepts must be intact and in increasing order.
+3. **GenMC model checking** in [`run.sh`](run.sh) explores the executions
+   allowed by RC11 for small C models of each protocol.
 
 ## GenMC models
 
@@ -58,29 +58,40 @@ an expected failure (`-DCHECK_HEAD`). `ShmSubscriber` was not affected: after a
 lap it resynchronizes from a snapshot, and a stale `oldest()` only causes one
 more lap and resync.
 
-**Limits.** The models are transcriptions: a change to either ring must be
-mirrored here (the comments name the C++ line each step comes from). They
-check small bounds (GenMC is exhaustive within them, not beyond), and RC11,
-which is the language model: the standard compilation of C11 atomics to x86-TSO
-and ARMv8 is proven sound for RC11, so (given a correct compiler) a protocol
-correct under RC11 is correct on both. Message lengths up to 64 bytes are modelled as
-two words plus the length.
+**Limits.** GenMC checks the C transcriptions within the bounds above.
+Keep their ordering and control flow synchronized with the C++ code.
+The production version 2 shared-memory ring holds up to **72 bytes** per
+message (nine 64-bit words) in a 128-byte slot. The model uses just two
+payload words and a separate length to expose a torn read.
 
 ## Running
 
-GenMC needs LLVM 19 (or 20–22) on Linux. It is not on macOS; run it in Docker:
+Run these commands from the repository root. The [build script](build-genmc.sh)
+installs Ubuntu packages including LLVM 19 and builds GenMC v0.20.0. On macOS,
+use Docker to run the checks in a temporary Ubuntu container.
 
 ```bash
 docker run --rm -v "$PWD":/src:ro ubuntu:24.04 bash -c \
   "cp -r /src/spec /tmp/spec && G=\$(bash /tmp/spec/memory-model/build-genmc.sh) && GENMC=\$G bash /tmp/spec/memory-model/run.sh"
 ```
 
-On Ubuntu 24.04 directly: `GENMC=$(bash spec/memory-model/build-genmc.sh) bash spec/memory-model/run.sh`.
-The build takes about 10 minutes; `run.sh` about 15–30 seconds.
-
-Stress, as long as you like (do it on ARM: the benchmark box, a Graviton or
-Ampere VM, an Apple machine):
+On Ubuntu 24.04 the build script uses `sudo` for package installation when
+needed. If GenMC is already installed, set `genmc_path` to its executable
+path and run the second line.
 
 ```bash
-core/build/release/tools/adsb-ring-stress --seconds 3600 --seed 7
+genmc_path="$(bash spec/memory-model/build-genmc.sh)"
+GENMC="$genmc_path" bash spec/memory-model/run.sh
+```
+
+Expect 27 passing checks. These include six correct configurations, 20
+deliberate mutations and the expected `CHECK_HEAD` counterexample.
+
+To run the hardware stress test independently, build the C++ target and
+set the duration in seconds. The command below matches CI's duration.
+
+```bash
+cmake -S core -B core/build/stress -DCMAKE_BUILD_TYPE=Release -DADSB_BUILD_TESTS=OFF
+cmake --build core/build/stress --target adsb-ring-stress --parallel 4
+core/build/stress/tools/adsb-ring-stress --seconds 60 --seed 7
 ```

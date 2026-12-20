@@ -8,9 +8,9 @@ IE 421 **Group 09**. Our primary goal is to find and validate more aircraft sign
 |---|---|
 | Synthetic RF | `adsb-iqsynth` generates seeded multi-aircraft 1090 MHz IQ with Doppler, multipath, refraction, optional transmit-antenna and terrain effects, collisions and receiver impairments. [Scenarios and truth](REPRODUCING.md#synthetic-iq-generator) |
 | Single-channel capture | The C++ receiver matched 95.82% of readsb's frames and 98.42% of DF17 overall on the November 30 recording. The [MATLAB comparison](bench/matlab/README.md) distinguishes front-end losses, timing, and repair. [Capture results](REPRODUCING.md#november-30-real-iq-results) |
-| Paired receivers | Ryan and Philip's frame union and aligned magnitude diversity have capture results. Aniket's offline timing calibration, coherent phase scan, and two-element angular projection have synthetic validation. Measured array calibration and real coherent recovery remain open. [Paired replay](REPRODUCING.md#december-8-paired-capture) · [Coherent study](bench/coherent/README.md) |
+| Paired receivers | Ryan and Philip's frame union and aligned magnitude diversity have capture results. Aniket's offline timing calibration, coherent phase scan, and two-element angular projection have synthetic validation. The [December 14 helicopter replay](bench/coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows) added 62 broadcasts. Absolute bearing still needs independent calibration. [Paired replay](REPRODUCING.md#december-8-paired-capture) · [Coherent study](bench/coherent/README.md) |
 | Track-aided recovery | Bounded weak-bit repair exists and wider track-aided repair is experimental. Track motion and independently corroborated candidates are evaluated separately. [Position and repair study](core/bench/POSITION_PRIOR.md) |
-| Skyline and demo UI | Aniket connected the original Spring 2025 Group 05 GUI to decoded IQ replay and the paced IQ track feed. Skyline camera pose, timing and visual labels remain open. [Skyline pilot](REPRODUCING.md#december-9-skyline-pilot) · [Group 05 integration](bench/group05/README.md) |
+| Skyline and demo UI | Aniket connected the original Spring 2025 Group 05 GUI to decoded IQ replay and the paced IQ track feed. The [December 14 camera fit](bench/coherent/SKYLINE.md) uses three other aircraft to check a possible N4174L sighting. Independent visual identification remains open. [Group 09 dashboard](bench/group05/README.md) |
 | Feed infrastructure | The tested feed, replay, gateway and historical latency benchmarks support reproducible track delivery. [Gateway](gateway/README.md) · [Historical benchmark](bench/results/legacy-baseline/README.md) |
 
 ## Roles
@@ -39,15 +39,16 @@ Start with [core RF tools](core/README.md#synthetic-iq-workstream-a-readme_updat
 ### Role 4: Measurement, isolation, UI, report (open)
 
 - Verify skyline camera timestamps and geometry, establish independent labels, and score aircraft detection and track association. Philip has contributed to the RF replay pilot.
-- Use the staged **Spring 2025 Group 05 UI** for the demo. The decoded track feed is connected. Validated camera associations and RF overlays remain open. [Launch and provenance](bench/group05/README.md)
+- Use the [Group 09 dashboard](bench/group05/README.md#launch) for the demo. Check the [recorded RF measurements](bench/group05/README.md#full-pass-rf-statistics) and distinguish provisional camera matches from verified identities.
 - Coordinate the demo with Role 1. Use its calibrated beamforming comparison
   and site RF ray trace alongside receiver and channel counts and identities,
   SNR, carrier frequency estimates and standard deviation for the displayed
   aircraft. [Demo measurements](REPRODUCING.md#rf-evidence-for-the-skyline-demo)
-- Maintain the [report](REPORT.md) and reproduction notes. Explore U55C vision acceleration once a labeled detector baseline exists.
+- Maintain the [final report](README.md), [engineering notes](REPORT.md) and [reproduction guide](REPRODUCING.md). Explore U55C vision acceleration once a labeled detector baseline exists.
 
 ### Shared
 
+- Write your [individual contribution](README.md#team-contributions) in your own words. Link one technical decision to the code, test or measurement that supports it.
 - Record evidence and assumptions in the [research tracker](PROFESSOR_FEEDBACK.md).
 - Keep raw recordings and private access links out of Git. Record session, checksum, window, and clock/source metadata needed for reproducibility.
 - Report valid transmissions and distinct aircraft, alongside false or unresolved additions. Distinguish synthetic truth, real-capture corroboration, and provisional video alignment.

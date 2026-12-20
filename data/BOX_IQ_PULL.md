@@ -1,15 +1,22 @@
 # Box RX1/RX2 pulls
 
-Ask Codex in this project to **pull the next Box RX1/RX2 batch**. Downloads go to Chrome's local download folder. The persistent ledger is `data/box-rx-pull/ledger.json`. Keep it when moving the recordings elsewhere to free space. `python3 core/scripts/box-rx-pull.py status` reports progress without contacting Box.
+## On-demand Box IQ downloads
+
+When asked to **pull the next Box RX1/RX2 batch** for IE 421 ADS-B, follow
+[the pull procedure](#run-a-pull) only on an explicit download request.
+For status or a preview, do not start any downloads. Run only
+`python3 core/scripts/box-rx-pull.py status` to check progress offline.
+`plan` reserves a batch and `next` claims a transfer.
+
+Downloads go to Chrome's local download folder. The persistent ledger is
+`data/box-rx-pull/ledger.json`. Keep it when moving the recordings elsewhere
+to free space.
 
 Use Python 3.11+ on macOS or Linux. The planner works offline. It needs a
 catalog supplied by someone with course Box access. Keep the catalog, ledger
 and recordings private. Use the same checkout for each batch so the ledger
 follows the recordings. To inspect another checkout's ledger, pass
 `--state-dir /path/to/data/box-rx-pull` before the subcommand.
-
-Only start a batch on an explicit download request. For a status check,
-use `status` alone. The `next` command reserves a transfer.
 
 ## Run a pull
 

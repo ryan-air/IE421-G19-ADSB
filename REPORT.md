@@ -1,8 +1,8 @@
-# ADS-B Signal Recovery and Aircraft Analytics Report
+# ADS-B signal recovery and aircraft analytics · Engineering notes
 
 IE 421, University of Illinois Urbana-Champaign, **Group 09**. Advisor Prof. David Lariviere. Updated December 15, 2026.
 
-This working report records the recovery, calibration and replay evidence. Section 1 summarizes the current project. Subsequent sections retain the original pipeline design and supporting engineering benchmarks, including historical targets and unmeasured test configurations. [Reproduction guide](REPRODUCING.md) · [Current plan](README_UPDATES.md#current-analytics-plan)
+The **[final report draft](README.md)** is the current project summary. This December 15 snapshot preserves earlier experiments, workstreams, targets and open tasks. For subsequent results, see the [helicopter recovery study](bench/coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows), [skyline comparison](bench/coherent/SKYLINE.md) and [Xeon reruns](bench/results/2026-12-20-xeon.md). [Reproduction guide](REPRODUCING.md) · [Current plan](README_UPDATES.md#current-analytics-plan)
 
 ## Contents
 
@@ -126,7 +126,7 @@ receiver software ──Beast TCP─────────▶ adsb-live: decod
                                               │  + optional conflated feed (--conflate)
                                               ▼
                        subscribers (C++ adsb-feed-cli, shared-memory readers)
-                       adsb-gateway (Node) ──WebSocket, conflated per client──▶ Spring 2025 Group 05 dashboard
+                       adsb-gateway (Node) ──WebSocket, conflated per client──▶ Group 09 dashboard
 ```
 
 Topics to cover:
@@ -302,7 +302,7 @@ gateway and verified decoded IQ replay, paced IQ input, and replay-end track
 deletion in Chromium. The same 829 Beast messages from 12 aircraft loaded
 through Group 24's Parquet and PostgreSQL tools on a disposable database.
 The GUI consumes the track feed and Group 24 provides the archival path.
-[Group 05 integration and provenance](bench/group05/README.md)
+[Dashboard integration and source credits](bench/group05/README.md)
 
 The December 9 RF pilot produced 115 tracks with positions. Initial alignment by recording start is provisional. Verify phone and recorder timestamps, calibrate camera pose with landmark correspondences, and use independently labeled aircraft passes to score temporal and pixel error. The demo baseline is the prior Spring 2025 UI. [Pilot](REPRODUCING.md#december-9-skyline-pilot) · [UI status](bench/group05/README.md#launch)
 
@@ -310,9 +310,9 @@ The December 9 RF pilot produced 115 tracks with positions. Initial alignment by
 
 Not started. Planned (README_UPDATES.md §14): a full-day ITCH file through our MoldUDP64 stack, book invariants, ≥ 20 M msg/s per core. Needs only public sample files.
 
-### 6.12 Web gateway and Group 05 dashboard
+### 6.12 Web gateway and Group 09 dashboard
 
-The [gateway](gateway/README.md) streams tracks to the [Spring 2025 Group 05 dashboard](bench/group05/README.md#launch) over WebSockets and serves the existing REST API from memory. The [Fall 2025 UI](archive/fall-2025/README.md) is archived. The historical browser timing below applies to the retired map.
+The [gateway](gateway/README.md) streams tracks to the [Group 09 dashboard](bench/group05/README.md#launch) over WebSockets and serves the existing REST API from memory. The [Fall 2025 UI](archive/fall-2025/README.md) is archived. The historical browser timing below applies to the retired map.
 
 **Verified.** Node tests (subscriber rules and simulation, WebSocket framing, fan-out, flow control, `live-feed.js` against a real gateway); `check-gateway.sh` (26 checks, CI job `gateway`); mutation testing (30/31).
 

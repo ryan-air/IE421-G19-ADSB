@@ -1,48 +1,23 @@
-# ADS-B Aircraft Tracking System
+# Fall 2025 ADS-B Aircraft Tracking System
 
-> **The Fall 2025 system.** This is the original README of the system this project extends, kept as it was (apart from this note). For the current project, start at [README.md](README.md). The benchmark measures this system from the git tag `fall2025-final`.
+> **Historical reference.** For Group 09’s current tools, see the [project README](README.md). This guide describes the Fall 2025 tracker with updated paths and setup notes. The [baseline benchmark](bench/legacy/README.md) uses the original Git tag `fall2025-final`. Run `git show fall2025-final:README.md` to read the unedited guide.
 
-A real-time aircraft tracking system that captures ADS-B (Automatic Dependent Surveillance-Broadcast) data from aircraft, streams it to a cloud database, and visualizes it on an interactive web map.
-
-![ADS-B Tracker](https://img.shields.io/badge/ADS--B-Tracker-blue)
-![Node.js](https://img.shields.io/badge/Node.js-20.x-green)
-![Python](https://img.shields.io/badge/Python-3.9+-blue)
-![PostgreSQL](https://img.shields.io/badge/Database-PostgreSQL-blue)
-
+The Fall 2025 tracker streamed decoded ADS-B messages from a Raspberry Pi
+into PostgreSQL. Its web app displayed the latest aircraft state on a map.
+The [historical benchmark](bench/results/legacy-baseline/README.md) measures
+the effects of batching, per-aircraft rate limits and browser polling.
 
 ## Features
 
-### Real-Time Aircraft Tracking
-- **Live ADS-B Data Streaming**: Receives aircraft position data from dump1090 via SBS-1 BaseStation format
-- **Interactive Map Visualization**: Display aircraft positions on Leaflet maps with custom icons
-- **3D Visualization**: Cesium-based 3D globe view for immersive tracking experience
-- **Aircraft Trails**: Visual flight paths showing historical positions
-- **Real-time Updates**: Aircraft positions update every 2 seconds
-
-### Advanced Analytics
-- **Flight Statistics Dashboard**:
-  - Total aircraft tracked
-  - Average altitude and speed
-  - Altitude distribution charts
-  - Flight duration analysis
-- **Collision Detection System**: Monitors aircraft proximity and alerts on potential conflicts
-- **Session Tracking**: Records first/last seen timestamps for each aircraft
-- **Time-based Filtering**: View data from last 5 minutes, 1 hour, 6 hours, or all time
-
-### Data Management
-- **Optimized Database Writes**: Batch processing with CSV COPY for 100-1000x performance improvement
-- **Automatic Cleanup**: Removes stale aircraft data and old position history
-- **Multi-receiver Support**: Handles data from multiple ADS-B receivers simultaneously
-- **Deduplication**: Smart rate-limiting prevents duplicate entries
-
-### Web Interface
-- **Responsive Design**: Works on desktop, tablet, and mobile devices
-- **Dark-themed UI**: Easy on the eyes for extended monitoring sessions
-- **Airport Overlays**: Shows nearby airports with runway information
-- **Search & Filter**: Find specific aircraft by callsign or hex code
-- **Control Panel**:
-  - Toggle trails and collision detection
-  - Switch between 2d and 3d views
+- The [Leaflet map](archive/fall-2025/ads/app.js) and
+  [Cesium globe](archive/fall-2025/ads/cesium-app.js) poll the archived
+  server every two seconds. Both display trails, airports and predictions.
+- The statistics panel shows aircraft counts, altitude distribution, speed
+  and session duration. The server also estimates potential conflicts from
+  recent positions for the map overlay.
+- The [optimized streamer](ads-b-receiver/adsb_streamer_optimized.py) accepts
+  at most one message per aircraft per second. It uses PostgreSQL `COPY` to
+  batch updates. Each aircraft row identifies the most recent receiver.
 
 ## System Architecture
 
@@ -65,9 +40,9 @@ A real-time aircraft tracking system that captures ADS-B (Automatic Dependent Su
 │   Supabase DB       │  Cloud PostgreSQL database
 │   (PostgreSQL)      │  • aircraft_real table
 │                     │  • aircraft_sessions_real
-│                     │  • collision_alerts
+│                     │  • aircraft_position_history
 └────────┬────────────┘
-         │ REST API
+         │ PostgreSQL queries
          ▼
 ┌─────────────────────┐
 │   Web Application   │  Node.js + Express backend
@@ -75,7 +50,7 @@ A real-time aircraft tracking system that captures ADS-B (Automatic Dependent Su
 │                     │  • Provides REST API
 │                     │  • Real-time collision detection
 └────────┬────────────┘
-         │ HTTPS
+         │ HTTP API and static files
          ▼
 ┌─────────────────────┐
 │   End Users         │  Web browsers
@@ -97,377 +72,105 @@ A real-time aircraft tracking system that captures ADS-B (Automatic Dependent Su
 ### For Web Application
 - Node.js 20.x or higher
 - npm 10.x or higher
-- Supabase account (free tier works)
-
-### For Cloud Deployment (Optional)
-- Railway.app account (or Render.com, Vercel, etc.)
-- Domain name (optional)
+- A PostgreSQL database with SSL enabled, such as the original Supabase database
 
 ## Installation
 
-### 1. Database Setup (Supabase)
+Use the [streamer setup](ads-b-receiver/README.md#run-against-a-test-database)
+to install the Python dependencies and prepare a test database. The optimized
+streamer and the server need both [schema.sql](ads-b-receiver/schema.sql) and
+[position_history.sql](bench/legacy/position_history.sql).
 
-1. Create a free account at [supabase.com](https://supabase.com)
-2. Create a new project
-3. Go to **SQL Editor** and run the schema:
-
-```bash
-# Use the schema from ads-b-receiver/schema.sql
-```
-
-4. Get your connection string:
-   - Go to **Settings** → **Database**
-   - Copy **Connection string** (Session mode for IPv4 compatibility)
-   - Format: `postgresql://postgres.[ref]:[password]@aws-0-[region].pooler.supabase.com:6543/postgres`
-
-### 2. Raspberry Pi Setup (ADS-B Streamer)
+The web application now lives in [archive/fall-2025/ads](archive/fall-2025/ads/).
+Install its dependencies from the repository root.
 
 ```bash
-# SSH into your Raspberry Pi
-ssh pi@raspberrypi.local
-
-# Clone the repository
-git clone https://your-repo-url/group_19_project.git
-cd group_19_project/ads-b-receiver
-
-# Create Python virtual environment
-python3 -m venv venv
-source venv/bin/activate
-
-# Install dependencies
-pip install psycopg2-binary python-dotenv
-
-# Create .env file
-nano .env
+cd archive/fall-2025/ads
+npm ci
 ```
 
-Add to `.env`:
-```env
-DATABASE_URL=postgresql://your-supabase-connection-string
-```
+Supply the same `DATABASE_URL` to each process, either in its environment
+or in a separate local `.env` file in each directory. The web server defaults
+to port 3000. Keep credentials out of Git.
 
-Save and secure:
-```bash
-chmod 600 .env
-```
-
-### 3. Web Application Setup
-
-```bash
-cd ~/group_19_project/ads
-
-# Install Node.js dependencies
-npm install
-
-# Create .env file
-nano .env
-```
-
-Add to `.env`:
-```env
-DATABASE_URL=postgresql://your-supabase-connection-string
-PORT=3000
-```
-
-Save and secure:
-```bash
-chmod 600 .env
-```
-
-## ⚙️ Configuration
+## Configuration
 
 ### ADS-B Streamer Configuration
 
-The optimized streamer supports several performance tuning options:
-
-```bash
-python3 adsb_streamer_optimized.py \
-    --host localhost \                    # dump1090 host
-    --port 30003 \                       # dump1090 SBS-1 port
-    --receiver-id raspberrypi \          # Unique receiver identifier
-    --batch-size 100 \                   # Records per batch (default: 100)
-    --flush-interval 1.0 \               # Seconds between auto-flushes (default: 1.0)
-    --cleanup-interval 5 \               # Minutes before removing stale aircraft
-    --history-cleanup 0 \                # Hours to keep position history (0 = disabled)
-    --use-execute-values                 # Use execute_values instead of CSV COPY
-```
-
-**Performance Recommendations:**
-- **High traffic** (busy airport): `--batch-size=200 --flush-interval=0.5`
-- **Medium traffic** (default): `--batch-size=100 --flush-interval=1.0`
-- **Low traffic** (remote area): `--batch-size=50 --flush-interval=2.0`
+Run `python3 adsb_streamer_optimized.py --help` from the activated receiver
+environment for the complete option list. The default batch holds 100 distinct
+aircraft, with a one-second flush interval. Set `--history-cleanup` to a
+positive number of hours to expire old positions.
 
 ### Web Application Configuration
 
-Edit `server.js` to adjust:
+See [the archived server](archive/fall-2025/ads/server.js) for database
+pool settings and the Kalman collision endpoint. The server reads
+`aircraft-types-by-hex.json` beside `server.js`. Without the file the app
+still runs with helicopter identification disabled. To enable it locally,
+link the [lookup file](data/aircraft-types-by-hex.json) from the repository
+root before starting the server. Leave this local link out of Git.
 
-```javascript
-// Database connection pool
-const db = new Pool({
-    connectionString: process.env.DATABASE_URL,
-    ssl: { rejectUnauthorized: false },
-    max: 10,                    // Max connections
-    idleTimeoutMillis: 20000,   // Close idle clients after 20s
-    connectionTimeoutMillis: 10000,
-    allowExitOnIdle: false,
-});
-
-// Collision detection thresholds
-const COLLISION_THRESHOLDS = {
-    critical: { horizontal: 1.0, vertical: 500 },   // 1 NM, 500 ft
-    warning: { horizontal: 3.0, vertical: 1000 },   // 3 NM, 1000 ft
-    caution: { horizontal: 5.0, vertical: 2000 }    // 5 NM, 2000 ft
-};
+```bash
+ln -s ../../../data/aircraft-types-by-hex.json archive/fall-2025/ads/aircraft-types-by-hex.json
 ```
 
-## 🎮 Usage
+## Usage
 
 ### Running Locally
+
+Start each process in its own terminal at the repository root.
 
 #### Start ADS-B Streamer (Raspberry Pi)
 
 ```bash
-cd ~/group_19_project/ads-b-receiver
+cd ads-b-receiver
 source venv/bin/activate
 python3 adsb_streamer_optimized.py
 ```
 
-You should see:
-```
-2025-12-18 00:00:00 - INFO - Starting ADS-B data streamer (OPTIMIZED VERSION)
-2025-12-18 00:00:00 - INFO - Using CSV COPY for bulk inserts
-2025-12-18 00:00:00 - INFO - Successfully connected to dump1090
-2025-12-18 00:00:30 - INFO - Stats: 3233 msgs (107.1/s), 3233 parsed, 529 buffered, 0 errors
-```
+Look for `Successfully connected to dump1090` and a statistics line every
+30 seconds while data is arriving. Verify writes with the
+[database checks](ads-b-receiver/README.md#check-the-data).
 
 #### Start Web Application
 
 ```bash
-cd ~/group_19_project/ads
+cd archive/fall-2025/ads
 node server.js
 ```
 
-You should see:
-```
-✅ Connected to Supabase database
-🚀 Aircraft Tracker Server running on http://localhost:3000
-```
+Check [database health](http://localhost:3000/api/health), then open the
+[2D map](http://localhost:3000/) or [3D globe](http://localhost:3000/3d.html).
+The archived client falls back to HTTP polling if it cannot load
+`gateway_protocol.mjs` from this server.
 
-Open browser: `http://localhost:3000`
-
-### Running as System Services (Recommended)
-
-#### Install ADS-B Streamer Service
-
-```bash
-# Edit service file to match your paths
-sudo nano /etc/systemd/system/adsb-streamer-optimized.service
-
-# Enable and start
-sudo systemctl daemon-reload
-sudo systemctl enable adsb-streamer-optimized.service
-sudo systemctl start adsb-streamer-optimized.service
-
-# Check status
-sudo systemctl status adsb-streamer-optimized.service
-
-# View logs
-sudo journalctl -u adsb-streamer-optimized.service -f
-```
-
-#### Install Web Application Service
-
-```bash
-# Edit service file to match your paths
-sudo nano /etc/systemd/system/adsb-web.service
-
-# Enable and start
-sudo systemctl daemon-reload
-sudo systemctl enable adsb-web.service
-sudo systemctl start adsb-web.service
-
-# Check status
-sudo systemctl status adsb-web.service
-```
+See the [archived Raspberry Pi deployment guide](archive/fall-2025/DEPLOYMENT.md)
+for the original service layout.
 
 ## API Documentation
 
-Base URL: `https://your-domain.com` or `http://localhost:3000`
+The [archived server](archive/fall-2025/ads/server.js) serves these GET
+routes on `http://localhost:3000` by default.
 
-### Get Aircraft Data
-
-```http
-GET /api/aircraft?window={seconds}
-```
-
-**Parameters:**
-- `window` (optional): Time window in seconds (0 = all data, 300 = last 5 min)
-
-**Response:**
-```json
-{
-  "aircraft": [
-    {
-      "hex": "A12345",
-      "flight": "AAL123",
-      "lat": 40.7128,
-      "lon": -74.0060,
-      "altitude": 35000,
-      "speed": 450,
-      "track": 180,
-      "vertical_rate": 0,
-      "squawk": "1200",
-      "receiver_id": "raspberrypi",
-      "seen_at": "2025-12-18T06:00:00Z"
-    }
-  ],
-  "count": 1,
-  "timestamp": 1734505200000
-}
-```
-
-### Get Statistics
-
-```http
-GET /api/statistics?window={seconds}
-```
-
-**Response:**
-```json
-{
-  "summary": {
-    "total_aircraft": 25,
-    "avg_altitude": 32500,
-    "avg_speed": 425,
-    "max_altitude": 41000,
-    "min_altitude": 5000
-  },
-  "altitude_distribution": [
-    {"range": "0-10000", "count": 5},
-    {"range": "10000-20000", "count": 3},
-    {"range": "20000-40000", "count": 15},
-    {"range": "40000+", "count": 2}
-  ],
-  "flight_durations": [
-    {"hex": "A12345", "flight": "AAL123", "duration": 3600}
-  ],
-  "timestamp": 1734505200000
-}
-```
-
-### Get Collision Alerts
-
-```http
-GET /api/collisions
-```
-
-**Response:**
-```json
-{
-  "alerts": [
-    {
-      "id": 1,
-      "hex1": "A12345",
-      "hex2": "B67890",
-      "flight1": "AAL123",
-      "flight2": "UAL456",
-      "horizontal_distance_nm": 2.5,
-      "vertical_distance_ft": 800,
-      "severity": "warning",
-      "detected_at": "2025-12-18T06:00:00Z"
-    }
-  ],
-  "count": 1
-}
-```
-
-### Health Check
-
-```http
-GET /api/health
-```
-
-**Response:**
-```json
-{
-  "status": "ok",
-  "database": "connected",
-  "timestamp": 1734505200000
-}
-```
+| Route | Returned data |
+|---|---|
+| `/api/aircraft` | Latest aircraft rows. The `window` query parameter defaults to 30 seconds and accepts 0 for all rows. |
+| `/api/aircraft/enriched` | Aircraft with optional trails and prediction cones |
+| `/api/aircraft/:hex/trail` | Position history for one aircraft, limited to 100 rows and 120 minutes by default |
+| `/api/statistics` | Traffic statistics for the selected time window |
+| `/api/collisions/kalman` | Kalman predictions with default `time_horizon=300` seconds and `confidence=0.95` |
+| `/api/health` | Database status and aircraft count |
 
 ## Troubleshooting
 
-### ADS-B Streamer Issues
-
-**Problem:** "Failed to connect to dump1090"
-```bash
-# Check if dump1090 is running
-sudo systemctl status dump1090
-
-# Test connection manually
-telnet localhost 30003
-
-# Check firewall
-sudo ufw status
-```
-
-**Problem:** "Database connection error"
-```bash
-# Test database connection
-psql "your-database-url"
-
-# Check .env file
-cat .env
-
-# Verify DATABASE_URL format
-```
-
-**Problem:** "No data being inserted"
-```bash
-# Check logs
-sudo journalctl -u adsb-streamer-optimized.service -f
-
-# Verify aircraft are being received
-# Look for "X msgs parsed, Y buffered" in logs
-```
-
-### Web Application Issues
-
-**Problem:** "Cannot GET /api/aircraft"
-```bash
-# Check if Node.js is running
-sudo systemctl status adsb-web.service
-
-# Check port
-sudo netstat -tlnp | grep 3000
-
-# Test API directly
-curl http://localhost:3000/api/aircraft
-```
-
-**Problem:** "Map not loading"
-- Check browser console for errors
-- Verify Leaflet CSS/JS are loaded
-- Check API calls in Network tab
-
-**Problem:** "CORS errors"
-```javascript
-// In server.js, CORS is already configured for all origins
-app.use(cors());
-```
-
-### Railway Deployment Issues
-
-**Problem:** "Application failed to respond"
-- Check Railway logs: `railway logs`
-- Verify `PORT` environment variable is set correctly
-- Ensure `process.env.PORT` is used in `server.js`
-
-**Problem:** "Database connection timeout"
-- Verify `DATABASE_URL` is set in Railway dashboard
-- Check Supabase connection pooler is used (not direct connection)
-- Verify SSL settings in database connection
+| Symptom | Check |
+|---|---|
+| No aircraft messages | Verify that `nc localhost 30003` on the streamer host prints SBS-1 lines beginning with `MSG,`. For a remote receiver, pass its host to both `test_connection.py` and the streamer. |
+| Database connection fails | Confirm both processes use the same `DATABASE_URL`. The archived server requests SSL. Test the database alone with `python3 test_connection.py --skip-dump1090` from the activated streamer environment. |
+| Batch writes fail or trails stay empty | Check [the history table](ads-b-receiver/README.md#check-the-data). Only the optimized streamer populates it, and it needs a report with latitude, longitude and altitude. |
+| Map stays empty | Check [API health](http://localhost:3000/api/health) and [all aircraft rows](http://localhost:3000/api/aircraft?window=0). The map needs rows with coordinates. Check the browser network panel for failed map or library requests. |
+| A background service fails | Update the user, group, working directory and absolute paths in the [streamer unit](ads-b-receiver/adsb-streamer-optimized.service) and [web unit](archive/fall-2025/ads/adsb-web.service). Inspect logs with `journalctl -u adsb-streamer-optimized -u adsb-web`. |
 
 ## Acknowledgments
 
@@ -478,28 +181,7 @@ app.use(cors());
 - **Railway**: Cloud deployment platform
 - **OpenStreetMap**: Map data contributors
 
-## Team (To be updated)
+## Fall 2025 authors
 
-<div align="center">
-
-### Saksham Gupta
-
-Saksham is a Master's student in Computer Science at the University of Illinois Urbana-Champaign, expected to graduate in May 2027. He is currently open to full-time new graduate roles.
-
-**Email:** saksham9@illinois.edu
-**LinkedIn:** https://www.linkedin.com/in/saksham---gupta/
-
----
-
-### Apoorv Sagar Pitta
-
-Apoorv is a Master's student in Computer Science at the University of Illinois Urbana-Champaign, expected to graduate in May 2027. He is currently open to full-time new graduate roles.
-
-**Email:** apitt3@illinois.edu
-**LinkedIn:** https://www.linkedin.com/in/apoorv-sagar-pitta
-
-</div>
-
----
-
-*Advised by Professor David Lariviere*
+Saksham Gupta and Apoorv Sagar Pitta, advised by Professor David Lariviere.
+See their [technical report](PROJECT_REPORT.md) and the [reuse notice](NOTICE).

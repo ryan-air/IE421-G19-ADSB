@@ -1,0 +1,499 @@
+{
+  "inputs": [
+    "1e2156a710a18fae5b46ab7c4800d103c0282d09252ce31d4462266203dce357",
+    "4b55bab5b0e1aa815e0d969615b30d7040733e5e2ac665f984ab1395fc72234b"
+  ],
+  "tracks": {
+    "A4F110": [
+      {
+        "tick": 1427097862,
+        "payload": "8FA4F110E108080000000029F36E",
+        "weights": [
+          "1:1"
+        ],
+        "rtl": true,
+        "alsoMagnitude": true
+      },
+      {
+        "tick": 1563864970,
+        "payload": "8DA4F11099103184803082FEE1F4",
+        "weights": [
+          "1:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false
+      },
+      {
+        "tick": 1565184737,
+        "payload": "8DA4F110580A83E7FA92017962D9",
+        "weights": [
+          "1:1",
+          "1:4"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false,
+        "position": [
+          41.8592377,
+          -87.666841,
+          800
+        ]
+      },
+      {
+        "tick": 1570968364,
+        "payload": "8DA4F110580A8770E50EB2226155",
+        "weights": [
+          "1:1",
+          "1:4"
+        ],
+        "rtl": true,
+        "alsoMagnitude": false,
+        "position": [
+          41.8591205,
+          -87.6666828,
+          800
+        ]
+      },
+      {
+        "tick": 1676633547,
+        "payload": "8FA4F110582A8770A50EE0BF728D",
+        "weights": [
+          "1:1"
+        ],
+        "rtl": true,
+        "alsoMagnitude": true,
+        "position": [
+          41.8576308,
+          -87.6637445,
+          900
+        ]
+      },
+      {
+        "tick": 2711350497,
+        "payload": "8DA4F11058A2A3E60094DE02B124",
+        "weights": [
+          "1:4",
+          "1:16"
+        ],
+        "rtl": true,
+        "alsoMagnitude": false,
+        "position": [
+          41.8476563,
+          -87.6210854,
+          1400
+        ]
+      },
+      {
+        "tick": 2759779605,
+        "payload": "8FA4F11099105904000486F8ACC1",
+        "weights": [
+          "1:1"
+        ],
+        "rtl": true,
+        "alsoMagnitude": true
+      },
+      {
+        "tick": 2838278185,
+        "payload": "8FA4F11099103E07C0088606D3E1",
+        "weights": [
+          "4:1",
+          "16:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false
+      },
+      {
+        "tick": 3385490322,
+        "payload": "8DA4F11099100C0B880485BDD238",
+        "weights": [
+          "1:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false
+      }
+    ],
+    "A0B659": [
+      {
+        "tick": 292012516,
+        "payload": "8DA0B65999141B04D02C8EEAED6E",
+        "weights": [
+          "4:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false
+      },
+      {
+        "tick": 873276824,
+        "payload": "8DA0B659590F13EF0E94263A53DB",
+        "weights": [
+          "1:1",
+          "4:1",
+          "16:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false,
+        "position": [
+          41.9007111,
+          -87.6325711,
+          1825
+        ]
+      },
+      {
+        "tick": 873279287,
+        "payload": "8DA0B65999143A84F00C8EF20327",
+        "weights": [
+          "1:1",
+          "4:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": true
+      },
+      {
+        "tick": 924396214,
+        "payload": "8DA0B659F8122006005AB8B9F731",
+        "weights": [
+          "1:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false
+      },
+      {
+        "tick": 936883601,
+        "payload": "8DA0B65999143C8638148E312DD2",
+        "weights": [
+          "4:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false
+      },
+      {
+        "tick": 1001625810,
+        "payload": "8DA0B659E108080000000027840D",
+        "weights": [
+          "1:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false
+      },
+      {
+        "tick": 1007860903,
+        "payload": "8DA0B65999143A87D8088D6204E1",
+        "weights": [
+          "4:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false
+      },
+      {
+        "tick": 1945899283,
+        "payload": "8DA0B659590D33EA5E934AB52C61",
+        "weights": [
+          "1:1",
+          "4:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false,
+        "position": [
+          41.8732452,
+          -87.646304,
+          1475
+        ]
+      },
+      {
+        "tick": 1945901746,
+        "payload": "8DA0B65999142F84700C8BD846A3",
+        "weights": [
+          "1:1",
+          "4:1",
+          "1:4",
+          "1:16"
+        ],
+        "rtl": false,
+        "alsoMagnitude": true
+      },
+      {
+        "tick": 1946312175,
+        "payload": "8DA0B659F8122006005AB8B9F731",
+        "weights": [
+          "1:1",
+          "4:1",
+          "1:4",
+          "16:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": true
+      },
+      {
+        "tick": 1970220321,
+        "payload": "8DA0B659590D23EA569340EB4EFE",
+        "weights": [
+          "1:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false,
+        "position": [
+          41.8730621,
+          -87.6469283,
+          1450
+        ]
+      },
+      {
+        "tick": 1977023133,
+        "payload": "8DA0B659590D27733D0FE5CD0993",
+        "weights": [
+          "1:1",
+          "1:4"
+        ],
+        "rtl": true,
+        "alsoMagnitude": false,
+        "position": [
+          41.8730862,
+          -87.6470734,
+          1450
+        ]
+      },
+      {
+        "tick": 1977025596,
+        "payload": "8DA0B65999143480F8048BAE9C88",
+        "weights": [
+          "1:1",
+          "1:4",
+          "1:16"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false
+      },
+      {
+        "tick": 2056769392,
+        "payload": "8DA0B659273B1D353438205CFCCE",
+        "weights": [
+          "1:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false
+      },
+      {
+        "tick": 2060586148,
+        "payload": "8DA0B65999141C0598108B45743B",
+        "weights": [
+          "4:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false
+      },
+      {
+        "tick": 2073461840,
+        "payload": "8DA0B659590D03EA82931FFC3D25",
+        "weights": [
+          "1:1",
+          "4:1",
+          "1:4"
+        ],
+        "rtl": false,
+        "alsoMagnitude": true,
+        "position": [
+          41.8740692,
+          -87.6489882,
+          1400
+        ]
+      },
+      {
+        "tick": 2073464303,
+        "payload": "8DA0B65999141505F80C8B392EFE",
+        "weights": [
+          "1:1",
+          "4:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": true
+      },
+      {
+        "tick": 2078416489,
+        "payload": "8DA0B659590D03EA86931E349828",
+        "weights": [
+          "1:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false,
+        "position": [
+          41.8741608,
+          -87.6490506,
+          1400
+        ]
+      },
+      {
+        "tick": 2078418952,
+        "payload": "8DA0B6599914130618088CAD715D",
+        "weights": [
+          "1:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false
+      },
+      {
+        "tick": 2084826075,
+        "payload": "8DA0B659590BF7736F0FC53698FD",
+        "weights": [
+          "1:1",
+          "4:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false,
+        "position": [
+          41.87425,
+          -87.6491174,
+          1375
+        ]
+      },
+      {
+        "tick": 2084828538,
+        "payload": "8DA0B65999140F06580C8BC4BE83",
+        "weights": [
+          "1:1",
+          "4:1",
+          "1:4"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false
+      },
+      {
+        "tick": 2101931410,
+        "payload": "8DA0B659590BF3EA9A931C672EF1",
+        "weights": [
+          "1:1",
+          "4:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false,
+        "position": [
+          41.8746185,
+          -87.6491755,
+          1375
+        ]
+      },
+      {
+        "tick": 2101933873,
+        "payload": "8DA0B65999140606981C8B5FC6C2",
+        "weights": [
+          "1:1",
+          "4:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false
+      },
+      {
+        "tick": 2350607604,
+        "payload": "8DA0B659590DA7746F0FD6D6B599",
+        "weights": [
+          "1:4"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false,
+        "position": [
+          41.8802087,
+          -87.6480315,
+          1650
+        ]
+      },
+      {
+        "tick": 2366869968,
+        "payload": "8DA0B65999100C0570548CAEE469",
+        "weights": [
+          "1:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false
+      },
+      {
+        "tick": 3014294763,
+        "payload": "8DA0B659590F13EE2A93A7B151EC",
+        "weights": [
+          "1:1",
+          "4:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false,
+        "position": [
+          41.8954926,
+          -87.6404988,
+          1825
+        ]
+      },
+      {
+        "tick": 3014297227,
+        "payload": "8DA0B6599910190958148CC9D491",
+        "weights": [
+          "4:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false
+      },
+      {
+        "tick": 3125069050,
+        "payload": "8DA0B65999101B0998148CAF3DF2",
+        "weights": [
+          "4:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false
+      },
+      {
+        "tick": 3132223995,
+        "payload": "8DA0B659590DF3EEBE93BF7D1185",
+        "weights": [
+          "4:1",
+          "16:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false,
+        "position": [
+          41.89888,
+          -87.6390006,
+          1775
+        ]
+      },
+      {
+        "tick": 3144629591,
+        "payload": "8DA0B659590DF3EECE93C292CFB5",
+        "weights": [
+          "1:1",
+          "4:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false,
+        "position": [
+          41.8992462,
+          -87.6388134,
+          1775
+        ]
+      },
+      {
+        "tick": 3235897400,
+        "payload": "8DA0B659F8122006005AB8B9F731",
+        "weights": [
+          "1:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false
+      },
+      {
+        "tick": 3379447092,
+        "payload": "8DA0B65999100E0978088C1DB232",
+        "weights": [
+          "1:1",
+          "4:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": true
+      },
+      {
+        "tick": 3386503042,
+        "payload": "8DA0B659F8122006005AB8B9F731",
+        "weights": [
+          "1:1"
+        ],
+        "rtl": false,
+        "alsoMagnitude": false
+      }
+    ]
+  }
+}

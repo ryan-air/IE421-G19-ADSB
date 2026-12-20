@@ -54,6 +54,22 @@ class LedgerTest(unittest.TestCase):
         self.assertIsNone(self.command("next")["item"])
         self.assertEqual(self.command("status")["retained_bytes"], 8)
 
+    def test_batch_budget(self):
+        self.command("plan", self.catalog, self.root, "--limit-bytes", "0", error="positive")
+        self.assertEqual(self.command("plan", self.catalog, self.root, "--limit-bytes", "7")["items"], [])
+        self.command("plan", self.catalog, self.root, "--limit-bytes", "50000000000")
+        self.assertEqual(self.command("status")["limit_bytes"], 50_000_000_000)
+        self.assertEqual(self.command("next")["item"]["id"], "1")
+        for item in self.pair:
+            (self.root / item["name"]).write_bytes(b"data")
+        self.assertIsNone(self.command("next")["item"])
+        extra = [dict(item, id=str(i + 3), name=item["name"].replace("000002", "000003"))
+                 for i, item in enumerate(self.pair)]
+        self.catalog.write_text(json.dumps(extra))
+        self.assertEqual(self.command("plan", self.catalog, self.root, "--limit-bytes", "15")["items"], [])
+        self.command("plan", self.catalog, self.root)
+        self.assertEqual(self.command("status")["limit_bytes"], 10_000_000_000)
+
     def test_archive_and_folder_pairing(self):
         archive = self.root / "old.zip"
         with ZipFile(archive, "w") as output:

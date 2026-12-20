@@ -1,6 +1,6 @@
 # Group 09 Project Plan and Updates
 
-IE 421, University of Illinois Urbana-Champaign. Updated December 15, 2026.
+IE 421, University of Illinois Urbana-Champaign. Updated December 19, 2026.
 
 ## Current analytics plan
 
@@ -8,9 +8,9 @@ The project studies how many valid aircraft signals can be recovered from real n
 
 | Priority | Deliverable | Current evidence and next milestone |
 |---|---|---|
-| 1 | Weak-signal recovery on held-out IQ | Compare the baseline receiver, bounded soft-bit repair, the experimental Kalman gate, and SIC with the same truth and candidate definitions. Report recovery, exact cross-receiver matches, unresolved candidates, wrong payloads and baseline losses. [Real IQ and Kalman methods](REPRODUCING.md#real-iq-demodulator-comparison) |
-| 2 | Dual-channel recovery and direction | The December 8 paired capture and aligned magnitude combining establish the baseline. Validate sample alignment, relative channel delay, phase, gain, antenna spacing and orientation before testing coherent beamforming and angle of arrival. [A/B experiments](REPRODUCING.md#december-8-paired-capture) |
-| 3 | Scenario generator and calibrated frequency analytics | Keep a seeded, truth-labeled fleet generator and calibrate realistic corridors, offsets, stability, overlaps and propagation from recordings. Use a pinned independent decoder and the optional MATLAB receiver. [Generator](#224-iq-scenario-generator-workstream-a) · [Frequency study](#225-transponder-frequency-stability-study) |
+| 1 | Weak-signal recovery on held-out IQ | In the [five-path comparison](core/bench/RECOVERY_COMPARISON.md), SIC added the most candidates beyond default. A [longer scan after weak-bit repairs](bench/coherent/DEC09_BATCH.md#why-bounded-repair-skipped-nine-clean-replies) restored all nine missing December 9 replies. Check unresolved additions against an independent receiver. |
+| 2 | Dual-channel recovery and direction | Retaining both receivers and adding beams recovered 19 more replies in a [three-aircraft December 9 test](bench/coherent/DEC09_BATCH.md#what-a-beam-actually-decoded). Measure the directed baseline and relative hardware phase to check absolute bearing. |
+| 3 | Scenario generator and calibrated frequency analytics | November settings approximated the main carrier spread on [December 9](bench/coherent/DEC09_BATCH.md#traffic-and-carrier-measurements). Check the updated traffic mix against the same DF0 and DF17 rates, high-offset tail and drift. |
 | 4 | Skyline association and RF demonstration | Use a small matching IQ/video interval. Verify camera time and pose against independent visual aircraft passes, then use the previous group's **Spring 2025 UI** to show one aircraft pass with a beamforming comparison, a site-specific RF ray trace, and the number and identities of channels that decoded each reply. Include SNR, estimated carrier frequency and its standard deviation. [Demo measurements](REPRODUCING.md#rf-evidence-for-the-skyline-demo) [Skyline pilot](REPRODUCING.md#december-9-skyline-pilot) · [UI baseline](bench/group05/README.md#launch) |
 
 On synthetic inputs, report exact payload and time matches, false outputs, distinct aircraft, and timestamp error by SNR and overlap. On recorded IQ, give each decoder and channel its own counts and state what evidence verifies a candidate. A shared frame is corroboration. Candidates seen only by one path need separate reporting. Use the [professor feedback tracker](PROFESSOR_FEEDBACK.md) for experiments, references and open questions, [TEAM.md](TEAM.md) for owners, and [SETUP.md](SETUP.md) for commands.

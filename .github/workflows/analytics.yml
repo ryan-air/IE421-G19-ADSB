@@ -65,6 +65,7 @@ jobs:
       - name: Forecast studies and local download ledger
         run: |
           python -m unittest discover -s core/bench -p test_forecast_studies.py -v
+          python -m unittest discover -s core/bench -p test_recovery_comparison.py -v
           python -m unittest discover -s core/scripts -p test_box_rx_pull.py -v
 
   matlab:

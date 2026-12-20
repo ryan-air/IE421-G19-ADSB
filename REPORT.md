@@ -192,14 +192,25 @@ Each subsection: what was built, how it was verified, results, limitations. Owne
 | Cost | about 25 ns per frame | Laptop | core/README.md |
 | Paired real receivers | 52,682 exact common DF17/18 copies, 164,645 unique events, relative clock-fit p99 97 ns | December 8 paired IQ | [Reproduction](REPRODUCING.md#december-8-paired-capture) |
 
-**Limitations.** Linear clock model (no temperature wander); no real two-receiver data.
+**Limitations.** The linear clock model assumes a stable relative rate across the recording.
 
 Aniket's offline coherent diversity prototype added 93 truth-matched DF17
 emissions beyond A/B plus magnitude diversity across three synthetic paired
 fixtures. The pipeline measures relative timing and frequency, scans four
 phase hypotheses, and retains the single-channel events. Angular projection
-was evaluated with known synthetic geometry and hardware phase. Real
-coherent recovery and angular accuracy remain open. [Methods and results](bench/coherent/README.md)
+was evaluated with known synthetic geometry and hardware phase. Absolute
+bearing on real recordings still needs independent calibration. [Methods and results](bench/coherent/README.md)
+
+Across 25 additional December 9 windows, the two receivers together
+decoded **610,361 clean DF17 replies** from 544 ICAO addresses. The
+steered sum gained a median 0.52 dB over the stronger receiver on the
+82,792 replies with all three SNR estimates. We also decoded combined
+IQ for three aircraft selected in the first 24 seconds of the first
+window. Over the next 72 seconds, merging the beam outputs with both
+receivers increased the count from 1,139 to **1,158**. The five beams
+alone missed four individual-channel replies. MATLAB reproduced all 19
+additions on combined IQ and two on time-cued RX1 snippets as well.
+[December 9 tests and limitations](bench/coherent/DEC09_BATCH.md)
 
 ### 6.4 Workstream C: Mode S decoder
 

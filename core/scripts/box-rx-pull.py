@@ -92,8 +92,12 @@ def pending_items(state):
     return [item for item in batch["items"] if key(item) not in state["done"]] if batch else []
 
 
-def remaining_capacity(state, directory):
-    return max(0, min(LIMIT - retained_bytes(state), shutil.disk_usage(directory).free))
+def remaining_capacity(state, directory, limit):
+    return max(0, min(limit - retained_bytes(state), shutil.disk_usage(directory).free))
+
+
+def batch_limit(state):
+    return (state["batch"] or {}).get("limit_bytes", LIMIT)
 
 
 def record(state, item, path):
@@ -118,7 +122,9 @@ def recover_browser_file(state, item, directory):
     return False
 
 
-def plan(state, pairs, directory, incomplete):
+def plan(state, pairs, directory, incomplete, limit=LIMIT):
+    if limit <= 0:
+        raise ValueError("The storage limit must be positive")
     directory = directory.resolve(strict=True)
     if not directory.is_dir():
         raise ValueError("The browser's download destination must be a directory")
@@ -135,7 +141,7 @@ def plan(state, pairs, directory, incomplete):
             from_archive = any("archive" in state["done"].get(key(item), {}) for item in pair)
             waiting.append((from_archive, len(missing) == 2, missing))
 
-    available = remaining_capacity(state, directory)
+    available = remaining_capacity(state, directory, limit)
     selected = []
     for _, _, missing in sorted(waiting, key=lambda group: group[:2]):
         size = sum(item["size"] for item in missing)
@@ -144,7 +150,7 @@ def plan(state, pairs, directory, incomplete):
             available -= size
 
     if selected:
-        state["batch"] = {"directory": str(directory), "items": selected}
+        state["batch"] = {"directory": str(directory), "items": selected, "limit_bytes": limit}
     return {"pairs_available": len(pairs), "unmatched_windows": incomplete,
             "windows_queued": len({(item["folder_id"], item["name"].rsplit("_", 1)[0])
                                    for item in selected}),
@@ -163,7 +169,7 @@ def next_item(state):
                 return {"blocked": "A Chrome download is already reserved for this file",
                         "item": item, "directory": str(directory)}
             needed = sum(entry["size"] for entry in pending_items(state))
-            if needed > remaining_capacity(state, directory):
+            if needed > remaining_capacity(state, directory, batch_limit(state)):
                 return {"blocked": "The remaining batch exceeds the storage budget or free disk space",
                         "bytes_needed": needed}
             state["in_flight"] = item["id"]
@@ -175,7 +181,7 @@ def next_item(state):
 def status(state):
     return {"prior_streams": sum("archive" in item for item in state["done"].values()),
             "verified_downloads": sum("path" in item for item in state["done"].values()),
-            "retained_bytes": retained_bytes(state), "limit_bytes": LIMIT,
+            "retained_bytes": retained_bytes(state), "limit_bytes": batch_limit(state),
             "pending_streams": len(pending_items(state)),
             "in_flight_id": state.get("in_flight"),
             "batch": state["batch"]}
@@ -188,6 +194,8 @@ def main():
     plan_command = commands.add_parser("plan", help="Reserve one batch from a Box catalog")
     plan_command.add_argument("catalog", type=Path)
     plan_command.add_argument("directory", type=Path, help="Chrome's actual download directory")
+    plan_command.add_argument("--limit-bytes", type=int, default=LIMIT,
+                              help="Storage budget for this batch including retained files")
     seed_command = commands.add_parser("seed-zip", help="Record streams from a prior local ZIP")
     seed_command.add_argument("catalog", type=Path)
     seed_command.add_argument("archive", type=Path)
@@ -204,7 +212,7 @@ def main():
         with locked_state(args.state_dir) as state:
             if args.command == "plan":
                 pairs, incomplete = load_capture_pairs(args.catalog)
-                result = plan(state, pairs, args.directory, incomplete)
+                result = plan(state, pairs, args.directory, incomplete, args.limit_bytes)
             elif args.command == "seed-zip":
                 pairs, _ = load_capture_pairs(args.catalog)
                 result = seed_zip(state, pairs, args.archive)

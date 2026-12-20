@@ -108,6 +108,8 @@ void on_signal(int) { g_stop.store(true); }
                "  --iq-weak-bits N      flip up to N bits (0-2) for known DF11/17/18 (default 1);\n"
                "                        clean-track DF17 may try two even at N=1; N=0 disables repairs\n"
                "  --iq-weak-bits-ap     also allow weak-bit flips on Address/Parity replies\n"
+               "  --iq-coherent L       carrier-aided detection of known aircraft's weak replies, levels 0..L\n"
+               "                        (0 strict CRC .. 3; off by default); recorded as repaired frames\n"
                "  --iq-weak-pool N      search N least-certain bit positions (2-8; default 8)\n"
                "  --iq-no-probabilistic-bits  use raw bit margins without identity priors\n"
                "  --iq-no-track-position-prior  disable clean-track CPR scoring for extended weak-bit search\n"
@@ -316,6 +318,14 @@ int main(int argc, char** argv) {
       iq_cfg.demod.weak_bits = v[0] - '0';
     }
     else if (a == "--iq-weak-bits-ap") iq_cfg.demod.weak_bits_address_parity = true;
+    else if (a == "--iq-coherent") {
+      const std::string v = val();
+      if (v.size() != 1 || v[0] < '0' || v[0] > '3') {
+        std::fprintf(stderr, "adsb-live: --iq-coherent must be 0, 1, 2 or 3\n");
+        return 2;
+      }
+      iq_cfg.demod.coherent_level = v[0] - '0';
+    }
     else if (a == "--iq-weak-pool") {
       const std::string v = val();
       if (v.size() != 1 || v[0] < '2' || v[0] > '8') {
@@ -921,6 +931,12 @@ int main(int argc, char** argv) {
                   "%llu frame times raised to stay monotonic\n",
                   lab("demod").c_str(), u(q.demod.frames), u(q.demod.sequence_decoded), u(q.demod.corrected), u(q.demod.preambles),
                   u(q.demod.bad_crc), u(q.demod.retimed), u(q.demod.duplicates), u(q.time_clamped));
+      if (ic.demod.coherent_level >= 0) {
+        std::printf("%s%llu frames (L0 %llu, L1 %llu, L2 %llu, L3 %llu), %llu superseded, %llu candidates\n",
+                    lab("coherent").c_str(), u(q.demod.coherent_frames), u(q.demod.coherent_by_level[0]),
+                    u(q.demod.coherent_by_level[1]), u(q.demod.coherent_by_level[2]), u(q.demod.coherent_by_level[3]),
+                    u(q.demod.coherent_superseded), u(q.demod.coherent_candidates));
+      }
       if (ic.demod.mode_ac) {
         std::printf("%s%llu replies (recorded, not tracked), %llu rejected as garbled\n", lab("mode a/c").c_str(),
                     u(q.demod.ac_frames), u(q.demod.ac_garbled));

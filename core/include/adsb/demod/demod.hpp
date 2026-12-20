@@ -188,6 +188,39 @@ struct DemodConfig {
   double duplicate_window_us = 200.0;
   std::size_t block_samples = 1 << 16;  // most samples per feed() call
 
+  // Carrier-aided ("coherent") detection of weak replies from known
+  // aircraft (step 7; off by default: -1). Where a preamble passed step 2
+  // but nothing decoded, the preamble and the fixed first 32 bits (format,
+  // CA, address) of the DF17 and DF11 replies of every aircraft heard
+  // recently are correlated coherently at that aircraft's carrier (median
+  // of its last 9 estimates from clean frames), and the bits of a match are
+  // decided against the carrier's phase (adsb/demod/coherent.hpp, the
+  // offline tool adsb-coherent's method, made causal: only past frames
+  // build the model). A decoded frame is accepted only for that aircraft:
+  // its address, a zero syndrome (DF17) or an interrogator code it used at
+  // least twice (DF11, else 0). Levels: 0 every bit decided from the signal;
+  // 1 also up to two of coherent_chase_pool least reliable bits flipped;
+  // 2 the 32 header bits forced to the aircraft's; 3 both. A frame is held
+  // until the scan is 5 samples past it: a frame the magnitude path decodes
+  // within 3 samples replaces it. Scanning continues under it (a stronger
+  // reply may start there), so no frame of the magnitude path is lost. Needs complex samples: feed() (with
+  // feed_magnitudes() the step sees silence). Frames carry coherent_level
+  // >= 0, and never make or keep an address known or feed the carrier
+  // model.
+  int coherent_level = -1;
+  double coherent_t_min = 20.0;      // detection statistic |C|^2 / (noise power sum w^2)
+  double coherent_rho_min = 0.5;     // squared correlation coefficient
+  int coherent_chase_pool = 6;       // least reliable bits tried by levels 1 and 3
+  int coherent_min_estimates = 3;    // carrier estimates an aircraft needs before it is searched
+  double coherent_window_s = 5.0;    // searched while its last frame is at most this old
+  int coherent_max_aircraft = 256;   // aircraft modelled at once (least recently heard replaced)
+  // Also try gated positions where no phase passed step 2, when the mean
+  // preamble pulse is coherent_loose_ratio x the noise floor and x the
+  // preamble's quiet parts (the offline tool's prefilter, 1.3).
+  bool coherent_loose = false;
+  double coherent_loose_ratio = 1.3;
+  bool coherent_control = false;     // test: search unused addresses (every acceptance is false)
+
   // Mode A/C replies (off by default: then nothing below matters and the
   // Mode S output is exactly that of a Mode S-only demodulator). With it on,
   // Mode S frames are the same, but a frame can be returned one feed() call
@@ -229,6 +262,8 @@ struct DemodFrame {
   // Bits flipped by weak_bits (bytes hold the flipped frame), or -1.
   std::int8_t flipped_bits[2] = {-1, -1};
   bool position_repaired = false;  // came from the extended position-assisted search
+  // Acceptance level of a frame found by the coherent step (0-3), or -1.
+  std::int8_t coherent_level = -1;
   // > 0: the decoded copy was an echo this long after the direct path;
   // sample_pos and signal are the direct path's (step 6).
   float echo_delay_us = 0.0f;
@@ -251,6 +286,13 @@ struct DemodStats {
   std::uint64_t retimed = 0;        // frames moved to an earlier copy (first arrival, step 6)
   std::uint64_t duplicates = 0;     // copies of a recent frame, dropped (long echoes)
   std::uint64_t by_df[32] = {};     // frames emitted per downlink format
+  // Coherent step (coherent_level >= 0).
+  std::uint64_t coherent_estimates = 0;   // carrier estimates kept (clean DF17/DF11, coherence > 0.6)
+  std::uint64_t coherent_candidates = 0;  // failed preambles screened against the aircraft's templates
+  std::uint64_t coherent_tries = 0;       // template matches decoded
+  std::uint64_t coherent_frames = 0;      // ... emitted (also counted in frames)
+  std::uint64_t coherent_by_level[4] = {};
+  std::uint64_t coherent_superseded = 0;  // found, then decoded by the magnitude path within 3 samples
   // Mode A/C (frames above counts Mode S only).
   std::uint64_t ac_gated = 0;       // positions passing the Mode A/C gate
   std::uint64_t ac_in_mode_s = 0;   // ... skipped: a decoded Mode S frame overlaps

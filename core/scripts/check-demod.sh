@@ -15,7 +15,9 @@
 #     SNR >= 98%, no false DF17, few other false decodes, every start within
 #     half a sample of the truth
 #   * weak signals (noise figure 22 dB): at least as many messages as readsb;
-#     weak-bit flips add messages over --weak-bits 0
+#     weak-bit flips add messages over --weak-bits 0; the coherent step
+#     (--coherent 1) adds messages and no false decode, and accepts nothing
+#     when it searches unused addresses
 #   * receiver impairments (40 ppm, DC offset, IQ imbalance) and strong
 #     multipath still decode; under multipath the false decodes are echoes
 #   * echoes (step 6): frames decoded from an echo take their direct path's
@@ -204,6 +206,27 @@ sys.exit(0 if mb > ma and b["false"] <= a["false"] else 1)
 PYCHK
 then ok "weak: weak-bit flips add messages and no false decode"
 else bad "weak: weak-bit flips"; fi
+# Coherent step (--coherent, off by default): on the weak scene it adds
+# matched messages and no false decode; searching unused addresses
+# (--coherent-control) accepts nothing.
+"$DEMOD" "$WORK/weak.sigmf-meta" --coherent 1 --beast "$WORK/weak.coh" 2>"$WORK/weak.coh.log"
+python3 "$SCORE" "$WORK/weak.sigmf-meta" "$WORK/weak.coh" --json >"$WORK/weak.coh.json"
+if python3 - "$WORK/weak.ours.json" "$WORK/weak.coh.json" <<'PYCHK'
+import json, sys
+a, b = (json.load(open(p)) for p in sys.argv[1:3])
+ma, mb = a["timing"]["matched"], b["timing"]["matched"]
+print(f"    coherent level 1: matched {ma} -> {mb}, false {a['false']} -> {b['false']}")
+sys.exit(0 if mb > ma and b["false"] <= a["false"] else 1)
+PYCHK
+then ok "weak: the coherent step adds messages and no false decode"
+else bad "weak: coherent step"; fi
+"$DEMOD" "$WORK/weak.sigmf-meta" --coherent 3 --coherent-control --raw "$WORK/weak.cohctl" 2>"$WORK/weak.cohctl.log"
+"$DEMOD" "$WORK/weak.sigmf-meta" --raw "$WORK/weak.raw" --quiet
+if grep -q "coherent: 0 frames" "$WORK/weak.cohctl.log" && cmp -s "$WORK/weak.raw" "$WORK/weak.cohctl"; then
+  ok "weak: coherent control (unused addresses) accepts nothing"
+else
+  bad "weak: coherent control accepted frames"; grep coherent "$WORK/weak.cohctl.log" || true
+fi
 
 echo "== impairments and multipath"
 scenario imp cu8 UC8 --aircraft 100 --duration 6 --tail 1 --seed 12 --ppm 40 --dc 0.01,-0.01 --iq-imbalance 0.05,3

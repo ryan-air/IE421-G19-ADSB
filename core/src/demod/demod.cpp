@@ -2,12 +2,15 @@
 #include "adsb/demod/bit_posterior.hpp"
 #include "adsb/demod/kalman_position_prior.hpp"
 #include "adsb/demod/position_prior.hpp"
+#include "coherent_step.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <memory>
+#include <numbers>
 
 #if defined(__aarch64__) || defined(_M_ARM64)
 #include <arm_neon.h>
@@ -179,6 +182,15 @@ bool validate(const DemodConfig& c, std::string* why) {
   if (!(c.first_arrival_us >= 0.0 && c.first_arrival_us <= 200.0)) return fail("first_arrival_us must be in [0, 200]");
   if (!(c.first_arrival_match > 0.0 && c.first_arrival_match <= 1.0)) return fail("first_arrival_match must be in (0, 1]");
   if (!(c.duplicate_window_us >= 0.0 && c.duplicate_window_us <= 1e6)) return fail("duplicate_window_us must be in [0, 1e6]");
+  if (c.coherent_level < -1 || c.coherent_level > 3) return fail("coherent_level must be in [-1, 3]");
+  if (!(c.coherent_t_min > 0.0 && c.coherent_t_min <= 1e6)) return fail("coherent_t_min must be in (0, 1e6]");
+  if (!(c.coherent_rho_min > 0.0 && c.coherent_rho_min <= 1.0)) return fail("coherent_rho_min must be in (0, 1]");
+  if (c.coherent_chase_pool < 0 || c.coherent_chase_pool > 24) return fail("coherent_chase_pool must be in [0, 24]");
+  if (c.coherent_min_estimates < 1 || c.coherent_min_estimates > 9)
+    return fail("coherent_min_estimates must be in [1, 9]");
+  if (!(c.coherent_window_s > 0.0 && c.coherent_window_s <= 3600.0)) return fail("coherent_window_s must be in (0, 3600]");
+  if (c.coherent_max_aircraft < 1 || c.coherent_max_aircraft > 4096)
+    return fail("coherent_max_aircraft must be in [1, 4096]");
   if (c.block_samples < 1024 || c.block_samples > (std::size_t{1} << 26)) return fail("block_samples must be in [1024, 2^26]");
   if (!(c.ac_min_signal_ratio >= 1.0 && c.ac_min_signal_ratio <= 1000.0)) return fail("ac_min_signal_ratio must be in [1, 1000]");
   if (!(c.ac_framing_ratio >= 1.0 && c.ac_framing_ratio <= 100.0)) return fail("ac_framing_ratio must be in [1, 100]");
@@ -424,6 +436,49 @@ struct Demodulator::Impl {
   // so frame times stay in order.
   double last_pos = -1.0;
   std::uint64_t repair_tail_clean_until = 0;
+  // Samples held for the scan: after a position (need, or more for the
+  // coherent step) and before it (back / hist, or more).
+  std::ptrdiff_t scan_need = 0;
+  std::ptrdiff_t keep_back = 0;
+  // Coherent step (coherent_level >= 0): complex samples alongside buf_
+  // (interleaved I/Q, same indices), the step, and a frame it found that
+  // waits until the scan is past it.
+  std::unique_ptr<detail::CoherentStep> coh;
+  std::vector<float> cbuf;
+  struct Pending {
+    bool active = false;
+    DemodFrame f;
+  } pending;
+
+  // A copy of a recent frame (an echo longer than the frame) is dropped:
+  // true for a duplicate; otherwise the frame is remembered.
+  bool duplicate(const DemodConfig& cfg, double spu, double pos_out, int bits, const std::uint8_t* bytes,
+                 bool recovered_timing) {
+    bool dup = false;
+    if (cfg.duplicate_window_us > 0 || cfg.timing_retry) {
+      const double window = cfg.duplicate_window_us * spu;
+      const double same_preamble = cfg.timing_retry ? 2 * spu : 0.0;
+      const auto len = static_cast<std::uint8_t>(bits / 8);
+      for (std::size_t i = 0; i < std::min(recent_n, kRecent); ++i) {
+        const Recent& r = recent[(recent_n - 1 - i) % kRecent];
+        const double age = pos_out - r.pos;
+        if (age > std::max(window, same_preamble)) break;
+        const bool same_timing = (recovered_timing || r.timing_retry) && std::fabs(age) <= same_preamble;
+        if ((same_timing || (window > 0 && age <= window)) && r.len == len && std::memcmp(r.bytes, bytes, len) == 0) {
+          dup = true;
+          break;
+        }
+      }
+      if (!dup) {
+        Recent& r = recent[recent_n++ % kRecent];
+        r.pos = pos_out;
+        r.len = len;
+        r.timing_retry = recovered_timing;
+        std::memcpy(r.bytes, bytes, 14);
+      }
+    }
+    return dup;
+  }
   std::size_t templ_limit = 0;  // ... of which a trial may use this many (the rest: room for zero adds past the end)
 
   // Sequence detector (see detect_sequence). For every phase, the samples
@@ -732,6 +787,13 @@ Demodulator::Demodulator(const DemodConfig& cfg) : cfg_(cfg), impl_(std::make_un
       }
     }
   }
+  im.scan_need = im.need;
+  im.keep_back = std::max(im.back, im.hist);
+  if (cfg_.coherent_level >= 0) {
+    im.coh = std::make_unique<detail::CoherentStep>(cfg_, spu_);
+    im.scan_need = std::max(im.need, im.coh->need_after());
+    im.keep_back = std::max(im.keep_back, im.back + detail::CoherentStep::kNeedBefore);
+  }
   im.ttl = static_cast<std::uint64_t>(cfg_.address_ttl_s * cfg_.sample_rate_hz);
   im.templ_limit = static_cast<std::size_t>(im.need + im.back) + 16;
   im.templ.assign(im.templ_limit + static_cast<std::size_t>(spu_ / 2) + 4, 0.0);
@@ -739,8 +801,8 @@ Demodulator::Demodulator(const DemodConfig& cfg) : cfg_(cfg), impl_(std::make_un
   // Everything is allocated here: room for a block, the held-back samples,
   // the up to 1023 samples that wait for the first noise block, and the
   // zero padding flush() puts after the data.
-  const std::size_t data_cap = cfg_.block_samples + static_cast<std::size_t>(im.need + std::max(im.back, im.hist)) + kNoiseBlock + 64;
-  buf_.assign(data_cap + static_cast<std::size_t>(im.need) + 64, 0.0f);
+  const std::size_t data_cap = cfg_.block_samples + static_cast<std::size_t>(im.scan_need + im.keep_back) + kNoiseBlock + 64;
+  buf_.assign(data_cap + static_cast<std::size_t>(im.scan_need) + 64, 0.0f);
   im.wsum.assign(buf_.size(), 0.0f);
   im.gate.assign(buf_.size(), 0);
   // Short DF11 repairs can also resume early. Size for the largest overlap
@@ -755,6 +817,7 @@ Demodulator::Demodulator(const DemodConfig& cfg) : cfg_(cfg), impl_(std::make_un
   block_est_.assign(data_cap / kNoiseBlock + kNoiseHistory + 4, 0.0f);
   block_id_.assign(block_est_.size(), ~std::uint64_t{0});
   if (cfg_.mode_ac) init_mode_ac();  // grows buf_ and out_ for what it keeps and finds
+  if (im.coh) im.cbuf.assign(2 * buf_.size(), 0.0f);
 }
 
 Demodulator::~Demodulator() = default;
@@ -762,6 +825,7 @@ Demodulator::~Demodulator() = default;
 std::span<const DemodFrame> Demodulator::feed(const std::uint8_t* data, std::size_t n, SampleFormat f) {
   n = std::min(n, cfg_.block_samples);
   magnitudes(data, n, f, cfg_.magnitude, buf_.data() + valid_);
+  if (impl_->coh) to_complex(data, n, f, impl_->cbuf.data() + 2 * valid_);
   append(n);
   scan(false);
   return {out_.data(), n_out_};
@@ -773,6 +837,8 @@ std::span<const DemodFrame> Demodulator::feed_magnitudes(const float* mag, std::
   // reach the noise floor's comparisons).
   float* dst = buf_.data() + valid_;
   for (std::size_t k = 0; k < n; ++k) dst[k] = std::isfinite(mag[k]) ? mag[k] : 0.0f;
+  // No complex samples here: the coherent step sees silence.
+  if (impl_->coh) std::fill_n(impl_->cbuf.data() + 2 * valid_, 2 * n, 0.0f);
   append(n);
   scan(false);
   return {out_.data(), n_out_};
@@ -959,13 +1025,19 @@ void Demodulator::scan(bool final) {
   const auto valid = static_cast<std::ptrdiff_t>(valid_);
   // Positions whose longest possible message fits in the buffer. At the end
   // of the stream every position is tried and a frame must fit itself.
-  std::ptrdiff_t end = valid - im.need;
+  std::ptrdiff_t end = valid - im.scan_need;
   std::vector<float>& buf = buf_;
+  // Complex samples the coherent step may read: [0, coh_n).
+  std::size_t coh_n = valid_;
   if (final) {
     // Zero padding so reads past the data stay in bounds.
     // (buf_ was allocated with this room.)
-    const std::size_t pad = std::min(static_cast<std::size_t>(im.need) + 8, buf.size() - valid_);
+    const std::size_t pad = std::min(static_cast<std::size_t>(im.scan_need) + 8, buf.size() - valid_);
     std::fill(buf.begin() + valid, buf.begin() + valid + static_cast<std::ptrdiff_t>(pad), 0.0f);
+    if (im.coh) {
+      std::fill_n(im.cbuf.data() + 2 * valid_, 2 * pad, 0.0f);
+      coh_n = valid_ + pad;
+    }
     m = buf.data();
     end = valid;
   }
@@ -1010,6 +1082,39 @@ void Demodulator::scan(bool final) {
   }
   std::uint64_t noise_blk = ~std::uint64_t{0};
   float noise = 0.0f, min_signal = 0.0f;
+  const bool coh_on = im.coh != nullptr;
+  // Step 7 (coherent_level >= 0): tries a known aircraft's reply starting
+  // at t + frac (frac = a phase offset); a frame found waits in im.pending.
+  auto try_coherent = [&](double frac, bool repair_tail_now) {
+    if (im.pending.active || repair_tail_now) return;
+    const double sigma2 = 4.0 / std::numbers::pi * static_cast<double>(noise) * static_cast<double>(noise);
+    const double limit = final ? static_cast<double>(valid) : std::numeric_limits<double>::infinity();
+    DemodFrame cfr;
+    if (sigma2 > 0 && im.coh->attempt(im.cbuf.data(), base_, coh_n, t, frac, sigma2, base_ + static_cast<std::uint64_t>(t),
+                                      limit, cfr, stats_)) {
+      cfr.noise = noise;
+      cfr.snr_db = noise > 0 && cfr.signal > 0 ? 20.0f * std::log10(cfr.signal / noise) : 99.0f;
+      im.pending.active = true;
+      im.pending.f = cfr;
+    }
+  };
+  // Emits the coherent step's held frame (unless it repeats a recent one).
+  auto emit_pending = [&]() {
+    im.pending.active = false;
+    const DemodFrame& pf = im.pending.f;
+    if (!(pf.sample_pos > im.last_pos)) return;  // frame times stay in order
+    if (im.duplicate(cfg_, spu_, pf.sample_pos, pf.len * 8, pf.bytes, false)) {
+      ++stats_.duplicates;
+      return;
+    }
+    if (n_out_ == out_.size()) return;  // cannot happen: out_ is sized for the block
+    out_[n_out_++] = pf;
+    ++stats_.frames;
+    ++stats_.by_df[pf.df];
+    ++stats_.coherent_frames;
+    ++stats_.coherent_by_level[pf.coherent_level & 3];
+    im.last_pos = pf.sample_pos;
+  };
 
   for (; t < end; ++t) {
     if (!im.gate[static_cast<std::size_t>(t - t0)]) {
@@ -1020,6 +1125,13 @@ void Demodulator::scan(bool final) {
         break;
       }
       t = t0 + (static_cast<const std::uint8_t*>(hit) - im.gate.data());
+    }
+    // The scan is past the coherent step's held frame: emit it. Scanning
+    // goes on under it (a stronger reply may start there; the magnitude
+    // path did not find this one).
+    if (coh_on && im.pending.active &&
+        static_cast<double>(base_ + static_cast<std::uint64_t>(t)) > im.pending.f.sample_pos + 5.0) {
+      emit_pending();
     }
     ++stats_.gated;
     const bool repair_tail = base_ + static_cast<std::uint64_t>(t) < im.repair_tail_clean_until;
@@ -1282,7 +1394,27 @@ void Demodulator::scan(bool final) {
       }
     };
     for (int p = 0; p < im.phases; ++p) scan_phase.operator()<false>(p);
-    if (!any_preamble) continue;
+    if (!any_preamble) {
+      // Loose candidates: the gate opened but no phase passed step 2. A
+      // weaker preamble test (mean pulse / noise and / quiet parts) picks
+      // the phase.
+      if (coh_on && cfg_.coherent_loose && !im.pending.active && !repair_tail) {
+        int bp = -1;
+        float bs = 0.0f;
+        for (int p = 0; p < im.phases; ++p) {
+          float psum = 0.0f, qsum = 0.0f;
+          for (int c : kPulseChips) psum += im.chip(m, t, p, c);
+          const float sig = psum / (4.0f * chip_len);
+          if (sig < static_cast<float>(cfg_.coherent_loose_ratio) * noise || !(sig > bs)) continue;
+          for (int c : kQuietChips) qsum += im.chip(m, t, p, c);
+          if (sig < static_cast<float>(cfg_.coherent_loose_ratio) * qsum / (12.0f * chip_len)) continue;
+          bs = sig;
+          bp = p;
+        }
+        if (bp >= 0) try_coherent(im.phase_offsets[static_cast<std::size_t>(bp)], repair_tail);
+      }
+      continue;
+    }
     ++stats_.preambles;
     // Step 3b: no phase gave a valid frame. Run the sequence detector once,
     // on the failed phase with the clearest preamble (pulses over quiet),
@@ -1505,6 +1637,8 @@ void Demodulator::scan(bool final) {
       ++stats_.bad_crc;
       if (saw_unknown_address) ++stats_.unknown_address;
       if (saw_fix_unknown) ++stats_.fix_unknown;
+        // Step 7: carrier-aided detection of a known aircraft's reply.
+      if (coh_on && seq_phase >= 0) try_coherent(im.phase_offsets[static_cast<std::size_t>(seq_phase)], repair_tail);
       continue;
     }
 
@@ -1778,30 +1912,20 @@ void Demodulator::scan(bool final) {
     }
     const double pos_out = static_cast<double>(base_ + static_cast<std::uint64_t>(t)) + rel_out;
 
-    // A copy of a recent frame (an echo longer than the frame) is dropped.
-    bool duplicate = false;
-    if (cfg_.duplicate_window_us > 0 || cfg_.timing_retry) {
-      const double window = cfg_.duplicate_window_us * spu_;
-      const double same_preamble = cfg_.timing_retry ? 2 * spu_ : 0.0;
-      const auto len = static_cast<std::uint8_t>(best.bits / 8);
-      for (std::size_t i = 0; i < std::min(im.recent_n, Impl::kRecent); ++i) {
-        const Impl::Recent& r = im.recent[(im.recent_n - 1 - i) % Impl::kRecent];
-        const double age = pos_out - r.pos;
-        if (age > std::max(window, same_preamble)) break;
-        const bool same_timing = (recovered_timing || r.timing_retry) && std::fabs(age) <= same_preamble;
-        if ((same_timing || (window > 0 && age <= window)) && r.len == len && std::memcmp(r.bytes, best.bytes, len) == 0) {
-          duplicate = true;
-          break;
-        }
-      }
-      if (!duplicate) {
-        Impl::Recent& r = im.recent[im.recent_n++ % Impl::kRecent];
-        r.pos = pos_out;
-        r.len = len;
-        r.timing_retry = recovered_timing;
-        std::memcpy(r.bytes, best.bytes, 14);
+    // A frame held by the coherent step: one the magnitude path decoded
+    // within 3 samples replaces it; one more than 3 samples later is
+    // emitted after it.
+    if (coh_on && im.pending.active) {
+      const double dp = pos_out - im.pending.f.sample_pos;
+      if (std::fabs(dp) <= 3.0) {
+        im.pending.active = false;
+        ++stats_.coherent_superseded;
+      } else if (dp > 3.0) {
+        emit_pending();
       }
     }
+    // A copy of a recent frame (an echo longer than the frame) is dropped.
+    const bool duplicate = im.duplicate(cfg_, spu_, pos_out, best.bits, best.bytes, recovered_timing);
 
     if (duplicate) {
       ++stats_.duplicates;
@@ -1822,6 +1946,7 @@ void Demodulator::scan(bool final) {
       f.flipped_bits[0] = static_cast<std::int8_t>(best.flipped[0]);
       f.flipped_bits[1] = static_cast<std::int8_t>(best.flipped[1]);
       f.position_repaired = best.position_repaired;
+      f.coherent_level = -1;
       if (best.flipped[0] >= 0) ++stats_.weak_flipped;
       if (recovered_timing) ++stats_.timing_recovered;
       ++stats_.frames;
@@ -1829,6 +1954,7 @@ void Demodulator::scan(bool final) {
       if (best.corrected >= 0) ++stats_.corrected;
       if (echo_delay > 0) ++stats_.retimed;
       im.last_pos = pos_out;
+      if (coh_on) im.coh->observe(f, im.cbuf.data(), base_, coh_n, stats_);
     }
     // A verified DF11/17/18 address makes Address/Parity replies from it
     // acceptable; a repaired or flipped frame (score 2) never does.
@@ -1860,16 +1986,25 @@ void Demodulator::scan(bool final) {
     }
     t = std::max(t, static_cast<std::ptrdiff_t>(std::floor(resume)) - 1);
   }
+  // A held coherent frame the scan has passed (or every frame, at the end).
+  if (im.pending.active &&
+      (final || static_cast<double>(base_ + static_cast<std::uint64_t>(std::max<std::ptrdiff_t>(t, 0))) >
+                    im.pending.f.sample_pos + 5.0)) {
+    emit_pending();
+  }
   if (t < im.back) t = im.back;
   // Mode A/C over the same samples (merges its replies into out_).
   const std::ptrdiff_t ac_keep = ac_ ? scan_mode_ac(final, end) : valid;
 
   // Keep the samples the next scan needs.
-  const std::ptrdiff_t keep_from = final ? valid : std::min({t - std::max(im.back, im.hist), valid, ac_keep});
+  const std::ptrdiff_t keep_from = final ? valid : std::min({t - im.keep_back, valid, ac_keep});
   next_ = base_ + static_cast<std::uint64_t>(std::max<std::ptrdiff_t>(t, 0));
   if (keep_from > 0) {
     const std::size_t keep = valid_ - static_cast<std::size_t>(keep_from);
     std::memmove(buf.data(), buf.data() + keep_from, keep * sizeof(float));
+    if (im.coh) {
+      std::memmove(im.cbuf.data(), im.cbuf.data() + 2 * keep_from, 2 * keep * sizeof(float));
+    }
     base_ += static_cast<std::uint64_t>(keep_from);
     valid_ = keep;
   }

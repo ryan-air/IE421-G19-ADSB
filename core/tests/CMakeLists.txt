@@ -29,6 +29,7 @@ set(ADSB_TEST_SOURCES
   test_dst.cpp
   test_iq.cpp
   test_demod.cpp
+  test_demod_coherent.cpp
   test_mode_ac.cpp
   test_carrier.cpp
   test_coherent.cpp

@@ -70,6 +70,12 @@ void usage() {
                "  --ac-band X           Mode A/C uncertain band around the slot decision point (default 0.13)\n"
                "  --ac-max-gap X        Mode A/C gaps between slots must stay below X of the pulse level (default 0.2)\n"
                "  --ac-max-residual E   Mode A/C template residual allowed beyond noise, pulse energies (default 0.3)\n"
+               "  --coherent L          carrier-aided detection of known aircraft's weak replies, accepting\n"
+               "                        levels 0..L (0 strict CRC, 1 + up to 2 flips, 2 header forced, 3 both);\n"
+               "                        off by default; needs complex samples (any input format)\n"
+               "  --coherent-t-min X    detection threshold |C|^2 / (noise sum w^2) (default 20)\n"
+               "  --coherent-loose      also try gated positions whose preamble failed step 2\n"
+               "  --coherent-control    search unused addresses instead (false-accept control)\n"
                "  --quiet               no statistics on stderr\n");
 }
 
@@ -166,6 +172,17 @@ int main(int argc, char** argv) {
       cfg.weak_bits = static_cast<int>(v);
     }
     else if (a == "--weak-bits-ap") cfg.weak_bits_address_parity = true;
+    else if (a == "--coherent") {
+      const double v = num();
+      if (!(v >= 0 && v <= 3) || v != std::floor(v)) {
+        std::fprintf(stderr, "adsb-demod: --coherent must be 0, 1, 2 or 3\n");
+        return 2;
+      }
+      cfg.coherent_level = static_cast<int>(v);
+    }
+    else if (a == "--coherent-t-min") cfg.coherent_t_min = num();
+    else if (a == "--coherent-control") cfg.coherent_control = true;
+    else if (a == "--coherent-loose") cfg.coherent_loose = true;
     else if (a == "--weak-pool") {
       const double v = num();
       if (!(v >= 2 && v <= 8) || v != std::floor(v)) {
@@ -378,6 +395,16 @@ int main(int argc, char** argv) {
     if (cfg.timing_retry) {
       std::fprintf(stderr, " (%llu by timing retry, %llu preambles retried)",
                    static_cast<unsigned long long>(s.timing_recovered), static_cast<unsigned long long>(s.timing_retries));
+    }
+    if (cfg.coherent_level >= 0) {
+      std::fprintf(stderr,
+                   "\n  coherent: %llu frames (L0 %llu, L1 %llu, L2 %llu, L3 %llu), %llu superseded by the magnitude path; "
+                   "%llu candidates, %llu decodes, %llu carrier estimates",
+                   static_cast<unsigned long long>(s.coherent_frames), static_cast<unsigned long long>(s.coherent_by_level[0]),
+                   static_cast<unsigned long long>(s.coherent_by_level[1]), static_cast<unsigned long long>(s.coherent_by_level[2]),
+                   static_cast<unsigned long long>(s.coherent_by_level[3]),
+                   static_cast<unsigned long long>(s.coherent_superseded), static_cast<unsigned long long>(s.coherent_candidates),
+                   static_cast<unsigned long long>(s.coherent_tries), static_cast<unsigned long long>(s.coherent_estimates));
     }
     std::fprintf(stderr, "\n  echoes: %llu frames moved to their direct path, %llu duplicates dropped",
                  static_cast<unsigned long long>(s.retimed), static_cast<unsigned long long>(s.duplicates));

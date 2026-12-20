@@ -193,10 +193,16 @@ test('helicopter demo combines 62 distinct replies while preserving the scored p
   const original = structuredClone(report);
   assert.throws(() => demoTracks(report, {...recovery, inputs:[...recovery.inputs].reverse()}), /recording/);
   const combined = demoTracks(report, recovery);
+  const selected = mapEvents(combined.A4F110).find(e => e.reply?.payload === '8FA4F1105882A76F730FB312981F');
+  assert.equal(selected.kind, 'equal');
+  assert.equal(selected.seconds.toFixed(3), '173.079');
   for (const [icao, track] of Object.entries(combined)) {
     const first = icao === 'A4F110';
     const events = mapEvents(track);
     const replies = events.filter(e => e.reply);
+    const countAt = seconds => replies.filter(e => visibleAt(e, seconds)).length;
+    assert.equal(countAt(160.720), first ? 9 : 16);
+    assert.equal(countAt(selected.seconds), first ? 10 : 26);
     assert.equal(replies.length, first ? 20 : 42);
     assert.equal(replies.filter(e => e.kind === 'weighted').length, first ? 5 : 10);
     assert.equal(new Set(replies.map(e => e.reply.tick)).size, replies.length);

@@ -131,8 +131,16 @@ The details show when a marker uses the last known fix during a gap.
 Adjust **Playback speed** while running or paused. **Fit both tracks**
 returns to the overview. [Launch the two-helicopter demo](http://127.0.0.1:8001/?demo=helicopters).
 
-**Helicopter demo script.** Select **N4174L · 173.079 s · Equal-weight reply**,
-then click **Fit both tracks** to show the full-pass counts.
+#### Helicopter demo script
+
+1. Drag **Recording time** to about **160.7 s**. The blue track (N4174L)
+   shows **+9** and the green track (N145MC) shows **+16**.
+2. Under **Inspect a forecast or extra reply**, select
+   **N4174L · 173.079 s · Equal-weight reply**. The orange dot marks the
+   recovered position report. Blue advances to **+10**. Green reaches **+26**
+   over the same interval.
+3. Click **Fit both tracks** to return to the full pass. The counters show
+   **+20** for N4174L and **+42** for N145MC.
 
 > This position report fills a gap of almost a second. Neither channel
 > decoded it alone. Across both flights, we counted 745 distinct messages

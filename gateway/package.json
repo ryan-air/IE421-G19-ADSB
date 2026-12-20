@@ -2,7 +2,7 @@
   "name": "adsb-gateway",
   "version": "0.1.0",
   "private": true,
-  "description": "WebSocket gateway: subscribes to the ADS-B track feed (with gap recovery) and pushes it to the Group 05 dashboard.",
+  "description": "Group 09 WebSocket gateway for live and replayed ADS-B tracks with gap recovery.",
   "type": "module",
   "engines": { "node": ">=22" },
   "bin": {

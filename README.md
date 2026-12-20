@@ -14,7 +14,7 @@ In our December 14, 2026 recording, two position reports from helicopter **N4174
 
 Across both helicopters, beamforming recovered **62 additional messages**, bringing the [December 14 replay](bench/coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows) from **745 to 807 distinct broadcasts (+8.3%)**. We counted each broadcast once when the C++ decoder read it on either or both channels. N4174L gained 20 messages and N145MC gained 42.
 
-We used the antenna spacing and orientation estimated from December 9 recordings to steer the beam during gaps in the original analysis. A second decoder in MATLAB reproduced all 62 additions on the combined samples. They included 27 position reports, 28 velocity reports and seven other messages.
+We used the antenna spacing and orientation estimated from December 9 recordings to steer the beam during gaps in the original analysis. The 62 additions included 27 position reports, 28 velocity reports and seven other messages. A second decoder in MATLAB reproduced all 62 on the combined samples. MATLAB also decoded one on RX2 alone, leaving 61 additions under the stricter check across both decoders.
 
 We used three other aircraft to estimate the camera's orientation and focal length in a 4K skyline video. N4174L's projected position fell within 10 pixels of a moving light in 100 of 104 sampled frames. The visual identification remains provisional.
 
@@ -41,7 +41,7 @@ On macOS or Linux, install [CMake 3.24+ and a C++20 compiler](SETUP.md#2-install
 ./start.sh
 ```
 
-The first launch downloads the Spring 2025 Group 05 dashboard source and dependencies, builds the C++ tools and starts the local services. Later launches reuse that build. Run `./stop.sh` to stop them.
+The first launch downloads the original Spring 2025 dashboard by Group 05 and its dependencies, builds the C++ tools and starts Group 09’s [dashboard and IQ Workbench](bench/group05/README.md#launch). Later launches reuse that build. Run `./stop.sh` to stop the services.
 
 - **Replay the helicopter pass.** Open the [helicopter map](http://127.0.0.1:8001/?demo=helicopters) to see all 62 extra replies. Follow the [demo script](bench/group05/README.md#helicopter-demo-script) to watch N4174L’s counter go from **+9 to +10** at **173.079 s**. Use **Next event** to step through recovered messages and forecast comparisons.
 - **Simulate overlapping signals.** Open the [IQ Workbench](http://127.0.0.1:8765/), keep **C++ generator**, choose **Scheduled collisions** and click **Run scenario**. Expect 6 of 9 matches. Switch to **Radio horizon** and run again. Changing the propagation model brings a low aircraft into range for a seventh match. [Standalone setup and walkthrough](bench/iq-gui/USER_GUIDE.md)
@@ -65,7 +65,7 @@ The [five decoder configurations](core/bench/RECOVERY_COMPARISON.md#what-changed
 
 - **Generate or record.** The [C++ and MATLAB generators](bench/iq-gui/GENERATOR_COMPARISON.md) produce in-phase and quadrature (IQ) samples and a SigMF record of each transmission. [Recorded IQ](bench/coherent/RECORDINGS.md) preserves the amplitude and phase needed to measure signal strength, carrier frequency and channel alignment.
 - **Decode and combine.** The [C++ receiver](core/README.md) finds Mode S messages and checks proposed bit repairs against the message checksum and known aircraft addresses. We merge duplicate reports across channels. [Beamforming](bench/coherent/TRACK_PASS.md) also combines the underlying samples using phase estimates from earlier replies. Absolute bearing from phase alone remains unverified.
-- **Track and replay.** The track engine accepts decoded messages, including [Beast captures](core/README.md#importing-a-beast-capture). A [UDP feed](protocol/feed_spec.md) and [WebSocket gateway](gateway/README.md) deliver live or replayed tracks to the [Spring 2025 Group 05 Cesium dashboard](bench/group05/README.md). The map shows forecasts and potential conflicts for research and demonstration.
+- **Track and replay.** The track engine accepts decoded messages, including [Beast captures](core/README.md#importing-a-beast-capture). A [UDP feed](protocol/feed_spec.md) and [WebSocket gateway](gateway/README.md) deliver live or replayed tracks to the [Cesium dashboard](bench/group05/README.md). The map shows forecasts and potential conflicts for research and demonstration.
 
 ## Project documentation
 
@@ -79,4 +79,4 @@ The [five decoder configurations](core/bench/RECOVERY_COMPARISON.md#what-changed
 
 ## History and reuse
 
-The repository keeps the name `IE421-G19-ADSB` from **Fall 2025 Group 19**. Their [README](FALL2025_README.md), [report](PROJECT_REPORT.md), [archived UI](archive/fall-2025/README.md) and [benchmark baseline](bench/results/legacy-baseline/README.md) document the system Group 09 inherited. See [NOTICE](NOTICE) and the [Apache License 2.0](LICENSE) for attribution and reuse.
+Group 09 inherited the Fall 2025 tracker by Saksham Gupta and Apoorv Sagar Pitta. Its [README](FALL2025_README.md), [report](PROJECT_REPORT.md), [archived UI](archive/fall-2025/README.md) and [benchmark results](bench/results/legacy-baseline/README.md) document that system. The [dashboard credits](bench/group05/README.md#existing-work-reused) describe the separate Spring 2025 renderer and optional database integration. See [NOTICE](NOTICE) and the [Apache License 2.0](LICENSE) for attribution and reuse.

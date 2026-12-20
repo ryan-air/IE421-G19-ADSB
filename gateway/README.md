@@ -1,15 +1,17 @@
 # WebSocket gateway
 
 The gateway receives live or replayed tracks, keeps them in memory and
-publishes updates to the [Spring 2025 Group 05 dashboard](../bench/group05/README.md#launch).
+publishes updates to the [Group 09 dashboard](../bench/group05/README.md#launch).
 The dashboard runs on port 8001. Port 8080 provides data and diagnostics.
 The [Fall 2025 UI](../archive/fall-2025/README.md) is archived.
 
 ## Quick start
 
-For the dashboard, use the [Group 05 launch guide](../bench/group05/README.md#launch).
-To include synthetic experiments, use the [IQ Workbench walkthrough](../bench/iq-gui/USER_GUIDE.md#open-the-workbench-in-group-05).
-It uses a separate gateway on port 8180.
+Run `./start.sh` from the repository root to start the [dashboard](../bench/group05/README.md#launch),
+gateway and Workbench together. Use `./stop.sh` to stop them.
+[Workbench replay](../bench/iq-gui/USER_GUIDE.md#open-the-workbench-in-the-dashboard)
+starts its own local gateway on an automatically assigned port. The map
+switches back to the usual feed when you select **Return to usual feed**.
 
 To run only the gateway with Node 22+, start it from the repository root.
 
@@ -19,7 +21,8 @@ node gateway/bin/adsb-gateway.mjs --feed 127.0.0.1:41900
 
 Check [health](http://127.0.0.1:8080/api/health) and
 [feed statistics](http://127.0.0.1:8080/gateway/stats). Connect the viewer
-to `ws://127.0.0.1:8080/gateway/ws` and publish tracks on the same feed.
+to `ws://127.0.0.1:8080/gateway/map/ws` and publish tracks on the same feed.
+Clients that need the full track table use `ws://127.0.0.1:8080/gateway/ws`.
 Without `--feed`, the gateway subscribes to multicast `239.19.0.1:41900`.
 Use `--aircraft-types FILE` to override the default
 `data/aircraft-types-by-hex.json` registry lookup for the REST API.
@@ -33,15 +36,15 @@ Use `--aircraft-types FILE` to override the default
 
 ## How it works
 
-**Map feed.** Group 05 uses `/gateway/map/ws`. Snapshots, replay catch-up and deltas all show the same map projection as of their sequence. Airborne coordinates expire once the feed event clock is more than 15 seconds past their last position fix. A fresh fix immediately restores the marker and ground tracks remain eligible. The full-state `/gateway/ws` and recovery digest still include suppressed tracks. Older publishers signal changed coordinates only. Rebuild the publisher to signal a verified repeat fix at unchanged coordinates. A recovery snapshot with no evidence of a recent fix waits for the next one.
+**Map feed.** The dashboard uses `/gateway/map/ws`. Snapshots, replay catch-up and deltas all show the same map projection as of their sequence. Airborne coordinates expire once the feed event clock is more than 15 seconds past their last position fix. A fresh fix immediately restores the marker and ground tracks remain eligible. The full-state `/gateway/ws` and recovery digest still include suppressed tracks. Older publishers signal changed coordinates only. Rebuild the publisher to signal a verified repeat fix at unchanged coordinates. A recovery snapshot with no evidence of a recent fix waits for the next one.
 
 **Feed side.** `src/feed.mjs` is a port of the C++ `SubscriberCore` (`core/src/feed/subscriber.cpp`), rule for rule. It handles in-order apply, buffering ahead of `expected`, retransmit requests with timeouts and chunking, the NAK → TCP snapshot fallback, sessions (restart, stale packets, 8 retired sessions), end of session, and the forged-sequence bound. `src/feed_client.mjs` adds sockets. Its snapshot fetch is asynchronous, so the feed keeps being buffered while a snapshot is in flight. The book keeps raw wire bytes, so its digest equals the C++ `FeedBook::digest()` of the same state.
 
 **Fan-out.** Each client has a set of ICAO addresses that changed since its last frame. A flush sends the current bytes of each (or a delete). After every frame, the client's table therefore equals the gateway's book at the frame's `as_of_seq`, however far the client fell behind. A slow client receives less data, but each frame brings it fully up to date. Its pending state is bounded by the number of aircraft, never by the message rate, and it never delays other clients.
 
-**Flow control.** A client that opts in keeps at most `window` frames unacknowledged. While it is behind, its changes are conflated into the next frame. Without this, a slow browser's backlog hides in kernel socket buffers, which on loopback autotune to megabytes. A client stalling 3 ms per frame then fell more than 18 s behind. With a window of 8 it stays about 20 ms behind (8 frames × its own 3 ms). The [Group 05 browser client](public/live-feed.js) and `adsb-ws-client` both use window 8 and acknowledge every 4 frames. Clients without flow control are still served: the gateway writes a frame only once the previous one is in the kernel (`--high-water 0`). A client stuck for 10 s (`--stuck-ms`) is disconnected.
+**Flow control.** A client that opts in keeps at most `window` frames unacknowledged. While it is behind, its changes are conflated into the next frame. Without this, a slow browser's backlog hides in kernel socket buffers, which on loopback autotune to megabytes. A client stalling 3 ms per frame then fell more than 18 s behind. With a window of 8 it stays about 20 ms behind (8 frames × its own 3 ms). The [dashboard browser client](public/live-feed.js) and `adsb-ws-client` both use window 8 and acknowledge every 4 frames. Clients without flow control are still served: the gateway writes a frame only once the previous one is in the kernel (`--high-water 0`). A client stuck for 10 s (`--stuck-ms`) is disconnected.
 
-**Browser feed.** Group 05 stages `public/live-feed.js` and
+**Browser feed.** The dashboard adapter stages `public/live-feed.js` and
 `public/gateway_protocol.mjs` beside its own renderer. The client connects
 to the configured WebSocket, maintains the latest table, acknowledges
 frames and reconnects with backoff. It schedules updates on animation
@@ -91,11 +94,9 @@ Messages from the client:
 
 The server accepts client messages up to 64 KiB.
 
-The planned RF demo overlay needs independent receiver and channel evidence,
-SNR, carrier estimates and their spread, and modeled ray geometry. The
-existing track messages carry track updates. Keep these measurements with the
-offline replay and join them to the decoded events for the demo.
-[Overlay plan](../bench/group05/README.md#planned-rf-demo-overlay)
+The [recorded-pass display](../bench/group05/README.md#full-pass-rf-statistics)
+reads channel IDs, SNR and carrier estimates from offline RF measurements.
+The track messages alone cannot identify which channels decoded a reply.
 
 ## Measured (MacBook, laptop numbers)
 
@@ -113,12 +114,11 @@ offline replay and join them to the decoded events for the demo.
 - `check-gateway.sh` runs three gateways, four clients and a 15× publisher at once. There, every client's median is tens of milliseconds, because the machine is saturated.
 - Latency is measured against the publisher's clock (`publish_ts_ns`, CLOCK_MONOTONIC_RAW). The gateway calibrates against it through `core/tools/adsb-clock`, to within about 10 µs. Without the helper, latencies are labelled "uncalibrated".
 - Browser render-to-pixels time is not measured. A hidden browser tab throttles animation frames, and renders follow.
-- Rerun on the benchmark host for the report.
 
 ## Tests
 
 ```bash
-node --test gateway/test/*.test.mjs
+node --test --test-timeout 60000 gateway/test/*.test.mjs
 gateway/scripts/check-gateway.sh core/build/release # integration against the C++ publisher (26 checks)
 ```
 
@@ -134,7 +134,7 @@ gateway/scripts/check-gateway.sh core/build/release # integration against the C+
 
 - **Network exposure:** no TLS and no authentication. The gateway listens on 127.0.0.1 by default.
 - **One process:** Node is single-threaded, so feed processing and fan-out share one core. At real-world rates (hundreds to a few thousand messages a second) this is far from the limit.
-- **Track history:** Postgres-backed history is not provided. Trails last as long as the gateway's memory, 200 points per aircraft, so cones and collisions are trained on at most that much history.
+- **Track history.** The gateway keeps up to 200 trail points per aircraft in memory. The dashboard’s optional [PostgreSQL source](../bench/group05/POSTGRES.md) reads committed positions separately.
 - **Feed choice:** the gateway works on either feed. The plan (§9.6) has it subscribe to the conflated feed: publish one with `--conflate 239.19.0.3:41910` and start the gateway with `--feed 239.19.0.3:41910 --retransmit 127.0.0.1:41911 --snapshot 127.0.0.1:41912`. It conflates per client in either case. On ADS-B traffic, the 10 Hz conflated feed carries 96% of the full feed's updates, so it caps per-aircraft rates more than it saves bandwidth.
 
 An independent review found two flow-control bugs, both fixed with regression tests in `test/fanout.test.mjs`:

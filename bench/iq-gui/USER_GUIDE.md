@@ -8,7 +8,7 @@ that list, called *truth*. Everything in the first exercise runs locally.
 
 [Build and launch](#build-and-launch) · [First experiment](#first-experiment) ·
 [Import IQ](#import-a-recording) · [MATLAB](#enable-matlab) · [Fleet and channel](#design-a-scenario) ·
-[Results](#read-and-save-results) · [Dashboard](#open-the-workbench-in-group-05) ·
+[Results](#read-and-save-results) · [Dashboard](#open-the-workbench-in-the-dashboard) ·
 [Troubleshooting](#troubleshooting)
 
 ## Build and launch
@@ -180,8 +180,9 @@ and aircraft coordinates. It shows where the simulator placed aircraft. The
 dashboard can plot only aircraft whose decoded messages provide usable
 positions and altitudes.
 
-Each run gets a directory under `core/build/iq-gui/`. Use `--output PATH`
-to change that location. Download what you need before starting another run.
+The standalone server saves runs under `core/build/iq-gui/` unless you set
+`--output PATH`. The dashboard saves them in `workbench-runs/` inside its
+staged directory. Download what you need before starting another run.
 The page shows the current run and the folders stay on disk after shutdown.
 
 | Keep these files | What you can do with them |
@@ -193,15 +194,13 @@ The page shows the current run and the folders stay on disk after shutdown.
 | `scenario.adsbrec` | Replay the decoded frames through the gateway. This file appears when the importer is built and the decoder produced frames. |
 | `carriers.csv`, `aircraft.csv`, `carrier.json` | Inspect message and aircraft frequency estimates after carrier analysis. |
 
-The planned skyline display pairs the track with an offline beamforming
-comparison, a site-specific RF ray trace, and receiver and channel evidence.
-SNR and mean carrier frequency with its standard deviation come from the
-underlying IQ analysis for a stated interval.
-[Demo measurements](../../REPRODUCING.md#rf-evidence-for-the-skyline-demo)
+The [recorded-pass lab](../group05/README.md#full-pass-rf-statistics)
+shows per-channel measurements for recorded flights. Its carrier estimates
+include receiver oscillator error and Doppler.
 
-## Open the workbench in Group 05
+## Open the workbench in the dashboard
 
-The [normal Spring dashboard launch](../group05/README.md#launch) starts
+The [normal dashboard launch](../group05/README.md#launch) starts
 the Workbench in the background. Open the dashboard and choose **IQ
 Workbench**. The window loads on the first click and retains the run when
 you close it.
@@ -230,7 +229,8 @@ Large compressed tar files can take several minutes to inspect and decode.
 The map centers on the first decoded positions.
 
 The replay uses its own local track feed. The Workbench also offers the
-recording as a download. **Ctrl+C** stops the dashboard and Workbench.
+recording as a download. Use `./stop.sh` for the background launcher or
+**Ctrl+C** for a server running in the foreground.
 
 ## Troubleshooting
 
@@ -245,4 +245,4 @@ recording as a download. **Ctrl+C** stops the dashboard and Workbench.
 
 For the full option list run `python3 bench/iq-gui/server.py --help`.
 See the [workbench reference](README.md) for the recording contract and the
-[Group 05 notes](../group05/README.md) for live and replay integration.
+[dashboard guide](../group05/README.md) for live and replay integration.

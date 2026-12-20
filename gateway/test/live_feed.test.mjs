@@ -1,4 +1,4 @@
-// The Group 05 live feed (gateway/public/live-feed.js), run as a browser would run it:
+// The dashboard live feed (gateway/public/live-feed.js), run as a browser would run it:
 // the script in a vm context with a window, location and the platform
 // WebSocket, against a real Gateway fed by a NetPublisher.
 
@@ -234,7 +234,7 @@ test('a missing protocol module reports an unavailable feed', async () => {
   }
 });
 
-test('Group 05 connects to the configured gateway even when served from a different port', async () => {
+test('The dashboard connects to the configured gateway even when served from a different port', async () => {
   const connections = [];
   class Socket {
     constructor(url) { connections.push(url); }

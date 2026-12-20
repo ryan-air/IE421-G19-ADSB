@@ -60,7 +60,7 @@ For context, the new pipeline's core alone (replayed from a file, no network) ta
 ## Rerunning
 
 ```bash
-bench/legacy/run.sh
+RESULTS_DIR="$PWD/build/legacy-check" bench/legacy/run.sh
 ```
 
-The default sweep is 50, 200, 1,000 and 3,000 aircraft, both systems, and takes about 25 minutes. Add the 6,000 run with `SCENARIOS="50 200 1000 3000 6000"`. Each run's raw logs are deleted after analysis, so the disk stays clean. Run it on the benchmark host for the final report's before/after table.
+The default sweep is 50, 200, 1,000 and 3,000 aircraft, both systems, and takes about 25 minutes. Add the 6,000 run with `SCENARIOS="50 200 1000 3000 6000"`. The command above saves new results separately from the published data. See the [benchmark guide](../../legacy/README.md) for options and prerequisites.

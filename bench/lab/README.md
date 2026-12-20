@@ -25,7 +25,7 @@ This runbook assumes a Git checkout on the lab machine. Each run produces one `.
 
 ### 1. Prerequisites
 
-- **OS:** Linux, kernel 5.9 or newer (AF_XDP with BPF links; io_uring SQPOLL). Ubuntu 24.04 has everything below in its default repositories. On Ubuntu 22.04, `cmake` is 3.22 (too old: the presets need 3.24; `pip install --user cmake` or the Kitware apt repository) and plain `g++` is GCC 11 (too old: install `g++-12`; the suite picks the newest `g++-1x` itself).
+- **OS:** Linux, kernel 5.9 or newer (AF_XDP with BPF links; io_uring SQPOLL). Ubuntu 24.04 has everything below in its default repositories. On Ubuntu 22.04, `cmake` is 3.22 (too old: the version 6 presets need 3.25; `pip install --user cmake` or the Kitware apt repository) and plain `g++` is GCC 11 (too old: install `g++-12`; the suite picks the newest `g++-1x` itself).
 - **Packages** (Ubuntu/Debian):
 
   ```bash
@@ -36,7 +36,7 @@ This runbook assumes a Git checkout on the lab machine. Each run produces one `.
   sudo apt-get install -y rtl-sdr librtlsdr-dev                         # only for the carrier step with a dongle
   ```
 
-  Without `liburing-dev` the io_uring rows stay empty (everything else runs). The first build downloads googletest and Google Benchmark from github.com.
+  Without `liburing-dev` the io_uring rows stay empty (everything else runs). The first build downloads googletest and Google Benchmark from github.com. Check `cmake --version` before building. The preflight check accepts 3.24, but the presets require at least 3.25.
 - **perf permission:** Ubuntu sets `kernel.perf_event_paranoid` to 4, which stops `perf stat` for a normal user; the demod step then estimates cycles from the CPU's maximum clock instead of counting them. To count them, for the run only: `sudo sysctl kernel.perf_event_paranoid=1` (it returns to the default at reboot, or set it back by hand).
 - **AF_XDP zero-copy (xdp step):** two free ports, cabled port to port, on a NIC whose driver supports zero-copy: Intel `ice` (E810), `i40e` (X710/XL710), `ixgbe` (82599/X5x0), `igc` (I225/I226), Mellanox `mlx5` (ConnectX-4 and later). Other drivers run in copy mode only (the step says so). Neither port may carry an address or a route.
 - **Disk:** about 3 GB free (builds and recordings), plus about 3 GB for the legacy step's Docker images and 4.8 MB/s of recording for the carrier step.
@@ -45,7 +45,7 @@ This runbook assumes a Git checkout on the lab machine. Each run produces one `.
 ### 2. Commands, in order
 
 ```bash
-git clone https://github.com/ryan-air/IE421-G19-ADSB.git && cd IE421-G19-ADSB    # later runs: git pull
+git clone https://github.com/ryan-air/IE421-G19-ADSB.git adsb && cd adsb
 core/scripts/check-host.sh                       # what the host offers (isolcpus, governor, NIC timestamping, ...)
 bench/lab/run.sh --preflight --steps all --tx-port PORT_A --rx-port PORT_B --receiver LAT,LON --iq rx2_20261130_192146.sc16 --iq-format sc16q11   # prerequisites of every step; changes nothing (carrier needs the antenna position, iqlatency a recording)
 bench/lab/run.sh --quick --cpus 2,3              # 10-15 minutes: the whole default suite, short, to see it works
@@ -63,8 +63,8 @@ bench/lab/run.sh --cpus 2,3 --steps iqlatency --iq rx2_20261130_192146.sc16 --iq
 Each run prints `copy back: bench/lab/runs/RUN.tar.gz` at the end. From your own laptop:
 
 ```bash
-scp LAB_HOST:IE421-G19-ADSB/bench/lab/runs/RUN.tar.gz .
-python3 bench/lab/analyze.py RUN.tar.gz          # the tables, per REPORT.md TODO (--json for the raw numbers)
+scp LAB_HOST:adsb/bench/lab/runs/RUN.tar.gz .
+python3 bench/lab/analyze.py RUN.tar.gz          # add --json for the raw numbers
 ```
 
 `bench/lab/runs/` is ignored by git, so `git pull` on the lab machine never conflicts with results.
@@ -84,21 +84,21 @@ python3 bench/lab/analyze.py RUN.tar.gz          # the tables, per REPORT.md TOD
 | `carrier` | 10 min recording + 1 min | 1 min |
 | `iqlatency` | about 32 min | 1 min |
 
-### 4. What fills which REPORT.md TODO
+### 4. Matching results to the report
 
-| REPORT.md `TODO (benchmark host)` | Step | What `analyze.py` prints |
+| [Report section](../../REPORT.md) | Step | What `analyze.py` prints |
 |---|---|---|
 | §7.1 describe the host | `host` | `host.json` table (CPU, kernel, isolcpus, governor, SMT, hugepages, ...) |
 | §6.1 speed in cycles/sample on AVX2 | `demod` | ns/sample per round, GHz and cycles/sample from `perf`, AVX2/AVX-512 flags |
 | §6.5 same at 10,000 aircraft | `core` | per-frame cost, flat vs naive engine, at 10,000 aircraft |
 | §6.7 saturation points on the host | `core` | dropped %, queue wait and sender lateness per offered rate; highest rate with < 0.1% loss |
-| §7.3 PGO and ablation (rows: full, naive, unpinned) | `core` (`--cpus` for the unpinned row) | decode+state p50/p99 and replay throughput, Δ vs full |
+| §7.3 Full, naive and unpinned builds | `core` (`--cpus` for the unpinned row) | decode+state p50/p99 and replay throughput, Δ vs full |
 | §7.5 10,000-aircraft load (replay row) | `core` | replay frames/s and latency at 10,000 aircraft |
 | §7.5 (`adsb-live` → feed → gateway rows) | `legacy` with `--legacy-scenarios "... 10000"` | the legacy report's 10,000 row |
 | §6.6 / §7.4 all transports on one histogram | `transports`, `xdp`, shm ring from `core` | `send()` and send→recv p50/p99/p99.9, loss, cores busy, per transport |
 | §3 / §6.6 AF_XDP zero-copy | `xdp` | the zero-copy rows, and the mode the kernel granted (or "not available on this NIC") |
 | §3 G, §4, §6.8 final before/after table | `legacy` | the legacy report's before/after and inside-the-pipeline tables, with its stall check |
-| §6.1 IQ sample → feed (laptop numbers today) | `iqlatency` | `iqlatency/summary.md` from the host |
+| §6.1 IQ sample → feed | `iqlatency` | `iqlatency/summary.md` from the host |
 
 No step fills these (they need work beyond this suite): §7.2 tail analysis (perf sched / ftrace / bpftrace traces of each p99.9 and max), §7.3 PGO and single-swap ablation rows (extra builds), cycles/frame, §7.6 noisy-neighbor matrix (a neighbor load plus RDT for CAT/MBA), §6.12 render to pixels and browser frame rate, and §7.5's browser-render row.
 
@@ -181,5 +181,5 @@ The step runs copy mode first, then zero-copy. If the driver cannot do zero-copy
 ## Interpreting
 
 - Compare transports only within one run. The suite alternates them round by round, so a change in machine load affects all of them alike.
-- `core.log` prints `release lag` for every paced replay. A p99 far above a few µs means the host stalled the threads, and that run's tails should not be trusted. Pin cores (`--cpus`), tune (`--tune`), and rerun.
+- Check the p99 release lag in `core.log` against the same 1 ms threshold used by [analyze.py](analyze.py). Rerun stalled workloads before comparing tails.
 - `send->recv` uses one clock on both ends (same host), so it needs no clock synchronization.

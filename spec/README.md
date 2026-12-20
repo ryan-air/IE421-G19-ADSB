@@ -1,11 +1,9 @@
 # FeedRecovery: TLA+ model of feed gap recovery
 
 This folder holds a TLA+ model of the gap-detection and recovery protocol for the
-MoldUDP64-style feed described in `README_UPDATES.md` §9.1 (framing) and §9.5
-(gap detection and recovery). TLC checks it exhaustively for small constants.
-
-`memory-model/` holds the GenMC (C11 memory model) checks of the two lock-free
-rings; see `memory-model/README.md`.
+[MoldUDP64-style feed](../protocol/feed_spec.md). TLC checks it exhaustively
+for small constants. See the [GenMC checks](memory-model/README.md) for the
+two lock-free rings.
 
 | File | Purpose |
 |---|---|
@@ -115,10 +113,8 @@ slower.
 spec/run-tlc.sh        # needs Java 11+ and curl; works from any directory
 ```
 
-The script downloads `tla2tools.jar` **v1.7.4**, the latest stable release, dated
-2024-08-08. v1.8.0 exists but is a prerelease published in Nov 2026, so it fails the
-"at least a year old" pin rule. The jar comes from
-`github.com/tlaplus/tlaplus/releases` and goes into `spec/.tools/`. The script verifies its
+[The script](run-tlc.sh) downloads the pinned `tla2tools.jar` v1.7.4 into
+`spec/.tools/` on first use. It verifies the file’s
 SHA-256 against
 `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`.
 
@@ -169,32 +165,9 @@ what had already been applied. TLC reported `Invariant NoDoubleApply is violated
 states: receive 1..2, NAK, snapshot. This shows that the safety invariants also have
 teeth.
 
-## GitHub Actions job (now the `tlc` job in `.github/workflows/core.yml`)
+## GitHub Actions
 
-The job below is what CI runs (job `tlc` in `.github/workflows/core.yml`).
-
-```yaml
-  tlc-feed-recovery:
-    name: TLA+ model check (FeedRecovery)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Cache tla2tools.jar
-        uses: actions/cache@v4
-        with:
-          path: spec/.tools
-          key: tla2tools-v1.7.4
-      - name: Run TLC
-        run: bash spec/run-tlc.sh
-      - name: Upload TLC logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tlc-logs
-          path: spec/out/
-```
+The `tlc` job in the [core workflow](../.github/workflows/core.yml) runs
+`bash spec/run-tlc.sh` on Ubuntu 24.04 with Temurin 21. It caches the tools
+in `spec/.tools/` and uploads `spec/out/` as the `tlc-logs` artifact, including
+when a check fails.

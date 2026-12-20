@@ -23,12 +23,11 @@ The [offline A/B diversity study](../../REPRODUCING.md#offline-ab-iq-diversity)
 uses this receiver to cross-check additional frames found by combining two
 aligned IQ channels before decoding.
 
-For the planned skyline demo, use the MATLAB receiver as a cross-check on
-the same beamformed recording and keep its results by receiver and channel.
-The project has a separate synthetic-validated coherent prototype. The real
-array comparison, site-specific RF ray trace and per-channel SNR and carrier
-frequency summaries are open deliverables.
-[Coherent study](../coherent/README.md) · [Demo measurements](../../REPRODUCING.md#rf-evidence-for-the-skyline-demo)
+On the [December 14 helicopter passes](../coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows),
+MATLAB decoded all 62 additions on the same combined samples. One of the
+original 20 also decoded on an individual channel in MATLAB. The [RF statistics](../group05/README.md#full-pass-rf-statistics)
+show the per-channel SNR and carrier measurements. Independent visual
+identification and absolute bearing remain open.
 
 MathWorks provides a [Communications Toolbox ADS-B receiver example](https://www.mathworks.com/help/comm/ug/airplane-tracking-using-ads-b-signals.html)
 and a [packet-based ADS-B transceiver example](https://www.mathworks.com/help/soc/ug/ADSB.html).
@@ -39,7 +38,7 @@ multi-aircraft motion, propagation, overlapping replies and per-message truth.
 
 ## Automated tests
 
-These seven tests are optional on developer machines. The [standard analytics
+The MATLAB tests are optional on developer machines. The [standard analytics
 checks](../../SETUP.md#analytics-checks) run without MATLAB. GitHub Actions
 runs this suite separately on a hosted runner.
 
@@ -95,7 +94,7 @@ copies of its helpers and `defaultinputsADSB.mat`. In R2025b, use
 example directory, run the following with an absolute path to the repository:
 
 ```matlab
-repo = '/absolute/path/to/IE421-G19-ADSB';
+repo = '/absolute/path/to/adsb';
 addpath(fullfile(repo, 'bench', 'matlab'));
 receiver = mathworksReceiver(pwd);
 base = fullfile(repo, 'core', 'build', 'matlab-comparison', 'busy');

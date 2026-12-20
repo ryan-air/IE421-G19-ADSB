@@ -1,6 +1,6 @@
 // The WebSocket gateway (README_UPDATES.md §10): subscribes to the track feed
 // with full gap recovery, keeps the book in memory, and pushes it to browsers
-// over WebSockets. Group 05 serves the dashboard independently. The gateway
+// over WebSockets. The dashboard runs on a separate server. The gateway
 // supplies track data, diagnostics and the browser feed client.
 //
 // Fan-out is conflated per client. Each client has a set of ICAO addresses

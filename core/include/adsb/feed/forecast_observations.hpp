@@ -11,6 +11,10 @@ namespace adsb::feed {
 // independent of experimental forecast fields. Join by session, address and event time.
 struct ForecastObservations {
   bool enabled = false;
+  // Flush stdout after every observation. adsb-publish turns this off while it
+  // fast-forwards to a seek target (the lines then leave in stdio-sized
+  // blocks, same text and order) and flushes when playback starts.
+  bool flush_each = true;
   char session_hex[21]{};
   void configure(const std::string& session, bool has_site, double lat, double lon, int height_m) {
     const char* setting = std::getenv("ADSB_FORECAST_OBSERVATIONS");
@@ -57,7 +61,7 @@ struct ForecastObservations {
       std::snprintf(body, sizeof(body), "{\"code\":%u,\"active\":%d}", m.emergency, m.active_ra);
     } else return;
     std::printf("forecast %s %u %llu %s %s\n", session_hex, m.icao, static_cast<unsigned long long>(time), kind, body);
-    std::fflush(stdout);
+    if (flush_each) std::fflush(stdout);
   }
 };
 }  // namespace adsb::feed

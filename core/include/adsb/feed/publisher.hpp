@@ -169,6 +169,14 @@ class Publisher {
     ended_ = true;
   }
 
+  // Changes the flush policy from now on; pending messages are sent first.
+  // adsb-publish batches into full datagrams while it fast-forwards to a
+  // dashboard seek target, then returns to the configured policy.
+  void set_max_batch_delay_ns(std::uint64_t ns) {
+    flush();
+    cfg_.max_batch_delay_ns = ns;
+  }
+
   // Sequence number the next message will get.
   [[nodiscard]] std::uint64_t next_seq() const noexcept { return builder_.next_seq(); }
   [[nodiscard]] const PublisherStats& stats() const noexcept { return stats_; }

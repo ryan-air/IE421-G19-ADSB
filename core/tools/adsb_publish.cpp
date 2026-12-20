@@ -370,6 +370,24 @@ int main(int argc, char** argv) {
   // flush on time and heartbeats go out during quiet periods.
   record::Record r;
   std::uint64_t first_rx = 0, last_rx = 0, records = 0;
+  // A dashboard seek (--start-ns) replays every record before its target
+  // unpaced. Those messages go out in full datagrams (or after 1 ms): the same
+  // messages and sequence numbers in about 1/19 of the datagrams, so a
+  // subscriber ends at the same book with far fewer sends. From the target on
+  // (the first "playback" line), --batch-us applies as before. Forecast
+  // observation lines are likewise written in blocks until then.
+  constexpr std::uint64_t kCatchUpBatchNs = 1'000'000;
+  bool catching_up = dashboard.enabled && dashboard.offset > 0;
+  if (catching_up) {
+    pub.set_max_batch_delay_ns(std::max(pcfg.max_batch_delay_ns, kCatchUpBatchNs));
+    sink.forecast.flush_each = false;  // forecast lines in blocks, not one write each
+  }
+  auto end_catch_up = [&] {
+    if (!catching_up) return;
+    pub.set_max_batch_delay_ns(pcfg.max_batch_delay_ns);  // sends what is pending
+    sink.forecast.flush_each = true;  // the "playback" line that follows flushes stdout
+    catching_up = false;
+  };
   const std::uint64_t wall0 = mono_ns();
   while (!g_stop.load(std::memory_order_relaxed) && rd.next(r)) {
     if (records == 0) {
@@ -377,6 +395,8 @@ int main(int argc, char** argv) {
       sink.forecast.clock_anchor(first_rx, rd.info().start_wall_ns);
     }
     if (dashboard.enabled) {
+      // wait_until starts the clock at the first record past the target.
+      if (catching_up && r.rx_ns - first_rx > dashboard.offset) end_catch_up();
       dashboard.wait_until(r.rx_ns - first_rx, [&] {
         pub.poll();
         if (sink.conf) conflated.poll_publisher();
@@ -408,6 +428,7 @@ int main(int argc, char** argv) {
     engine->advance(last_rx + engine->config().track_timeout_ns + 2'000'000'000ULL, sink);
   }
   if (dashboard.enabled) {
+    end_catch_up();  // a seek to the end: the book is complete before "playback"
     dashboard.ready();
     // "ended" only when the whole recording was replayed; a stop (signal, or
     // end of commands while paused) reports where playback stopped.

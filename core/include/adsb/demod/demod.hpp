@@ -37,8 +37,8 @@
 //     expected sample magnitudes for a trial start, normalized; a hill
 //     climb in 0.04 us steps from the winning phase, then a parabola
 //     through the peak), which also gives the pulse amplitude. Scanning
-//     resumes 16 us before the message's end, since the next reply may
-//     start under it.
+//     normally resumes 16 us before the end. Weak-bit repairs also
+//     allow full CRC matches in the last 32 us (see resume_overlap_us).
 //
 // Mode A/C (optional, DemodConfig::mode_ac; mode_ac.cpp): framing pulse
 // pairs 20.3 us apart, then the 12 code pulses and SPI read against the
@@ -114,7 +114,7 @@ struct DemodConfig {
   double gate_ratio = 0.9;
   // After a frame, scanning resumes this long before its end (a following
   // reply may start under its tail); below 56 us, so no frame repeats.
-  // For positive settings below 24 us, scan the last 24 us of a position
+  // For positive settings below 32 us, scan the last 32 us of a weak-bit
   // repair and require a full CRC before the usual resume point.
   double resume_overlap_us = 16.0;
   // When the half-bit comparison gives no valid frame, try a maximum-

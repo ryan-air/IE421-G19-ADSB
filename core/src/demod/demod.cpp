@@ -217,7 +217,7 @@ inline f4 sqrt4(f4 v) noexcept {
 }
 
 constexpr int kPreambleChips = 16;             // 8 us of 0.5 us chips
-constexpr double kPositionRepairOverlapUs = 24.0;
+constexpr double kWeakRepairOverlapUs = 32.0;
 constexpr double kClimbStepUs = 0.04;          // step-5 hill-climb step
 constexpr int kClimbSteps = 13;                // ... and its reach, in steps either way
 constexpr int kMaxChips = kPreambleChips + 2 * 112;
@@ -423,7 +423,7 @@ struct Demodulator::Impl {
   // The last emitted frame's start: step 6 never moves a frame before it,
   // so frame times stay in order.
   double last_pos = -1.0;
-  std::uint64_t position_tail_clean_until = 0;
+  std::uint64_t repair_tail_clean_until = 0;
   std::size_t templ_limit = 0;  // ... of which a trial may use this many (the rest: room for zero adds past the end)
 
   // Sequence detector (see detect_sequence). For every phase, the samples
@@ -743,9 +743,12 @@ Demodulator::Demodulator(const DemodConfig& cfg) : cfg_(cfg), impl_(std::make_un
   buf_.assign(data_cap + static_cast<std::size_t>(im.need) + 64, 0.0f);
   im.wsum.assign(buf_.size(), 0.0f);
   im.gate.assign(buf_.size(), 0);
-  // Frames are at least (64 - resume_overlap_us) us apart (a short frame,
-  // minus the overlap scanning resumes with), and at least 8 us.
-  const double min_frame_samples = std::max(8.0, 64.0 - cfg_.resume_overlap_us) * spu_;
+  // Short DF11 repairs can also resume early. Size for the largest overlap
+  // used by either scan, including the extra CRC-only interval.
+  const double overlap = cfg_.weak_bits > 0 && cfg_.resume_overlap_us > 0.0
+                             ? std::max(cfg_.resume_overlap_us, kWeakRepairOverlapUs)
+                             : cfg_.resume_overlap_us;
+  const double min_frame_samples = std::max(8.0, 64.0 - overlap) * spu_;
   out_.resize(static_cast<std::size_t>(static_cast<double>(data_cap) / min_frame_samples) + 16);
   // Noise estimates: every block the buffer can hold at once, and the
   // history before the oldest of them.
@@ -876,7 +879,7 @@ std::span<const DemodFrame> Demodulator::skip(std::uint64_t n) {
   base_ = pos_;
   valid_ = 0;
   next_ = base_;
-  impl_->position_tail_clean_until = 0;
+  impl_->repair_tail_clean_until = 0;
   stats_.skipped += n;
   return {out_.data(), n_out_};
 }
@@ -1019,7 +1022,7 @@ void Demodulator::scan(bool final) {
       t = t0 + (static_cast<const std::uint8_t*>(hit) - im.gate.data());
     }
     ++stats_.gated;
-    const bool position_tail = base_ + static_cast<std::uint64_t>(t) < im.position_tail_clean_until;
+    const bool repair_tail = base_ + static_cast<std::uint64_t>(t) < im.repair_tail_clean_until;
     if (im.hist > 0) {
       const std::uint64_t pos = base_ + static_cast<std::uint64_t>(t);
       Impl::GateRun* last = im.gate_runs_n > 0 ? &im.gate_runs[(im.gate_runs_n - 1) % Impl::kGateRuns] : nullptr;
@@ -1135,7 +1138,7 @@ void Demodulator::scan(bool final) {
           auto address = [&] { icao = std::uint32_t{fb[1]} << 16 | std::uint32_t{fb[2]} << 8 | fb[3]; };
           address();
           if (syn == 0) return 4;
-          if (position_tail) return 0;
+          if (repair_tail) return 0;
           if (fdf == 11 && syn < 80) return 3;
           if (cfg_.fix_single_bit) {
             const std::uint32_t* tab = nbits == 56 ? im.syn56 : im.syn112;
@@ -1160,7 +1163,7 @@ void Demodulator::scan(bool final) {
           return 0;
         }
         icao = syn;
-        if (position_tail) return 0;
+        if (repair_tail) return 0;
         if (im.addresses.contains(syn, base_ + static_cast<std::uint64_t>(t), im.ttl)) return 1;
         unknown = true;
         return 0;
@@ -1194,7 +1197,7 @@ void Demodulator::scan(bool final) {
         }
         if (fix_unknown) saw_fix_unknown = true;
       }
-      if (!Retry && score == 0 && read_all && !position_tail && cfg_.weak_bits > 0 &&
+      if (!Retry && score == 0 && read_all && !repair_tail && cfg_.weak_bits > 0 &&
           (df == 11 || df == 17 || df == 18 || cfg_.weak_bits_address_parity)) {
         // The least certain bits after the format field. In DF11 the
         // last 7 parity bits also carry the interrogator code: left out.
@@ -1302,7 +1305,7 @@ void Demodulator::scan(bool final) {
           if (sdf == 17 || sdf == 18 || sdf == 11) {
             sicao = std::uint32_t{seq[1]} << 16 | std::uint32_t{seq[2]} << 8 | seq[3];
             if (syn == 0) sc = 4;
-          } else if (!position_tail && im.addresses.contains(syn, base_ + static_cast<std::uint64_t>(t), im.ttl)) {
+          } else if (!repair_tail && im.addresses.contains(syn, base_ + static_cast<std::uint64_t>(t), im.ttl)) {
             sc = 1;
           }
           if (sc > 0) {
@@ -1848,12 +1851,12 @@ void Demodulator::scan(bool final) {
     // shortest message, so the same message is never found twice.
     const double frame_end = s_best + nchips * spu_ / 2;
     double resume = frame_end - cfg_.resume_overlap_us * spu_;
-    // A weak position repair can coexist with a stronger reply starting
-    // under its tail. Scan the extra interval only for full CRC matches.
-    if (best.position_repaired && cfg_.resume_overlap_us > 0.0 &&
-        cfg_.resume_overlap_us < kPositionRepairOverlapUs) {
-      im.position_tail_clean_until = base_ + static_cast<std::uint64_t>(std::floor(resume));
-      resume = frame_end - kPositionRepairOverlapUs * spu_;
+    // A short or long weak-bit repair may cover another reply's preamble.
+    // Only full CRC matches may start before the usual resume point.
+    if (best.flipped[0] >= 0 && cfg_.resume_overlap_us > 0.0 &&
+        cfg_.resume_overlap_us < kWeakRepairOverlapUs) {
+      im.repair_tail_clean_until = base_ + static_cast<std::uint64_t>(std::floor(resume));
+      resume = frame_end - kWeakRepairOverlapUs * spu_;
     }
     t = std::max(t, static_cast<std::ptrdiff_t>(std::floor(resume)) - 1);
   }

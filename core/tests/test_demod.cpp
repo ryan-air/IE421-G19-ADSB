@@ -835,6 +835,69 @@ TEST(Demod, CleanPositionTrackExtendsWeakBitSearchWithoutFalseRecoveries) {
   }));
 }
 
+// A weak repair used to skip a clean preamble under the last 30 us
+// of a DF11 or the last 17 us of a DF17. Seed the address cache first.
+TEST(Demod, WeakRepairRetainsOverlappingCleanReply) {
+  const auto next = position_frame(0x7C9999, 1);
+  for (const bool short_frame : {true, false}) {
+    const std::uint32_t icao = short_frame ? 0xB98EB9 : 0x4B1614;
+    const auto known = position_frame(icao, 1);
+    const auto first = short_frame ? adsb::modes::encode_df11(icao, 5) : position_frame(icao, 3);
+    const double next_us = short_frame ? 334.0 : 403.0;
+    SCOPED_TRACE(hex(first));
+    const auto iq = render({{known, 40, 0.3}, {first, 300, 0.2}, {next, next_us, 0.22, 2.0}},
+                           2.4e6, 2400, 0.002, 1);
+
+    DemodConfig cfg;
+    cfg.track_position_prior = false;
+    cfg.weak_bits = 0;
+    const auto clean = demod_floats(iq, cfg);
+    ASSERT_EQ(clean.size(), 2u);
+    ASSERT_EQ(hex(clean[1]), hex(next));
+
+    cfg.weak_bits = 1;
+    const auto bytes = as_bytes(iq, SampleFormat::kCf32);
+    const auto frames = demod_all(bytes, SampleFormat::kCf32, cfg);
+    ASSERT_EQ(frames.size(), 3u);
+    EXPECT_EQ(hex(frames[0]), hex(known));
+    EXPECT_EQ(hex(frames[1]), hex(first));
+    EXPECT_GE(frames[1].flipped_bits[0], 0);
+    EXPECT_EQ(hex(frames[2]), hex(next));
+    EXPECT_EQ(frames[2].flipped_bits[0], -1);
+    EXPECT_DOUBLE_EQ(frames[2].sample_pos, clean[1].sample_pos);
+
+    // Splitting the input must preserve the CRC-only scan interval.
+    const auto split = demod_all(bytes, SampleFormat::kCf32, cfg, 1071);
+    ASSERT_EQ(split.size(), frames.size());
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+      EXPECT_EQ(hex(split[i]), hex(frames[i]));
+      EXPECT_DOUBLE_EQ(split[i].sample_pos, frames[i].sample_pos);
+    }
+    cfg.resume_overlap_us = 0;
+    EXPECT_EQ(demod_floats(iq, cfg).size(), 2u);
+  }
+}
+
+TEST(Demod, WeakRepairExtraIntervalRequiresFullCrc) {
+  const auto known = position_frame(0x4B1618, 1);
+  const auto first = position_frame(0x4B1618, 3);
+  const auto next = adsb::modes::encode_df11(0x7C9999, 5, 9);  // nonzero interrogator code
+  const auto iq = render({{known, 40, 0.3}, {first, 300, 0.2}, {next, 403, 0.22, 2.0}},
+                         2.4e6, 2400, 0.002, 1);
+  DemodConfig cfg;
+  cfg.track_position_prior = false;
+  const auto guarded = demod_floats(iq, cfg);
+  ASSERT_EQ(guarded.size(), 2u);
+  EXPECT_EQ(hex(guarded[1]), hex(first));
+  EXPECT_GE(guarded[1].flipped_bits[0], 0);
+
+  // An explicit 32 us ordinary scan accepts this DF11 in the same samples.
+  cfg.resume_overlap_us = 32;
+  const auto full = demod_floats(iq, cfg);
+  ASSERT_EQ(full.size(), 3u);
+  EXPECT_EQ(hex(full[2]), hex(next));
+}
+
 TEST(Demod, PositionRepairLeavesRoomForCleanOverlappingReply) {
   constexpr double fs = 2.4e6, samples_per_us = fs / 1e6;
   constexpr double delay_us = 103.0;
@@ -1439,7 +1502,8 @@ TEST(DemodScenario, OutputIsPinned) {
 
 // Weak signals (noise figure 22 dB): many preambles fail the half-bit
 // reading, so the sequence detector decides a good share of the frames,
-// and the default weak-bit flip recovers some of the rest.
+// and the default weak-bit flip recovers some of the rest. Both repair
+// pins include gated positions inspected during the CRC-only tail scan.
 TEST(DemodScenario, WeakSignalOutputIsPinned) {
   const Scenario sc = scenario(60, 1.0, 34, 22.0);
   DemodStats st;
@@ -1449,12 +1513,12 @@ TEST(DemodScenario, WeakSignalOutputIsPinned) {
   DemodStats sd;
   const auto with_flips = demod_all(sc.cu8, SampleFormat::kCu8, DemodConfig{}, 0, &sd);
   EXPECT_GT(sd.weak_flipped, 0u);
-  EXPECT_EQ(pin_of(with_flips, sd) + " " + std::to_string(sd.weak_flipped), "1013d51f05be88c7 50 2");
+  EXPECT_EQ(pin_of(with_flips, sd) + " " + std::to_string(sd.weak_flipped), "823e0306d85a727f 50 2");
   DemodConfig original;
   original.weak_pool = 2;
   DemodStats so;
   const auto original_frames = demod_all(sc.cu8, SampleFormat::kCu8, original, 0, &so);
-  EXPECT_EQ(pin_of(original_frames, so) + " " + std::to_string(so.weak_flipped), "1a1f09e5cfd5c984 49 1");
+  EXPECT_EQ(pin_of(original_frames, so) + " " + std::to_string(so.weak_flipped), "c91c6266d6a1bbe2 49 1");
 }
 
 // ---------------------------------------------------------------------------

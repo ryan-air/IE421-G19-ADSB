@@ -509,8 +509,8 @@ reason to tighten the innovation limit to resolve the missing labels.
 The 10:51:33 Rx1 window exposed a shared legacy and fallback regression.
 At 52.301381 s into the window, a clean TC29 frame started 102.42 µs
 after an extended position repair. The default resume point was around
-104 µs after the repaired frame's start. The decoder now resumes at 96 µs
-after an extended position repair with the default overlap setting.
+104 µs after the repaired frame's start. The fix tested here resumed at
+96 µs after an extended position repair with the default overlap setting.
 Only full CRC matches may be emitted in the added scan interval. On a
 15 s IQ slice beginning at 40 s, this recovered the missing frame at its
 clean timestamp and preserved the existing 12,219 fallback outputs.
@@ -518,6 +518,11 @@ The full replay of all eleven channel recordings recovered only that
 frame in both repair modes, with zero outputs lost and zero ordinary DF17
 losses. Repeating the mixed-overlap test with the fix gave the same exact
 recovery and wrong-output counts.
+
+The [December 9 follow-up](../../bench/coherent/DEC09_BATCH.md#why-bounded-repair-skipped-nine-clean-replies)
+found the same failure after ordinary weak-bit repairs. The current
+decoder checks the final 32 µs of short and long weak-bit repairs for
+full CRC matches when using the default overlap.
 
 ### False-repair experiment review
 

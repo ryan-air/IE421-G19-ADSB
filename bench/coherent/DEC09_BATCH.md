@@ -68,15 +68,93 @@ Clean counts agreed between the RF and recovery runs for all 50 files.
 The companion clock fit gave zero offset throughout. The largest
 window-level p99 alignment error was nine 12 MHz ticks (0.75 µs).
 
-**Clean losses merit a regression test.** Replaying the eight affected
-channel files reproduced all nine clean replies missing after bounded
-repair. In three cases the opposite channel also decoded the original
-reply. No missing payload was simply retimed within ±200 µs. Three had
-a different new DF17 within ±150 µs. That proximity alone does not
-identify a cause. Relative to the clean baseline, default and Kalman
-each missed five RX1 and four RX2 replies. SIC missed two RX1 and zero
-RX2 replies. Keep the original clean stream available when evaluating
-recovery, and validate unresolved candidates with independent evidence.
+The table and CSV preserve the original measurements at `2385467`.
+Relative to the clean baseline, bounded, default and Kalman each missed
+five RX1 and four RX2 replies. SIC missed two RX1 replies. The follow-up
+below explains the nine bounded losses.
+
+### Why bounded repair skipped nine clean replies
+
+**All nine clean DF17 preambles fell inside a gap in the decoder's scan.**
+In each case the decoder repaired one weak bit in a preceding reply
+from a different address. At the default 16 µs overlap, it resumed
+searching about 48 µs after a short message started or 104 µs after a
+long one started. That was 1–34 samples past the clean preamble.
+The initial search for nearby DF17 additions found three of the earlier
+replies. Five were DF11 and one was DF18.
+
+We replayed each affected file from sample zero with `--weak-bits 0`
+and with `--no-track-position-prior`. We traced the candidate sample,
+flipped bit and next scan sample in [the demodulator](../../core/src/demod/demod.cpp).
+Every clean payload passed its CRC check and was absent from the original
+bounded stream within ±200 µs. Each row gives the 12 MHz clean timestamp
+relative to the start of that file, the repair's zero-based bit index,
+the time between the two messages, and how far the old scan advanced
+past the clean candidate at 2.4 MS/s. The [nine event traces](../results/dec09-batch/causes.csv)
+give the clean start and original resume sample for each event.
+
+| Window start | Channel | Clean tick | Prior format | Bit | Gap (µs) | Samples late |
+|---|---|---:|---|---:|---:|---:|
+| 08:43:04 | RX1 | 997225116 | DF11 | 33 | 33.667 | 34 |
+| 08:43:04 | RX2 | 1090457061 | DF17 | 107 | 99.417 | 11 |
+| 08:50:01 | RX2 | 646110360 | DF11 | 43 | 47.333 | 1 |
+| 08:53:29 | RX2 | 238890825 | DF11 | 40 | 40.500 | 18 |
+| 08:55:14 | RX1 | 1053511580 | DF11 | 42 | 45.333 | 7 |
+| 08:56:58 | RX1 | 267160626 | DF17 | 101 | 97.417 | 16 |
+| 08:58:42 | RX2 | 984138600 | DF17 | 106 | 103.250 | 2 |
+| 09:02:10 | RX1 | 634635680 | DF11 | 41 | 45.417 | 7 |
+| 09:02:10 | RX1 | 1024569278 | DF18 | 111 | 101.500 | 6 |
+
+The deepest overlap was 30.33 µs. The decoder now checks the last 32 µs
+after a weak-bit repair, extending a safeguard previously limited to
+extended position repairs. Only full CRC matches can pass in the extra
+interval. An explicit zero overlap still disables it.
+
+**Eight-file replay.** Bounded repair restored the nine missing messages
+with identical payloads, timestamps and signal bytes. It retained all
+622,587 previous Mode S outputs in order and added nothing else.
+Default and Kalman also preserved all 130,632 clean DF17 replies in
+those files. Each recovered the same nine at their exact timestamps.
+
+| Decoder | Original DF17 | After fix | Clean DF17 missed after fix |
+|---|---:|---:|---:|
+| Bounded | 142,564 | 142,573 | 0 |
+| Default | 144,538 | 144,547 | 0 |
+| Kalman fallback | 144,774 | 144,783 | 0 |
+
+**Full batch.** We checked the SHA-256 hashes of all [50 channel files](../results/dec09-batch/retention.csv)
+and ran bounded repair from the beginning of each file. We matched
+the saved clean RF observations one-to-one by channel, exact payload
+and time within 20 ticks of the 12 MHz clock. The patched decoder kept
+**806,828 of 806,828** clean DF17 replies. A reply decoded on both
+receivers counts twice here and once in the 610,361-reply union.
+
+| Receiver | Clean DF17 | Bounded before | Bounded after | Clean losses before → after |
+|---|---:|---:|---:|---:|
+| RX1 | 482,471 | 526,628 | 526,633 | 5 → 0 |
+| RX2 | 324,357 | 355,417 | 355,421 | 4 → 0 |
+
+The other 42 files each had the same bounded DF17 count as before.
+Only the eight affected files received the comparison of every original
+Mode S output, including the signal byte and output order.
+
+Three of the nine already had a clean match on the other receiver.
+A [timing-cued pulse check](track_pass.py) reproduced all 112 bits on
+at least one receiver for every event, including two additional matches
+on the opposite receiver. In the traces, `direct` marks a clean companion
+decode. The `local_cue` and `other_cue` flags indicate timing-cued matches
+on the affected receiver and its companion, respectively.
+
+The [regression test](../../core/tests/test_demod.cpp)
+`Demod.WeakRepairRetainsOverlappingCleanReply` synthesizes 30 µs and
+17 µs overlaps after short and long repairs. It checks exact payloads
+and arrival times, split input, and the explicit zero-overlap setting.
+`Demod.WeakRepairExtraIntervalRequiresFullCrc` verifies that a DF11 with
+a nonzero interrogator code passes only in the ordinary search.
+The [five-method simulation](../../core/bench/RECOVERY_COMPARISON.md#truth-scored-test)
+gave identical results before and after the change, with zero unmatched
+DF17 outputs. Deeper overlaps and the accuracy of the preceding repairs
+remain separate questions.
 
 ## What a beam actually decoded
 

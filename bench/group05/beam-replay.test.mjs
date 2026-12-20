@@ -185,6 +185,50 @@ test('demo map reproduces the six RX1 trials and locates unique additions inside
   }
 });
 
+test('helicopter demo combines 62 distinct replies while preserving the scored pass', async () => {
+  const {demoTracks, mapEvents, visibleAt} = await import('../matlab/beamforming/helicopter-map.mjs');
+  const base = new URL('../matlab/beamforming/', import.meta.url);
+  const report = JSON.parse(await readFile(new URL('dec14-helicopters.json', base)));
+  const recovery = JSON.parse(await readFile(new URL('dec14-geometry.json', base)));
+  const original = structuredClone(report);
+  assert.throws(() => demoTracks(report, {...recovery, inputs:[...recovery.inputs].reverse()}), /recording/);
+  const combined = demoTracks(report, recovery);
+  for (const [icao, track] of Object.entries(combined)) {
+    const first = icao === 'A4F110';
+    const events = mapEvents(track);
+    const replies = events.filter(e => e.reply);
+    assert.equal(replies.length, first ? 20 : 42);
+    assert.equal(replies.filter(e => e.kind === 'weighted').length, first ? 5 : 10);
+    assert.equal(new Set(replies.map(e => e.reply.tick)).size, replies.length);
+    assert.ok(replies.every(e => e.position?.every(Number.isFinite)));
+    assert.equal(replies.filter(e => e.location.startsWith('last fix')).length, first ? 0 : 3);
+    assert.equal(events.filter(e => e.kind === 'forecast').length, 3);
+    assert.equal(track.fixes.length - report.tracks[icao].fixes.length, first ? 4 : 12);
+    assert.equal(recovery.tracks[icao].length, first ? 9 : 33);
+    for (const reply of recovery.tracks[icao]) {
+      const event = replies.find(e => e.reply.tick === reply.tick);
+      assert.equal(event.reply.payload, reply.payload);
+      assert.equal(event.kind, reply.weights.includes('1:1') ? 'equal' : 'weighted');
+      if (event.kind === 'weighted') assert.deepEqual(event.reply.paths, reply.weights);
+      if (reply.position) assert.deepEqual(event.position, reply.position);
+      const window = track.trials.find(w => w.start <= event.seconds && event.seconds < w.end);
+      assert.equal(window.status, 'insufficient phase calibration');
+      assert.equal(visibleAt(event, (reply.tick - 1) / 12e6), false);
+      assert.equal(visibleAt(event, reply.tick / 12e6), true);
+    }
+  }
+  assert.deepEqual(report, original);
+});
+
+test('a reply in a gap can only use a fix from the preceding five seconds', async () => {
+  const {mapEvents} = await import('../matlab/beamforming/helicopter-map.mjs');
+  const additions = [9, 15, 16].map(s => ({tick:s * 12e6}));
+  const fixes = [[10, 41, -87, 600], [30, 42, -88, 700]];
+  const events = mapEvents({fixes, trials:[{additions}], kalman:[{receiver:'RX1', trials:[]}]});
+  assert.deepEqual(events.map(e => e.position), [null, fixes[0].slice(1), null]);
+  assert.match(events[1].location, /last fix 5.00 s earlier/);
+});
+
 test('shared helicopter clock wraps and reveals events at their recorded boundaries', async () => {
   const {playbackTime, visibleAt} = await import('../matlab/beamforming/helicopter-map.mjs');
   assert.equal(playbackTime(8, 9, 289, false), 9);

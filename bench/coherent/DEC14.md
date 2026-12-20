@@ -140,8 +140,13 @@ and [RF measurements](../matlab/beamforming/dec14-helicopters-rf.jsonl).
 The [offline replay](recover_geometry.py) recovered **42 additional DF17
 replies** that passed a second decoder check on the beam and were absent
 from both individual receiver checks. These include 16 position, 19 velocity
-and seven other broadcasts. The existing dashboard retains its original
-19 scored windows.
+and seven other broadcasts.
+
+The [helicopter demo](http://127.0.0.1:8001/?demo=helicopters) shows all
+**62 extra replies** in one timeline. N4174L has 20 (11 + 9) and N145MC
+has 42 (9 + 33). The demo keeps the original 20 and adds only the 42 that
+passed the stricter check below. The recorded-pass lab still scores the
+original 19 windows.
 
 | Aircraft | Skipped windows | Full / partial / no coverage | Receiver union in all skipped windows | C++ additions | MATLAB repeated on beam | Also on a MATLAB single | Beam only |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -206,7 +211,17 @@ python3 bench/coherent/recover_geometry.py --rx1 "$rx1" --rx2 "$rx2" \
   --fit data/local-recordings/antenna-order.json --tools "$tools" \
   --matlab "$matlab" --rtl "$rtl/rx1.beast" \
   --output data/local-recordings/geometry-recovery.json
+python3 bench/coherent/export_geometry_demo.py \
+  data/local-recordings/geometry-recovery.json --tools "$tools"
 ```
+
+The [demo export](../matlab/beamforming/dec14-geometry.json) includes 16
+positions decoded by global CPR using the recovered messages and the
+receiver frames in the RF log. These fixes extend only the demo tracks.
+The map interpolates 43 other markers between fixes at most 10 seconds
+apart. For three replies in gaps, the details show the age of the last
+known fix, at most 4.78 seconds. None of these display positions feed
+back into the steering or forecasts.
 
 ## Input checksums
 

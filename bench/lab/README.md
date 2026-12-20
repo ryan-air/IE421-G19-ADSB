@@ -21,11 +21,11 @@ ports are given. An explicit `--steps` list replaces these defaults. Include
 skips dependent steps. Other failures can truncate a step while the remaining
 steps still run, so check `SUMMARY.md` and each step log.
 
-The [December 20 dual Xeon results](../results/2026-12-20-xeon.md) show how to interpret replay stalls, saturation and transport loss across runs.
+See the [dual Xeon benchmark report](../results/2026-12-20-xeon.md) for a worked example with [both UDP sweep directions](../results/2026-12-20-xeon-sweeps.csv) and [commands to repeat the sweeps](../results/2026-12-20-xeon.md#repeating-the-sweeps).
 
 ## Runbook for the lab machine
 
-Everything below runs in your own terminal on the lab machine. The code gets there only through `git clone` / `git pull`; results come back as one `.tar.gz`.
+This runbook assumes a Git checkout on the lab machine. Each run produces one `.tar.gz` archive.
 
 ### 1. Prerequisites
 

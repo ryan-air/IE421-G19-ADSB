@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // adsb-gateway: subscribe to the track feed and serve it to browsers over
-// WebSockets. Launch the Group 05 dashboard separately.
+// WebSockets. Launch the dashboard separately.
 
 import { createInterface } from 'node:readline';
 import { existsSync } from 'node:fs';

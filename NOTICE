@@ -1,8 +1,8 @@
-IE 421 ADS-B low-latency pipeline
-Copyright 2026 IE 421 Group 19 contributors
+IE 421 ADS-B Signal Recovery and Aircraft Tracking
+Copyright 2026 IE 421 Group 09 contributors
 https://github.com/ryan-air/IE421-G19-ADSB
 
-This product includes software developed by IE 421 Group 19 at the
+This product includes software developed by IE 421 Group 09 at the
 University of Illinois Urbana-Champaign.
 
 The directories archive/fall-2025/, ads-b-receiver/ and data-generator/

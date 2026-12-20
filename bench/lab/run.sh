@@ -8,6 +8,7 @@
 #   bench/lab/run.sh --cpus 2,3                 # pin the measuring threads to two cores
 #   bench/lab/run.sh --steps xdp --tx-port enp1s0f0 --rx-port enp1s0f1
 #   bench/lab/run.sh --steps legacy             # Fall 2025 vs new pipeline (Docker, ~25 min)
+#   bench/lab/run.sh --preflight                # only check the prerequisites of the chosen steps
 #   bench/lab/run.sh --steps all --tx-port ... --rx-port ...
 #   bench/lab/run.sh --steps carrier --receiver 40.1,-88.2,230   # RTL-SDR, 10 min
 #   bench/lab/run.sh --steps iqlatency --iq rx2.sc16 --iq-format sc16q11  # ~32 min
@@ -17,7 +18,11 @@
 #   build       release (with tests), bench (native + LTO), naive-baseline
 #   test        the unit tests and the determinism check
 #   core        decode + track state: microbenchmarks, replay throughput and
-#               pipeline latency, overload suite, shared-memory ring
+#               pipeline latency (3,000 and 10,000 aircraft; optimized vs naive
+#               build; pinned vs unpinned with --cpus), overload suite,
+#               shared-memory ring
+#   demod       demodulator speed on a synthetic 150-aircraft IQ file:
+#               ns/sample and, with perf, cycles/sample (5 rounds)
 #   transports  feed UDP transports over loopback: kernel, io_uring
 #   xdp         AF_XDP over a real NIC, copy and zero-copy (needs --tx-port and
 #               --rx-port: two unused ports cabled to each other; sudo)
@@ -28,7 +33,7 @@
 #   iqlatency   sample-to-wire latency of the live IQ pipeline (adsb-live --iq at
 #               real time, feed published to a subscriber) per USB block size,
 #               on an IQ recording (needs --iq FILE): core/scripts/iq-latency.py
-# Default: host build test core transports, plus xdp when ports are given.
+# Default: host build test core demod transports, plus xdp when ports are given.
 # xdp, legacy, carrier and iqlatency run only when asked for.
 #
 # What it changes on the machine: nothing, except
@@ -69,9 +74,11 @@ IQ_IN=""
 IQ_FORMAT=""
 IQ_RATE=""
 KEEP_IQ=0
+PREFLIGHT=0
+LEGACY_SCENARIOS=""
 
 usage() {
-  sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'
   cat <<EOF
 
 Options:
@@ -93,6 +100,9 @@ Options:
   --iq-format F    raw --iq file: cu8 (default), cs8, cs16, sc16q11, cf32
   --iq-rate HZ     raw --iq file: sample rate (default 2400000)
   --keep-iq        carrier: keep the raw recording in the results (not in the .tar.gz)
+  --legacy-scenarios "N ..."  legacy: aircraft counts (default "50 200 1000 3000";
+                   --quick "50 200"); add 10000 for the 10,000-aircraft row
+  --preflight      check the prerequisites of the chosen steps, then stop
   --quick          shorter runs everywhere (a check that it all works)
   --dry-run        print the plan and the machine changes, run nothing
 EOF
@@ -118,6 +128,8 @@ while (($#)); do
     --iq-format) IQ_FORMAT="$2"; shift 2 ;;
     --iq-rate) IQ_RATE="$2"; shift 2 ;;
     --keep-iq) KEEP_IQ=1; shift ;;
+    --legacy-scenarios) LEGACY_SCENARIOS="$2"; shift 2 ;;
+    --preflight) PREFLIGHT=1; DRY=1; shift ;;
     --quick) QUICK=1; shift ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) usage 0 ;;
@@ -125,9 +137,9 @@ while (($#)); do
   esac
 done
 
-ALL_STEPS="host build test core transports xdp legacy carrier iqlatency"
+ALL_STEPS="host build test core demod transports xdp legacy carrier iqlatency"
 if [[ -z $STEPS ]]; then
-  STEPS="host build test core transports"
+  STEPS="host build test core demod transports"
   [[ -n $TX_PORT || -n $RX_PORT ]] && STEPS="$STEPS xdp"
 elif [[ $STEPS == all ]]; then
   STEPS="$ALL_STEPS"
@@ -164,6 +176,10 @@ if want iqlatency && [[ -z $IQ_IN || ! -f $IQ_IN ]]; then
   echo "the iqlatency step needs --iq FILE: an IQ recording of at least 2 minutes (SigMF, or raw with --iq-format)" >&2
   exit 1
 fi
+if [[ -n $LEGACY_SCENARIOS && ! $LEGACY_SCENARIOS =~ ^[0-9]+( [0-9]+)*$ ]]; then
+  echo "--legacy-scenarios takes aircraft counts separated by spaces, e.g. \"50 200 1000 3000 10000\"" >&2
+  exit 1
+fi
 if [[ -n $IQ_FORMAT && ! $IQ_FORMAT =~ ^(cu8|cs8|cs16|sc16q11|cf32)$ ]]; then
   echo "--iq-format: cu8, cs8, cs16, sc16q11 or cf32" >&2
   exit 1
@@ -178,10 +194,20 @@ CPU_ARGS=()
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 OUT="${OUT:-$ROOT/bench/lab/runs/$STAMP}"
-# The compiler: $CXX if set, else the first one found (newest first).
+# The compiler: $CXX if set, else the newest one found that is recent enough
+# (C++20 and the vector extension's __builtin_shufflevector: GCC >= 12, Clang
+# >= 15). Plain g++ comes after the versioned names: on Ubuntu 22.04 it is
+# GCC 11, which cannot build the demodulator.
+cxx_major() { "$1" -dumpversion 2>/dev/null | cut -d. -f1; }
+cxx_ok() {
+  local v
+  v=$(cxx_major "$1")
+  [[ $v =~ ^[0-9]+$ ]] || return 1
+  if "$1" --version 2>/dev/null | grep -qi clang; then ((v >= 15)); else ((v >= 12)); fi
+}
 if [[ -z ${CXX:-} ]]; then
-  for c in g++ g++-14 g++-13 g++-12 clang++ clang++-18 clang++-17 c++; do
-    command -v "$c" >/dev/null 2>&1 && { CXX="$c"; break; }
+  for c in g++-14 g++-13 g++-12 g++ clang++-19 clang++-18 clang++-17 clang++ c++; do
+    command -v "$c" >/dev/null 2>&1 && cxx_ok "$c" && { CXX="$c"; break; }
   done
 fi
 export CXX="${CXX:-c++}"
@@ -210,7 +236,8 @@ xdp:      $TX_PORT ($TX_IP) -> $RX_PORT ($RX_IP, in network namespace $NS), for 
           queues, MTU and link state put back as they were
 EOF
 fi
-want legacy && echo "legacy:   bench/legacy/run.sh (Docker; about 25 min, a few with --quick)"
+want demod && echo "demod:    adsb-demod on synthetic IQ (150 aircraft, $((QUICK ? 5 : 40)) s), $((QUICK ? 2 : 5)) rounds$(command -v perf >/dev/null 2>&1 && echo ', under perf stat')"
+want legacy && echo "legacy:   bench/legacy/run.sh, scenarios ${LEGACY_SCENARIOS:-$( ((QUICK)) && echo '50 200' || echo '50 200 1000 3000')} (Docker; about 25 min, a few with --quick)"
 if want carrier; then
   if [[ -n $IQ_IN ]]; then
     echo "carrier:  analyse $IQ_IN (receiver $RECEIVER)"
@@ -223,9 +250,92 @@ if want iqlatency; then
   echo "iqlatency: core/scripts/iq-latency.py on $IQ_IN ($((QUICK ? 10 : 120)) s x 3 block sizes x" \
     "$((QUICK ? 1 : 5)) rounds, about $((QUICK ? 1 : 32)) min)"
 fi
+# ---------------------------------------------------------------------------
+# Prerequisites of the chosen steps (printed with the plan; a missing hard
+# requirement stops a real run before anything is built)
+# ---------------------------------------------------------------------------
+PRE_FAIL=0
+pre_ok()   { printf '  %-10s ok: %s\n' "$1" "$2"; }
+pre_warn() { printf '  %-10s warning: %s\n' "$1" "$2"; }
+pre_bad()  { printf '  %-10s MISSING: %s\n' "$1" "$2"; PRE_FAIL=1; }
+# ver_ge A B: version A >= B (dotted numbers).
+ver_ge() { [[ $(printf '%s\n%s\n' "$2" "$1" | sort -t. -k1,1n -k2,2n -k3,3n | head -1) == "$2" ]]; }
+preflight() {
+  local needs_build=0 v s
+  for s in build test core demod transports xdp carrier iqlatency; do want "$s" && needs_build=1; done
+  echo "prerequisites:"
+  if ((needs_build)); then
+    if command -v cmake >/dev/null 2>&1; then
+      v=$(cmake --version | head -1 | awk '{print $3}')
+      if ver_ge "$v" 3.24; then pre_ok cmake "$v"; else pre_bad cmake "$v is older than 3.24 (presets v6); Ubuntu 22.04: pip install --user cmake, or the Kitware apt repository"; fi
+    else
+      pre_bad cmake "apt install cmake (>= 3.24)"
+    fi
+    if command -v "$CXX" >/dev/null 2>&1 && cxx_ok "$CXX"; then
+      pre_ok compiler "$CXX $(cxx_major "$CXX")"
+    else
+      pre_bad compiler "no GCC >= 12 or Clang >= 15 found (CXX=$CXX); apt install g++-12 (or g++-14), or set CXX"
+    fi
+    if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists liburing 2>/dev/null; then
+      pre_ok liburing "$(pkg-config --modversion liburing)"
+    else
+      pre_warn liburing "liburing-dev (and pkg-config) not found: the io_uring transport is not built, its rows stay empty"
+    fi
+    if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists librtlsdr 2>/dev/null; then
+      pre_ok librtlsdr "$(pkg-config --modversion librtlsdr)"
+    else
+      pre_warn librtlsdr "librtlsdr-dev not found: adsb-live without the live RTL-SDR source (no step needs it)"
+    fi
+    [[ -d $CORE/build/release/_deps || -d $CORE/build/bench/_deps ]] ||
+      pre_warn network "the first build downloads googletest and Google Benchmark from github.com"
+  fi
+  if want test || want carrier || want iqlatency || want demod; then
+    command -v python3 >/dev/null 2>&1 && pre_ok python3 "$(python3 --version 2>&1)" || pre_bad python3 "apt install python3"
+  fi
+  if want demod; then
+    if ! command -v perf >/dev/null 2>&1; then
+      pre_warn perf "not installed (apt install linux-tools-\$(uname -r)): cycles/sample is estimated from the clock instead of counted"
+    elif ! perf stat -e cycles -x, true >/dev/null 2>&1; then
+      pre_warn perf "cannot count cycles (kernel.perf_event_paranoid=$(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo ?)); for the run: sudo sysctl kernel.perf_event_paranoid=1"
+    else
+      pre_ok perf "counts cycles"
+    fi
+  fi
+  if want legacy; then
+    if command -v docker >/dev/null 2>&1; then
+      docker compose version >/dev/null 2>&1 && pre_ok docker "$(docker compose version 2>/dev/null | head -1)" ||
+        pre_bad docker "the compose plugin is missing (apt install docker-compose-v2, or docker-compose-plugin from Docker's repository)"
+      [[ $(id -u) == 0 ]] || id -nG 2>/dev/null | grep -qw docker ||
+        pre_warn docker "you are not in the docker group (sudo usermod -aG docker \$USER, then log in again)"
+    else
+      pre_bad docker "the legacy step needs Docker with the compose plugin"
+    fi
+    git -C "$ROOT" rev-parse -q --verify "refs/tags/fall2025-final" >/dev/null ||
+      pre_warn tag "fall2025-final is not here: the legacy step fetches it (git fetch --tags)"
+  fi
+  if want carrier && [[ -z $IQ_IN ]]; then
+    command -v rtl_sdr >/dev/null 2>&1 && pre_ok rtl_sdr "found" || pre_bad rtl_sdr "apt install rtl-sdr, or pass --iq FILE"
+  fi
+  if want xdp; then
+    for t in ip ethtool ping sudo; do
+      command -v "$t" >/dev/null 2>&1 && pre_ok "$t" "found" || pre_bad "$t" "needed by the xdp step (apt install iproute2 ethtool iputils-ping sudo)"
+    done
+  fi
+  local free_gb need_gb=3
+  want legacy && need_gb=$((need_gb + 3))
+  want carrier && [[ -z $IQ_IN ]] && need_gb=$((need_gb + (QUICK ? 1 : SDR_SECONDS * 48 / 10000 + 1)))
+  free_gb=$(( $(df -Pk "$ROOT" | awk 'NR == 2 {print $4}') / 1048576 ))
+  if ((free_gb >= need_gb)); then pre_ok disk "$free_gb GB free (about $need_gb GB needed)"; else pre_warn disk "$free_gb GB free, about $need_gb GB needed"; fi
+}
+preflight
 if ((DRY)); then
+  ((PRE_FAIL)) && echo "(a real run would stop here: install what is MISSING first)"
   echo "(dry run: nothing was run or changed)"
   exit 0
+fi
+if ((PRE_FAIL)); then
+  echo "missing prerequisites (above): install them, or leave out the steps that need them" >&2
+  exit 1
 fi
 
 mkdir -p "$OUT" || exit 1
@@ -342,16 +452,20 @@ step_host() {
   done
   pkg-config --modversion liburing 2>/dev/null || echo "liburing: missing (io_uring transport not built)"
   pkg-config --modversion librtlsdr 2>/dev/null || echo "librtlsdr: missing (live RTL-SDR source not built)"
+  command -v perf >/dev/null && echo "perf: $(perf --version 2>&1)" || echo "perf: missing"
+  echo "perf_event_paranoid: $(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null)"
+  grep -o -w -E "avx2|avx512f|sse4_2" /proc/cpuinfo 2>/dev/null | sort | uniq -c || true
 }
 
 step_build() {
   set -e
   cd "$CORE"
   for p in release bench naive-baseline; do
-    cmake --preset "$p" -DADSB_WERROR=ON
+    cmake --preset "$p" -DADSB_WERROR=ON 2>&1 | tee "$OUT/configure-$p.txt"
     cmake --build --preset "$p" -j"$(nproc)"
   done
-  grep -E "ADSB_HAVE_(IO_URING|AF_XDP)|LIBRTLSDR_FOUND" build/release/CMakeCache.txt || true
+  echo "## optional features built (1 = yes)"
+  grep -h "adsb: " "$OUT/configure-release.txt" || true
 }
 
 step_test() {
@@ -363,10 +477,43 @@ step_test() {
   python3 protocol/gen.py --check
 }
 
+# Saturation points (report 6.7): adsb-beast-serve plays a recording as a
+# Beast TCP stream at fixed rates into adsb-live --publish (real work, unlike
+# check-overload's --simulate-work-ns), with a feed subscriber. Per rate:
+# frames dropped at the input boundary, queue wait, and whether the sender
+# fell behind (it never should with the drop policy). Ports below 32768.
+saturation() {
+  local work="$1" rates="250000 500000 1000000 2000000 4000000" dur=6 port=27800 rate
+  ((QUICK)) && { rates="250000 1000000"; dur=2; }
+  "$REL/tools/adsb-synth" -o "$work/sat.adsbrec" --aircraft 1000 --duration 30 --seed 5 > /dev/null
+  for rate in $rates; do
+    local f=$((port + 1)) sub serve live
+    echo "## saturation: $rate frames/s for $dur s"
+    "$REL/tools/adsb-feed-cli" --feed "127.0.0.1:$f" --retransmit "127.0.0.1:$((f + 1))" \
+      --snapshot "127.0.0.1:$((f + 2))" --until-end --duration $((dur + 20)) --quiet > "$work/sat.sub" 2>&1 &
+    sub=$!
+    "$REL/tools/adsb-beast-serve" "$work/sat.adsbrec" --port "$port" --rate "$rate" --loop --duration "$dur" \
+      > "$work/sat.serve" 2>&1 &
+    serve=$!
+    sleep 0.3
+    "$REL/tools/adsb-live" --port "$port" --quiet --stats-every 0 --publish "127.0.0.1:$f" \
+      --retransmit-port $((f + 1)) --snapshot-port $((f + 2)) ${CPU_ARGS[@]+"${CPU_ARGS[@]}"} > "$work/sat.live" 2>&1 &
+    live=$!
+    wait "$serve" || true
+    sleep 0.5
+    kill -INT "$live" 2>/dev/null || true
+    wait "$live" || true
+    wait "$sub" || true
+    grep -E "^lateness" "$work/sat.serve" || true
+    grep -E "^(stream|engine|overload)|queue wait|receive -> state" "$work/sat.live" || true
+    port=$((port + 10))
+  done
+}
+
 step_core() {
   set -e
-  local work="$OUT/core-work" dur=120 n=3000 MB_QUICK=()
-  ((QUICK)) && { dur=20; n=500; MB_QUICK=(--benchmark_min_time=0.05s); }
+  local work="$OUT/core-work" dur=120 n=3000 big=10000 big_dur=60 MB_QUICK=()
+  ((QUICK)) && { dur=20; n=500; big=2000; big_dur=10; MB_QUICK=(--benchmark_min_time=0.05s); }
   mkdir -p "$work"
   echo "## microbenchmarks"
   "$BENCH/bench/adsb_bench" --benchmark_out="$OUT/microbench.json" --benchmark_out_format=json \
@@ -379,11 +526,62 @@ step_core() {
     echo "## pipeline latency at 20x real time ($(basename "$b"))"
     "$b/tools/adsb-replay" "$work/traffic.adsbrec" --pipeline --speed 20 --busy-wait ${CPU_ARGS[@]+"${CPU_ARGS[@]}"}
   done
+  if [[ -n $CPUS ]]; then
+    # The ablation's "unpinned threads" row: the same run without --cpus.
+    echo "## pipeline latency at 20x real time (bench, unpinned)"
+    "$BENCH/tools/adsb-replay" "$work/traffic.adsbrec" --pipeline --speed 20 --busy-wait
+  fi
+  echo "## synthetic traffic: $big aircraft, $big_dur s"
+  "$REL/tools/adsb-synth" -o "$work/big.adsbrec" --aircraft "$big" --duration "$big_dur" --seed 2025
+  for b in "$BENCH" "$NAIVE"; do
+    echo "## replay $big aircraft, max speed ($(basename "$b"))"
+    "$b/tools/adsb-replay" "$work/big.adsbrec"
+  done
+  # About the frame rate of the 3,000-aircraft run at 20x.
+  echo "## pipeline latency $big aircraft at 5x real time (bench)"
+  "$BENCH/tools/adsb-replay" "$work/big.adsbrec" --pipeline --speed 5 --busy-wait ${CPU_ARGS[@]+"${CPU_ARGS[@]}"}
   echo "## overload suite"
   "$CORE/scripts/check-overload.sh" "$REL"
+  saturation "$work"
   echo "## shared-memory ring"
   for r in 10000 100000 1000000; do
     "$BENCH/tools/adsb-shm-bench" --rate "$r" --seconds $((QUICK ? 1 : 10)) ${CPU_ARGS[@]+"${CPU_ARGS[@]}"}
+  done
+  rm -rf "$work"
+}
+
+# Demodulator speed (report 6.1, "cycles/sample on AVX2"): the busy synthetic
+# file of core/README.md (150 aircraft, 2.4 MS/s, cu8, seed 11) through the
+# bench build's adsb-demod (native, LTO), several rounds. adsb-demod reports
+# its own ns/sample (demodulation only, no file I/O); perf stat, when it may
+# count, gives the cycles and the clock the core actually ran at, so
+# cycles/sample = ns/sample x GHz.
+step_demod() {
+  set -e
+  local work="$OUT/demod-work" dur=40 rounds=5 r perf_ok=0
+  ((QUICK)) && { dur=5; rounds=2; }
+  mkdir -p "$work"
+  echo "## cpu: $(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- | sed 's/^ *//')"
+  echo "## simd: avx2 $(grep -qw avx2 /proc/cpuinfo 2>/dev/null && echo yes || echo no), avx512f $(grep -qw avx512f /proc/cpuinfo 2>/dev/null && echo yes || echo no) (the demodulator uses four-wide SSE2/NEON vectors; -march=native lets the compiler widen what it can)"
+  echo "## max MHz: $(lscpu 2>/dev/null | awk -F: '/CPU max MHz/ {gsub(/ /, "", $2); print $2}')"
+  "$REL/tools/adsb-iqsynth" -o "$work/busy" --aircraft 150 --duration "$dur" --seed 11 --format cu8
+  command -v perf >/dev/null 2>&1 && perf stat -e cycles -x, true >/dev/null 2>&1 && perf_ok=1
+  local pin=()
+  [[ -n $CPUS ]] && command -v taskset >/dev/null 2>&1 && pin=(taskset -c "${CPUS%%,*}")
+  for ((r = 1; r <= rounds; r++)); do
+    echo "## demod round $r"
+    if ((perf_ok)); then
+      ${pin[@]+"${pin[@]}"} perf stat -x, -e cycles,instructions,task-clock -o "$work/perf.$r" \
+        "$BENCH/tools/adsb-demod" "$work/busy.sigmf-meta" --beast /dev/null
+      # value,unit,event,...; hybrid CPUs name events cpu_core/cycles/ (an
+      # uncounted one reads "<not counted>"): keep the first counted of each.
+      awk -F, '$1 ~ /^[0-9.]+$/ {
+                 e = ($3 ~ /instructions/) ? "instructions" : ($3 ~ /task-clock/) ? "task-clock" : ($3 ~ /cycles/) ? "cycles" : ""
+                 if (e != "" && !(e in seen)) { seen[e] = 1; print "perf " e " " $1 }
+               }' "$work/perf.$r"
+    else
+      ${pin[@]+"${pin[@]}"} "$BENCH/tools/adsb-demod" "$work/busy.sigmf-meta" --beast /dev/null
+    fi
   done
   rm -rf "$work"
 }
@@ -501,6 +699,7 @@ step_legacy() {
   command -v docker >/dev/null || { echo "docker is missing: the legacy step needs it"; return 1; }
   local env=(RESULTS_DIR="$OUT/legacy")
   ((QUICK)) && env+=(SCENARIOS="50 200" DURATION=30)
+  [[ -n $LEGACY_SCENARIOS ]] && env+=(SCENARIOS="$LEGACY_SCENARIOS")
   env "${env[@]}" "$ROOT/bench/legacy/run.sh"
 }
 
@@ -623,12 +822,12 @@ cleanup
 {
   echo
   echo "## Key lines"
-  for f in core transports xdp carrier iqlatency; do
+  for f in core demod transports xdp carrier iqlatency; do
     [[ -f $OUT/$f.log ]] || continue
     echo
     echo "### $f"
     echo '```'
-    grep -E "^##|^build |records/s|p50|p99|frames/s|msg/s|PASS|FAIL|bound|mode|lost|receiver|aircraft with|offset at|drift|clipped|WARNING|^\| [0-9]|STALL" "$OUT/$f.log" |
+    grep -E "^##|^build |records/s|p50|p99|frames/s|msg/s|PASS|FAIL|bound|mode|lost|receiver|aircraft with|offset at|drift|clipped|WARNING|^\| [0-9]|STALL|throughput:|^perf " "$OUT/$f.log" |
       grep -v "^+" | head -120
     echo '```'
   done
@@ -639,3 +838,4 @@ tar -C "$(dirname "$OUT")" --exclude='*.sigmf-data' -czf "$OUT.tar.gz" "$(basena
 echo
 echo "done: $SUMMARY"
 echo "copy back: $OUT.tar.gz"
+echo "analyse:   python3 bench/lab/analyze.py $(basename "$OUT").tar.gz   (on any machine with the repository)"

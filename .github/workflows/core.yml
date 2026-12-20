@@ -208,6 +208,10 @@ jobs:
         run: python3 -m unittest discover -s bench/crosscheck -p 'test_*.py' -v
       - name: .adsbrec reader
         run: python3 -m unittest discover -s core/scripts -p 'test_adsbrec.py' -v
+      - name: Benchmark-host suite (analysis helper, script syntax)
+        run: |
+          python3 -m unittest discover -s bench/lab -p 'test_*.py' -v
+          bash -n bench/lab/run.sh
       - name: JavaScript
         run: node protocol/tests/test_feed.mjs
 

@@ -703,7 +703,7 @@ python3 scripts/iq-score.py /tmp/scene.sigmf-meta /tmp/scene.beast
 | Result | Source | Where measured |
 |---|---|---|
 | Messages vs readsb: busy 6,332 / 6,257; weak signals 1,136 / 1,029 (+10%); impairments 2,462 / 2,391; multipath 1,364 / 1,134; starts within 0.14 samples (readsb 0.54) | core/README.md *Demodulator* | Machine-independent (readsb varies ~0.5% run to run) |
-| Speed, one thread, 2.4 MS/s, 40 s busy: 6.07 ns/sample (69× real time); readsb 5.35 ns on the same laptop | same | Laptop (A/B alternated, medians). **Benchmark host**; the plan's target is ≤ 10 cycles/sample on AVX2. Not in `bench/lab/run.sh` yet |
+| Speed, one thread, 2.4 MS/s, 40 s busy: 6.07 ns/sample (69× real time); readsb 5.35 ns on the same laptop | same | Laptop (A/B alternated, medians). **Benchmark host**; the plan's target is ≤ 10 cycles/sample on AVX2: `bench/lab/run.sh` step `demod` (cycles from `perf stat`) |
 
 ### Real IQ demodulator comparison
 
@@ -1262,7 +1262,7 @@ Covers the SPSC ring, histogram, CRC/decoder/CPR, track store and engine, shm ri
 ```bash
 sudo apt-get install -y build-essential cmake ninja-build pkg-config liburing-dev python3 ethtool iputils-ping
 bench/lab/run.sh --dry-run --steps all --tx-port PORT_A --rx-port PORT_B     # shows what would run; changes nothing
-bench/lab/run.sh --cpus 2,3                                                  # host build test core transports
+bench/lab/run.sh --cpus 2,3                                                  # host build test core demod transports
 bench/lab/run.sh --cpus 2,3 --steps xdp --tx-port PORT_A --rx-port PORT_B     # two unused NIC ports cabled together; sudo
 bench/lab/run.sh --steps legacy                                              # before/after benchmark (Docker, ~25 min)
 bench/lab/run.sh --cpus 2,3 --steps iqlatency --iq rx2_20261130_192146.sc16 --iq-format sc16q11   # IQ sample-to-wire (~32 min)
@@ -1279,7 +1279,7 @@ bench/lab/run.sh --cpus 2,3 --steps iqlatency --iq rx2_20261130_192146.sc16 --iq
 | `legacy` | `bench/legacy/run.sh` |
 | `iqlatency` | `core/scripts/iq-latency.py` on `--iq FILE`: 120 s at real time × blocks 4,096 / 16,384 / 65,536 × 5 rounds, published with `--batch-us 0` to `adsb-feed-cli` |
 
-Options: `--quick` (every step short, to check the suite works), `--tune 2-5` (applies `core/scripts/tune-host.sh` for the run and reverts it; ask first on a shared machine), `--out DIR`, `--rate`, `--size`, `--rounds`. Results: `bench/lab/runs/<UTC time>/` (`SUMMARY.md`, one log per step, `host.json`, `microbench.json`, `legacy/`) and a `.tar.gz` of it to copy back. Check `release lag` in `core.log` before trusting any tail: a p99 far above a few µs means the host stalled the threads.
+Options: `--quick` (every step short, to check the suite works), `--tune 2-5` (applies `core/scripts/tune-host.sh` for the run and reverts it; ask first on a shared machine), `--out DIR`, `--rate`, `--size`, `--rounds`. Results: `bench/lab/runs/<UTC time>/` (`SUMMARY.md`, one log per step, `host.json`, `microbench.json`, `legacy/`) and a `.tar.gz` of it to copy back; `python3 bench/lab/analyze.py RUN.tar.gz` prints the tables for REPORT.md's benchmark-host TODOs. Check `release lag` in `core.log` before trusting any tail: a p99 far above a few µs means the host stalled the threads.
 
 Host tuning by hand: `core/scripts/tune-host.sh --dry-run --cpus 2-5` (`--apply` needs root, `--revert` undoes it, `--status` shows the state).
 

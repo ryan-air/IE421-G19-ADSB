@@ -143,6 +143,14 @@ channels belong to one Pluto+. The optional `--beam-site SURVEY.json` argument
 to `prepare.mjs` enables geometry for a documented installation.
 [Measurement method, results and survey fields](../coherent/TRACK_PASS.md#per-reply-rf-evidence)
 
+## Optical replay
+
+Open the managed dashboard with `/?optical=demo` and play the original Dec 9
+08:25:43 recording to see the labelled synthetic optical layer. Use
+**View optical camera** during the first 18 seconds. See the
+[optical runbook](../optical/README.md) for detector results, data requirements
+and real-sidecar staging.
+
 ## Aircraft type filter
 
 Open **Settings → Aircraft Type Filter** to see the number of aircraft in

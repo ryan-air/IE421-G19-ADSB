@@ -84,6 +84,8 @@
       iqSeconds = iqStartSeconds + elapsed / 1000;
       sendPlayback();
     }
+    if (window.bindOpticalReplay) window.dispatchEvent(new CustomEvent('group05-optical-clock',
+      {detail:beamPass ? {recording:beamPass.recording, ms:elapsed} : null}));
     if (beamPass) window.dispatchEvent(new CustomEvent('beam-replay-time',
       {detail:beamPass.firstSampleSeconds + elapsed / 1000}));
     if (ended && loop.checked && !pending && !seeking && durationMs > 0) control('seek', 0, false);
@@ -291,6 +293,7 @@
       if (!response.ok) throw new Error('Could not stop the replay.');
       hideRF();
       session = null;
+      window.dispatchEvent(new CustomEvent('group05-optical-clock', {detail:null}));
       seeking = loop.checked = false;
       window.group05Tracks.useReplay(null);
       clearInterval(timer);

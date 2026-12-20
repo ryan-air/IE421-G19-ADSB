@@ -86,6 +86,7 @@ const canPredict = a => !a.on_ground && a.track !== null && a.gs > 0 && a.baro_r
 const typeFilter = bindAircraftFilter(document.getElementById('aircraft-filter'), getAircraftCategory, applyTypeFilter);
 const {classOf, matches: matchesType} = typeFilter;
 // Measured fixes can precede the first positioned feed track.
+if (window.bindOpticalReplay) window.bindOpticalReplay(viewer);
 const updateBeamVisibility = bindRecordedBeamMap(viewer, hex =>
   aircraftEntities.get(hex)?.show ?? matchesType({emitterClass: 'Unknown'}));
 const control = document.getElementById('group05-controlled-conflict');
@@ -285,6 +286,7 @@ index = replaceOnce(index, '<script src="config-fetch.js"></script>',
     <script>if (matchMedia('(max-width: 600px)').matches) document.getElementById('group05-tools').open = false;</script>
     <script src="beamforming-panel.js"></script>
     <script src="recorded-beam-map.js"></script>
+    ${managed ? '<script src="optical-replay.js"></script>' : ''}
     <script src="touch-controls.js?v=2"></script>
     <script src="live-feed.js"></script>
     <script src="gateway-address.js"></script>
@@ -365,6 +367,9 @@ if (bundled) {
   await symlink(modelDir, join(stage, 'public/models'), 'dir');
 }
 if (managed) {
+  for (const asset of ['optical-replay.js', 'optical-demo.json']) {
+    await cp(new URL('./' + asset, import.meta.url), join(stage, 'public', asset));
+  }
   for (const {file} of beamPresets) await cp(join(root, 'bench/coherent', file), join(stage, file));
   await cp(new URL('./playback-rates.cjs', import.meta.url), join(stage, 'playback-rates.cjs'));
   await cp(new URL('./beam-replay-presets.json', import.meta.url), join(stage, 'beam-replay-presets.json'));

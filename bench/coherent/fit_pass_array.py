@@ -16,8 +16,8 @@ from measure_pass import measure_event
 WAVELENGTH = 299792458 / 1090e6
 
 
-def directions(site, positions, height_offset):
-    """WGS84 sightlines in the east, north, up frame used by the replay."""
+def local_vectors(site, positions, height_offset):
+    """WGS84 displacements in meters from the site to fixes with heights in feet."""
     def ecef(lat, lon, h):
         n = 6378137 / np.sqrt(1 - 6.6943799901413165e-3 * np.sin(lat)**2)
         return np.column_stack(((n+h)*np.cos(lat)*np.cos(lon), (n+h)*np.cos(lat)*np.sin(lon),
@@ -27,7 +27,12 @@ def directions(site, positions, height_offset):
     e = [-np.sin(lon), np.cos(lon), 0]
     n = [-np.sin(lat)*np.cos(lon), -np.sin(lat)*np.sin(lon), np.cos(lat)]
     u = [np.cos(lat)*np.cos(lon), np.cos(lat)*np.sin(lon), np.sin(lat)]
-    enu = delta @ np.array([e, n, u]).T
+    return delta @ np.array([e, n, u]).T
+
+
+def directions(site, positions, height_offset):
+    """WGS84 sightlines in the east, north, up frame used by the replay."""
+    enu = local_vectors(site, positions, height_offset)
     return enu / np.linalg.norm(enu, axis=1)[:, None]
 
 

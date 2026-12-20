@@ -151,6 +151,87 @@ transfer. The reported errors are phase errors in degrees. Interpreting
 absolute bearing requires an independent geometry check and resolving spatial
 aliases.
 
+## Which lab antenna was RX1?
+
+The [two-session fit](fit_antenna_order.py) favors **RX1 at B (right shelf)
+and RX2 at A (left)**. Relative to B, the working horizontal position of A
+is about **1.97 m east and 3.41 m south**, or 3.94 m at 150° true. This is
+the mean of the two fitted horizontal vectors, rounded. The photo estimates
+gave 3.76 m at 152.4° from B to A. The labels rely on the photo identifying
+which antenna was southeast and on the wiring remaining unchanged.
+
+| Training session | Aircraft | Bursts | East (m) | North (m) | Up (m) | Horizontal (m) | Bearing | Phase offset |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Dec 9, 25 files per channel | 224 | 66,965 | +1.973 | −3.421 | +0.069 | 3.949 | 150.03° | −100.5° |
+| Dec 14, full pair | 36 | 7,905 | +1.962 | −3.407 | +0.049 | 3.932 | 150.05° | −91.3° |
+
+Each row below freezes the fitted vector and hardware offset, then tests on
+the other date. Three aircraft addresses appeared in both training sets.
+We excluded them from each test. Errors in degrees are the median across
+aircraft of each aircraft's median absolute wrapped phase error.
+
+| Train → test | Test aircraft | Bursts | B → A | A → B | Exact reversal | Constant phase |
+|---|---:|---:|---:|---:|---:|---:|
+| Dec 9 → Dec 14 | 33 | 7,166 | **26.5°** | 85.2° | 87.7° | 89.4° |
+| Dec 14 → Dec 9 | 221 | 65,667 | **19.8°** | 82.0° | 92.8° | 79.1° |
+
+### Method and limits
+
+We used the same [shared burst filters](fit_recording.py) as above, including
+eight eligible bursts per aircraft within a file. We pooled each date and
+gave each aircraft equal total weight. The sightlines use the original
+site point and zero barometric correction. The photo fit moved by up to
+9 m under different assumptions. This sensitivity does not bound absolute
+position error. A common translation of the antennas largely cancels out
+of the phase difference, so we retain the existing site coordinates.
+
+For ordinary I + jQ samples, a shorter path to RX2 advances its phase.
+We predict the angle of RX2 × conjugate(RX1) as one hardware offset plus
+2π times the projection of the RX1-to-RX2 vector toward the aircraft in
+1090 MHz wavelengths. As an independent check on the I/Q sign, we compared
+carrier offsets within each aircraft between the highest and lowest fifths
+of predicted Doppler. On Dec 14 the changes agreed in sign for 13 of 13
+aircraft on RX1 and 12 of 13 on RX2. We required 30 carrier estimates with
+coherence ≥0.9 and at least 200 Hz between Doppler percentiles 20 and 80.
+Doppler uses the six-second centered range change with fix gaps ≤5 s.
+
+The [earlier fit](TRACK_PASS.md#inferring-the-rx1-to-rx2-direction-from-aircraft)
+limited the length to within 10% of 3.048 m, excluding the solution above.
+Here each order gets half the compass centered on its approximate photo
+bearing, 2–5 m horizontal spacing and ±2 m vertical displacement. We
+maximize circular concentration after removing the geometric phase.
+A Fourier grid locates candidate peaks at 6.25 cm horizontal and 20 cm
+vertical intervals. We refine up to 12 peaks per half using unbinned
+sightlines. The residual circular mean supplies the hardware offset.
+The exact reversal and constant controls each fit their own offset on
+training data.
+
+Repeating the search after omitting each successive quarter of sorted
+aircraft addresses preserved the order in all eight fits. All four Dec 9
+subsets gave 3.948–3.952 m. One Dec 14 subset found a competing phase
+wrap at 4.42 m and 137.7° with 62.5° test error. The other three gave
+3.92–3.94 m and 19.3–21.8° test error. Multipath, uneven sky coverage,
+aircraft heights and antenna phase centers limit physical accuracy.
+Treat the small vertical component as unresolved. A cable trace and
+direct spacing and height measurements would independently check the fit.
+Multiple bearings can still produce the same phase on a single pair.
+
+### Repeat with local reports
+
+Use the [Dec 14 prepared pair](#open-a-large-local-capture-on-the-dashboard)
+as `run` and the [Dec 9 analysis directory](DEC09_BATCH.md#reproduce-from-verified-local-files)
+as `out`. Supply only non-overlapping files from a common installation
+with stable channel order and one phase reference per session. The program
+checks the reference site binding and rejects repeated channel hashes.
+It writes a separate local report and leaves the site and steering unchanged.
+
+```sh
+python3 bench/coherent/fit_antenna_order.py \
+  --site data/local-recordings/20261214T192114.916818175/site.json \
+  --reference "$run/beam.json" --comparison "$out"/beam/*.json \
+  --ab-deg 332.385 --output data/local-recordings/antenna-order.json
+```
+
 ## Export propagation paths
 
 ```sh

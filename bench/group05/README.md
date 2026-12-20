@@ -123,11 +123,35 @@ window in each paired excerpt. Each has its own RX1 recording, radio clock,
 map fixes, candidate checks and RF measurements. The recorded lab also offers
 the per-window counts and exact added payloads for each choice.
 
-Open **Replay and labs → Helicopter demo map** to show both recorded tracks, six-second RX1 forecast paths and the locations of extra beam replies. Adjust **Playback speed** while the helicopter clock runs or while paused. Use **Next event** to zoom to an individual forecast or reply, and **Fit both tracks** for the overview. [Launch the two-helicopter demo](http://127.0.0.1:8001/?demo=helicopters).
+Open **Replay and labs → Helicopter demo map** to see the six-second RX1
+forecasts and [62 extra replies](../coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows)
+on one timeline, 20 for N4174L and 42 for N145MC. Use **Next event** to
+inspect a forecast or reply, including messages whose markers overlap.
+The details show when a marker uses the last known fix during a gap.
+Adjust **Playback speed** while running or paused. **Fit both tracks**
+returns to the overview. [Launch the two-helicopter demo](http://127.0.0.1:8001/?demo=helicopters).
+
+#### Helicopter demo script
+
+1. Drag **Recording time** to about **160.7 s**. The blue track (N4174L)
+   shows **+9** and the green track (N145MC) shows **+16**.
+2. Under **Inspect a forecast or extra reply**, select
+   **N4174L · 173.079 s · Equal-weight reply**. The orange dot marks the
+   recovered position report. Blue advances to **+10**. Green reaches **+26**
+   over the same interval.
+3. Click **Fit both tracks** to return to the full pass. The counters show
+   **+20** for N4174L and **+42** for N145MC.
+
+> This position report fills a gap of almost a second. Neither channel
+> decoded it alone. Across both flights, we counted 745 distinct messages
+> when we decoded the channels separately. Beamforming recovered 62 more,
+> bringing the total to 807. That’s an 8.3% gain.
 
 Choose **Dec 14 · N4174L and N145MC** for the two-helicopter map replay.
 Each aircraft’s recorded-pass view shows six-second Kalman endpoint errors on
 the three receivers and weighted-beam decodes on the paired Pluto channels.
+The two recorded-pass views cover the original 19 qualifying windows. The helicopter
+demo includes the recoveries from previously skipped windows as well.
 [N4174L dashboard](http://127.0.0.1:8001/?lab=recorded&recording=dec14-helicopters&track=A4F110)
 and [N145MC dashboard](http://127.0.0.1:8001/?lab=recorded&recording=dec14-helicopters&track=A0B659).
 

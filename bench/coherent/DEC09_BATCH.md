@@ -201,6 +201,12 @@ remaining phase errors were large. These are inter-channel phase errors.
 Absolute bearing still requires an independent geometry check and
 resolution of the multiple directions consistent with a measured phase.
 
+The [follow-up antenna comparison](RECORDINGS.md#which-lab-antenna-was-rx1)
+relaxed the length constraint and tested both channel orders. Its best
+horizontal spacing was about 3.94 m. It pooled each date and scored each
+unseen aircraft once across all files, so the scores differ in aggregation
+from the per-window results above.
+
 ## Traffic and carrier measurements
 
 We took the first 30 seconds of the first, middle and last pairs, using

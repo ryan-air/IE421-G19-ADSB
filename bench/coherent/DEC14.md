@@ -135,6 +135,105 @@ The report stores the input decode digest, forecast times and endpoint errors
 for each receiver. [Helicopter report](../matlab/beamforming/dec14-helicopters.json)
 and [RF measurements](../matlab/beamforming/dec14-helicopters-rf.jsonl).
 
+## Geometry steering in the 69 skipped helicopter windows
+
+The [offline replay](recover_geometry.py) recovered **42 additional DF17
+replies** that passed a second decoder check on the beam and were absent
+from both individual receiver checks. These include 16 position, 19 velocity
+and seven other broadcasts.
+
+The [helicopter demo](http://127.0.0.1:8001/?demo=helicopters) shows
+**62 extra replies** across both tracks, bringing the full pass from
+**745 to 807 distinct broadcasts (+8.3%)**. The baseline includes every
+reply the C++ decoder read on either channel during IQ seconds 24–288,
+counting a shared reply once. The 62 additions include 27 position reports,
+28 velocity reports and seven other messages.
+
+| Aircraft | Either channel | Original additions | Geometry additions | Demo total | Gain |
+|---|---:|---:|---:|---:|---:|
+| N4174L | 497 | 11 | 9 | 517 | 4.0% |
+| N145MC | 248 | 9 | 33 | 290 | 16.9% |
+| Both | 745 | 20 | 42 | 807 | 8.3% |
+
+The demo keeps the original 20 and adds the 42 that passed the stricter
+check below. The recorded-pass lab still scores the original 19 windows.
+The following table covers only the other 69 windows.
+
+| Aircraft | Skipped windows | Full / partial / no coverage | Receiver union in all skipped windows | C++ additions | MATLAB repeated on beam | Also on a MATLAB single | Beam only |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| N4174L | 31 | 9 / 2 / 20 | 170 | 12 | 11 | 2 | 9 |
+| N145MC | 38 | 8 / 11 / 19 | 114 | 39 | 38 | 5 | 33 |
+| Total | 69 | 17 / 13 / 39 | 284 | 51 | 49 | 7 | 42 |
+
+The beam covered 145 of 414 aircraft-seconds and 247 of the 284 receiver
+replies. Retaining every receiver reply gives **284 → 326** across the
+skipped windows (+14.8%). The 42 additions span 19 aircraft-windows.
+Equal weighting accounted for 32 and the other weights added ten.
+For example, N4174L position messages at IQ 130.432 and 130.914 s reduced
+the longest interval between position messages from 1.336 s to 0.482 s
+between IQ 130.028 and 131.364 s.
+
+The original demo counts a reply absent from the two full C++ streams
+when MATLAB also reads it on the beam. That rule gives **49** new replies
+in the skipped windows. Across all 88 windows (IQ 24–288 s), this yields
+745 + 20 + 49 = **814**. Applying the stricter single-channel exclusion
+to both experiments gives 745 + 19 + 42 = **806**. The difference in the
+original 20 is one weighted N4174L reply at tick 2561552204 that MATLAB
+also decoded on RX2. These totals use the same 745-reply baseline.
+
+### Steering and checks
+
+We froze the [December 9 fit](RECORDINGS.md#which-lab-antenna-was-rx1)
+including its −100.46° phase offset. Neither helicopter appeared in the
+training files. Each second we used only fixes from the two original
+receiver streams in the preceding six seconds, excluding the last
+millisecond. The latest fix had to be at most five seconds old. We projected
+from that fix using a least-squares velocity when fixes spanned at least
+one second, otherwise holding the last position. We linearly varied phase
+between the two predicted endpoints. No recovered replies or later fixes
+fed back into steering.
+
+We ran the original C++ decoder with bit repair disabled on each continuous
+eligible interval with 20 ms guards. The five amplitude ratios were 1:1,
+4:1, 1:4, 16:1 and 1:16 after normalizing by prior channel noise. We matched
+all 112 bits within 200 µs against the full receiver union and prior beam
+additions, and merged retimed duplicates across weights and controls.
+MATLAB independently decoded 4,096-sample excerpts of the same beam and
+each channel with a ±20-tick match. A single-channel match at any duplicate's
+timestamp excluded that transmission from both signs. The matched C++
+single-channel intervals produced no candidate matches.
+
+Flipping RX2 by 180° at the same weights yielded **27** replies under
+the strict rule, including one of the 42. The predicted phase won for
+N145MC (33 vs 16), while the flipped control found more on N4174L (11 vs 9).
+Magnitude combining also decoded nine of the 42. These controls show that
+combining alone can recover replies. The independent RTL-SDR matched six
+of the 42 within 10 µs after clock correction. Excluding both helicopters
+from the clock fit and check, 1,020 of 1,024 held-out anchors matched.
+
+To repeat, use the full [verified inputs](#input-checksums), the original
+decoder build, the [two-session fit](RECORDINGS.md#repeat-with-local-reports)
+and the [prepared RTL-SDR run](RECORDINGS.md#open-a-large-local-capture-on-the-dashboard)
+as `rtl`. The site and detailed output stay local.
+
+```sh
+python3 bench/coherent/recover_geometry.py --rx1 "$rx1" --rx2 "$rx2" \
+  --site data/local-recordings/20261214T192114.916818175/site.json \
+  --fit data/local-recordings/antenna-order.json --tools "$tools" \
+  --matlab "$matlab" --rtl "$rtl/rx1.beast" \
+  --output data/local-recordings/geometry-recovery.json
+python3 bench/coherent/export_geometry_demo.py \
+  data/local-recordings/geometry-recovery.json --tools "$tools"
+```
+
+The [demo export](../matlab/beamforming/dec14-geometry.json) includes 16
+positions decoded by global CPR using the recovered messages and the
+receiver frames in the RF log. These fixes extend only the demo tracks.
+The map interpolates 43 other markers between fixes at most 10 seconds
+apart. For three replies in gaps, the details show the age of the last
+known fix, at most 4.78 seconds. None of these display positions feed
+back into the steering or forecasts.
+
 ## Input checksums
 
 All three extracted files matched their ZIP members byte for byte and passed

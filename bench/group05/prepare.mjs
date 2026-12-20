@@ -238,7 +238,7 @@ index = replaceOnce(index, '    <div id="controlPanel">', `
       <button type="button" id="beamforming-clear" hidden>Clear recorded pass</button>
       <section id="helicopter-demo" aria-labelledby="helicopter-title" hidden>
         <header><h2 id="helicopter-title">Helicopter passes</h2><button id="helicopter-close" aria-label="Exit helicopter demo">Close</button></header>
-        <p>Dec 14 · Chicago · recorded flight paths</p>
+        <p>Dec 14 · Chicago · <strong id="helicopter-total"></strong></p>
         <div id="helicopter-tracks"></div>
         <div class="helicopter-playback">
           <label for="helicopter-time">Recording time</label>

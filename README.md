@@ -1,94 +1,82 @@
-# ADS-B Signal Recovery and Aircraft Analytics
+# ADS-B Signal Recovery and Aircraft Tracking
 
-IE 421, University of Illinois Urbana-Champaign, **Group 09**. Advised by Prof. David Lariviere.
+**IE 421 · Group 09 · University of Illinois Urbana-Champaign** · Advised by Prof. David Lariviere
 
-We use recorded 1090 MHz radio samples to find aircraft messages buried in noise, interference, and overlapping replies. Our main measure is how many **valid transmissions and distinct aircraft** we can recover, with false or unresolved results reported alongside the gains. Sample timestamps support matching, Doppler analysis, receiver alignment, and video correlation. The feed and its latency benchmarks remain available as engineering baselines.
+## About
 
-**[Launch the IQ Workbench](bench/iq-gui/USER_GUIDE.md)** to try a nine-message collision experiment in your browser. Generate IQ with C++ or [import a MATLAB recording](bench/iq-gui/USER_GUIDE.md#import-a-recording) and see which transmissions the decoder recovered. Both paths work without a MATLAB installation. The first run needs no radio hardware, recorded data, or database.
+We recover weak and overlapping ADS-B broadcasts from 1090 MHz radio samples using a C++20 decoder, interference cancellation and two-channel beamforming. The IQ Workbench simulates signal collisions, and a 3D map replays recorded flights with six-second forecasts.
 
-## How it fits together
+[Try the demos](#get-started) · [Measured results](#measured-results) · [Reproduce the experiments](REPRODUCING.md)
 
-```text
-Recorded complex IQ (one or two receivers) ─┐
-Synthetic IQ with known truth ──────────────┴─▶ Demodulate ─▶ Mode S frames ─▶ Aircraft tracks
-                                             │                 │                  │
-                                     A/B sample combining   A/B frame union   replay and map
-                                             │                 │                  │
-                                      RF and overlap study   cross-checks    skyline alignment
-```
+### A missing helicopter report over Chicago
 
-[Beast](core/README.md#importing-a-beast-capture) captures enter at the frame stage. They support decoder and track checks, while raw IQ retains the phase, amplitude, and waveform needed for RF studies. [The C++ tools](core/README.md) work offline with recorded or generated data. [MATLAB](bench/matlab/README.md) can generate IQ for a fleet of aircraft or independently check the receiver.
+In our December 14, 2026 recording, two position reports from helicopter **N4174L** arrived 944 milliseconds apart. We aligned and added the signals from two channels of one Pluto+ radio. At **173.079 seconds**, the decoder found a [position report](bench/matlab/beamforming/dec14-helicopters-rf.jsonl#L464-L468) that neither channel had decoded alone. It split the gap into 518 ms and 426 ms.
+
+Across both helicopters, beamforming recovered **62 additional messages**, bringing the [December 14 replay](bench/coherent/DEC14.md#geometry-steering-in-the-69-skipped-helicopter-windows) from **745 to 807 distinct broadcasts (+8.3%)**. We counted each broadcast once when the C++ decoder read it on either or both channels. N4174L gained 20 messages and N145MC gained 42.
+
+We used the antenna spacing and orientation estimated from December 9 recordings to steer the beam during gaps in the original analysis. A second decoder in MATLAB reproduced all 62 additions on the combined samples. They included 27 position reports, 28 velocity reports and seven other messages.
+
+We used three other aircraft to estimate the camera's orientation and focal length in a 4K skyline video. N4174L's projected position fell within 10 pixels of a moving light in 100 of 104 sampled frames. The visual identification remains provisional.
 
 ## Measured results
 
-| Experiment | Result and scope |
+A broadcast heard on both channels counts as one transmission and two detections. A **clean** decode uses no bit repair. Simulations give us the exact messages and times to check against. For recordings, we compare payloads and arrival times across decoders or receivers.
+
+| Experiment | What we found |
 |---|---|
-| Synthetic IQ | readsb recovered 98.8% of clean transmissions at 15–30 dB SNR on the documented 150-aircraft scenario. SigMF truth records timing, signal level, Doppler, and overlaps. [Generator and scenarios](REPRODUCING.md#synthetic-iq-generator) |
-| November 30 single-channel IQ | C++ matched 321,722 of 335,768 readsb frames (95.82%), including 76,877 of 78,113 DF17 frames (98.42%). The 39,632 C++-only frames are a separate comparison count. [Capture and match criteria](REPRODUCING.md#november-30-real-iq-results) |
-| December 8 paired IQ | The two-channel union contained 164,645 DF17/18 events over 19 min 31 s, 29.7% above the higher-yield channel. Held-out relative timestamp residual was about 97 ns at p99. [Paired replay](REPRODUCING.md#december-8-paired-capture) |
-| Aligned offline diversity | Four synthetic scenes rose from 968 to 1,330 truth matches out of 6,910 with zero unmatched outputs. On three real 10 s windows, C++ and MATLAB agreed on 375 additions to the C++ A/B union, 212 of them absent from all individual-channel decodes by either receiver. [Method and controls](REPRODUCING.md#offline-ab-iq-diversity) |
-| Transponder frequency | The first calibrated capture had a high-offset tail of 30 among 105 aircraft with at least 100 messages each. A later database join found an operator association on the same capture. Transponder models and the cause of the offset remain unknown. [Carrier study](core/README.md#transponder-frequency-study-readme_updatesmd-225) |
-
-The December 9 skyline pilot produced 115 RF tracks with position fixes from one paired IQ window. Video offset and aircraft identification in the imagery are still provisional. The [Spring 2025 Group 05 dashboard](bench/group05/README.md#launch) is the active aircraft tracker.
-
-For the skyline demo, the professor asked to see **calibrated beamforming, a
-geometry-based RF ray trace, and the evidence behind each displayed aircraft**.
-The Spring replay shows which channels decoded each reply, the track-steered
-additions, and frame-average SNR from the recorded IQ. Across 143 matched
-ENY3429 replies the median beam gain over the stronger channel was 1.61 dB.
-A fit on 25 aircraft failed to validate absolute bearing on ten held-out aircraft.
-The supplied site point supports modeled direct paths to all six beam additions.
-The local reflector geometry remains unknown. Carrier statistics for this pass remain open.
-[Beamforming replay](bench/group05/README.md#beamforming-replay) · [Demo measurements](REPRODUCING.md#rf-evidence-for-the-skyline-demo)
-
-For other captures, the [offline RF analysis workflow](bench/coherent/RECORDINGS.md)
-measures every decoded DF17 aircraft from one or two channels. One recording
-report supplies the SNR observations, held-out baseline checks and site paths.
+| [Single-channel decoding, Nov 30](REPRODUCING.md#november-30-real-iq-results) | Our C++ receiver matched **98.42%** of readsb's ADS-B extended squitter (DF17) messages (76,877 of 78,113) and 95.82% of its Mode S frames overall. |
+| [Two-channel coverage, Dec 9](bench/coherent/DEC09_BATCH.md#what-each-receiver-contributed) | Across 25 paired recordings spanning 43 min 24 s, we counted **610,361 distinct clean DF17 broadcasts** from 544 aircraft addresses. RX2 contributed 127,890 broadcasts that RX1 missed, a 26.5% increase over RX1 alone. |
+| [Overlapping messages, Dec 9](bench/coherent/DEC09_BATCH.md#why-bounded-repair-skipped-nine-clean-replies) | After repairing a weak bit, the decoder sometimes skipped the start of the next message. Extending the overlap search restored **all nine missed messages**. With bounded repair enabled, the decoder retained all 806,828 clean DF17 detections across 50 files. |
+| [Interference cancellation](core/bench/RECOVERY_COMPARISON.md) | Subtracting decoded signals and searching again raised matches from **4,723 to 4,797** of 6,815 simulated DF17 broadcasts, with zero unmatched DF17 outputs. All 74 additions overlapped other signals. On a Dec 14 RX1 excerpt, other receivers corroborated 10 of 122 additional candidates. The other 112 remain unresolved. |
+| [Six-second forecasts](bench/results/kalman-forecast-pilots/turn-default/README.md#accuracy-and-calibration) | We compared 1,350 forecasts with later ADS-B positions on Nov 30 and Dec 8. Adding a turn-aware model with fallback to the gateway predictor reduced the 95th percentile of horizontal error from **90.95 m to 71.22 m**. |
+| [Feed latency](REPRODUCING.md#iq-into-the-live-pipeline) | We replayed two minutes of Nov 30 radio data in 1.7 ms blocks on an M2 laptop. Median latency from the last sample of a frame to UDP submission was **1.09 ms**. |
 
 ## Get started
 
-Build and test with CMake ≥ 3.24 and a C++20 compiler. Python 3 runs scoring utilities. Node 22 is used for the browser demo. See [Team setup](SETUP.md) for platform details.
+The demos use saved replay data and generated radio samples. You can run both without a radio, private recordings, MATLAB or a database.
+
+On macOS or Linux, install [CMake 3.24+ and a C++20 compiler](SETUP.md#2-install-prerequisites), Python 3.9+, Node.js 22+ with npm, `curl` and `lsof`. Start the dashboard from the repository root.
 
 ```bash
-cd core
-cmake --preset release
-cmake --build --preset release
-ctest --preset release
-cd ..
+./start.sh
 ```
 
-With the release tools built, run `python3 bench/iq-gui/server.py` from the repository root and open [IQ Workbench](http://127.0.0.1:8765/). For a first run, choose **Scheduled collisions** and select **Run scenario**. The [user guide](bench/iq-gui/USER_GUIDE.md) also covers MATLAB, terrain and the optional Spring 2025 dashboard panel.
+The first launch downloads the Spring 2025 Group 05 dashboard source and dependencies, builds the C++ tools and starts the local services. Later launches reuse that build. Run `./stop.sh` to stop them.
 
-To generate, decode and score a 1090 MHz scenario from the command line, run the following.
+- **Replay the helicopter pass.** Open the [helicopter map](http://127.0.0.1:8001/?demo=helicopters) to see all 62 extra replies. Follow the [demo script](bench/group05/README.md#helicopter-demo-script) to watch N4174L’s counter go from **+9 to +10** at **173.079 s**. Use **Next event** to step through recovered messages and forecast comparisons.
+- **Simulate overlapping signals.** Open the [IQ Workbench](http://127.0.0.1:8765/), keep **C++ generator**, choose **Scheduled collisions** and click **Run scenario**. Expect 6 of 9 matches. Switch to **Radio horizon** and run again. Changing the propagation model brings a low aircraft into range for a seventh match. [Standalone setup and walkthrough](bench/iq-gui/USER_GUIDE.md)
+
+<details>
+<summary>Run the 150-aircraft recovery comparison from the command line</summary>
+
+This experiment needs only CMake, a C++20 compiler and Python. Run from the repository root.
 
 ```bash
-mkdir -p core/build/analytics-demo
-core/build/release/tools/adsb-iqsynth -o core/build/analytics-demo/scene \
-  --aircraft 150 --duration 10 --seed 421 --rate 2400000 --format cu8 --tail 1
-core/build/release/tools/adsb-demod core/build/analytics-demo/scene.sigmf-meta \
-  --beast core/build/analytics-demo/scene.beast
-python3 core/scripts/iq-score.py core/build/analytics-demo/scene.sigmf-meta \
-  core/build/analytics-demo/scene.beast
+cmake -S core -B core/build/recovery -DCMAKE_BUILD_TYPE=Release -DADSB_BUILD_TESTS=OFF
+cmake --build core/build/recovery --parallel 4 --target adsb-iqsynth adsb-demod adsb-sic
+python3 core/bench/recovery_comparison.py core/build/recovery/tools --synthetic
 ```
 
-For recorded IQ, follow the [readsb comparison](REPRODUCING.md#real-iq-demodulator-comparison) and the [capture receiver notes](SETUP.md#receiver-data). For live or replayed tracks, [launch the Group 05 dashboard](bench/group05/README.md#launch) on port 8001. The [gateway](gateway/README.md#quick-start) supplies the feed and diagnostics on port 8080.
+The [five decoder configurations](core/bench/RECOVERY_COMPARISON.md#what-changed-between-runs) process the same 12 seconds of simulated traffic. Compare `matched`, `unmatched` and the counts for overlapping signals in the JSON output. To change the traffic or radio conditions, [generate and score your own scenario](REPRODUCING.md#synthetic-iq-generator).
+
+</details>
+
+## How it fits together
+
+- **Generate or record.** The [C++ and MATLAB generators](bench/iq-gui/GENERATOR_COMPARISON.md) produce in-phase and quadrature (IQ) samples and a SigMF record of each transmission. [Recorded IQ](bench/coherent/RECORDINGS.md) preserves the amplitude and phase needed to measure signal strength, carrier frequency and channel alignment.
+- **Decode and combine.** The [C++ receiver](core/README.md) finds Mode S messages and checks proposed bit repairs against the message checksum and known aircraft addresses. We merge duplicate reports across channels. [Beamforming](bench/coherent/TRACK_PASS.md) also combines the underlying samples using phase estimates from earlier replies. Absolute bearing from phase alone remains unverified.
+- **Track and replay.** The track engine accepts decoded messages, including [Beast captures](core/README.md#importing-a-beast-capture). A [UDP feed](protocol/feed_spec.md) and [WebSocket gateway](gateway/README.md) deliver live or replayed tracks to the [Spring 2025 Group 05 Cesium dashboard](bench/group05/README.md). The map shows forecasts and potential conflicts for research and demonstration.
 
 ## Project documentation
 
-| Document | What it covers |
+| Topic | Guides and evidence |
 |---|---|
-| [IQ Workbench user guide](bench/iq-gui/USER_GUIDE.md) | Build, launch, compare generators, interpret results and replay decoded aircraft in Group 05 |
-| [C++ and MATLAB IQ generators](bench/iq-gui/GENERATOR_COMPARISON.md) | Choose a generator, reproduce the fixed schedules and understand why identical seeds yield different traffic and recovery rates |
-| [Analytics checks](SETUP.md#analytics-checks) | Reproduce the automated Workbench, Group 05, coherent IQ, forecast and MATLAB checks |
-| [Offline forecast studies](core/bench/KALMAN_ROUND2.md), [preamble study](core/bench/PREAMBLE_BIT_CONFIDENCE.md), [collision recovery](bench/matlab/README.md#optional-rf-experiments) | Experimental results, controls and reproduction steps |
-| [Current project plan](README_UPDATES.md) | Analytics priorities, deliverables, and the earlier pipeline design |
-| [Professor feedback and research tracker](PROFESSOR_FEEDBACK.md) | Supervisor requests, the three reference screenshots, supporting results, and open questions |
-| [Reproducing the results](REPRODUCING.md) | Synthetic scenarios, capture controls, decoder comparisons, alignment, and benchmarks |
-| [Team roles and workflow](TEAM.md) | Ownership, review, and squash merges |
-| [Project report](REPORT.md) | Analytics findings, limitations, and supporting engineering measurements |
-| [Core](core/README.md), [MATLAB](bench/matlab/README.md), [decoder cross-check](bench/crosscheck/README.md) | Generation, demodulation, calibration, tracking, and independent comparisons |
-| [Group 05 dashboard](bench/group05/README.md), [gateway](gateway/README.md), [protocol](protocol/feed_spec.md), [verification models](spec/README.md) | Track display and feed infrastructure |
+| Setup and tests | [Team setup](SETUP.md) · [Analytics checks](SETUP.md#analytics-checks) · [Build and test suites](REPRODUCING.md#build-and-test-suites) |
+| Receiver comparisons | [MATLAB](bench/matlab/README.md) · [Decoder cross-checks](bench/crosscheck/README.md) · [Three-receiver study](bench/coherent/DEC14.md) |
+| Radio measurements | [Transponder frequency](core/README.md#transponder-frequency-study-readme_updatesmd-225) · [Dec 8 receiver timing](REPRODUCING.md#december-8-paired-capture) · [Signal combining](REPRODUCING.md#offline-ab-iq-diversity) |
+| Feed and performance | [Deterministic replay](REPRODUCING.md#determinism) · [Verification models](spec/README.md) · [Latency measurements](REPRODUCING.md#iq-into-the-live-pipeline) · [Lab benchmarks](bench/lab/README.md) |
+| Project background | [Report](REPORT.md) · [Research plan](README_UPDATES.md#current-analytics-plan) · [Professor feedback](PROFESSOR_FEEDBACK.md) · [Team and workflow](TEAM.md) |
 
 ## History and reuse
 
-The repository retains its original `IE421-G19-ADSB` name. **Group 19** is the previous Fall 2025 team, whose [archived UI](archive/fall-2025/README.md), [README](FALL2025_README.md), [report](PROJECT_REPORT.md), and [benchmark baseline](bench/results/legacy-baseline/README.md) document the inherited system. For provenance and licensing see [NOTICE](NOTICE) and [Apache License 2.0](LICENSE).
+The repository keeps the name `IE421-G19-ADSB` from **Fall 2025 Group 19**. Their [README](FALL2025_README.md), [report](PROJECT_REPORT.md), [archived UI](archive/fall-2025/README.md) and [benchmark baseline](bench/results/legacy-baseline/README.md) document the system Group 09 inherited. See [NOTICE](NOTICE) and the [Apache License 2.0](LICENSE) for attribution and reuse.

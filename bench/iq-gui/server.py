@@ -492,8 +492,6 @@ class App:
             self.runs[run_id].update(changes)
 
     def generate(self, directory, options, files):
-        (directory / "settings.json").write_text(json.dumps(options, indent=2) + "\n")
-        files.append("settings.json")
         schedule = options["schedule"]
         if schedule:
             write_schedule(directory, schedule, ROW_FIELDS)

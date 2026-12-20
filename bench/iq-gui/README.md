@@ -45,11 +45,9 @@ python3 bench/iq-gui/server.py --matlab /path/to/MATLAB/bin/matlab
    unmatched detections, and the positions of the rendered aircraft. To test the
    C++ timing retry, select **Compare C++ timing retry** in **Receiver**.
    The results identify the selected generator separately from the decoder.
-4. Download the files beside the results. To reproduce the scenario later,
-   open the downloaded `settings.json` with **Open saved settings**. For a paired
-   comparison, change one field and keep the seed fixed. Run folders are saved
-   under `core/build/iq-gui/`, with a new folder per run. The browser displays
-   results for its current run.
+4. Download the files beside the results. For a paired comparison, change
+   one field and keep the seed fixed. Each run has its own folder under
+   `core/build/iq-gui/`. The browser displays results for its current run.
 
 The **Carrier stability** preset exercises the frequency estimator against
 known synthetic offsets and drifts. The per-message and per-aircraft CSV files
@@ -84,7 +82,7 @@ metres above sea level. The grid supplies the receiver ground elevation.
 **Antenna height** is relative to that ground. Results report how many direct
 paths have coverage and how many incurred additional loss. Paths without
 coverage use smooth Earth propagation. Keep the grid with your experiment
-to reproduce it. Saved settings record the selection and omit the local path.
+to reproduce it.
 
 To use a local RX1 or RX2 profile at 2.4 MS/s, start the server with
 `--capture-profile /path/to/local-profile.json` alongside `--matlab`.

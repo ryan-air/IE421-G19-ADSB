@@ -49,7 +49,7 @@ substitute `core/build/release/tools` for `core/build/workbench/tools`.
    to **Scheduled collisions**. The [schedule](../iq-scenarios/collision-and-horizon.csv)
    includes isolated messages and replies that arrive close together.
 2. Click **Run scenario**. Wait for **C++ generator · Complete**. Save
-   `settings.json` and `cpp.json` in a folder named `collisions`.
+   `schedule.csv` and `cpp.json` in a folder named `collisions`.
 3. Select **Radio horizon** and run again. This keeps the same messages and
    changes the effective Earth radius factor from 4/3 to 3. Save this result
    in a separate folder.
@@ -92,13 +92,6 @@ trailers. Supported SigMF types are `cu8`, `ci8`, `ci16_le` and `cf32_le` at
 receiver separately for individual results. Use the [paired analysis](../../REPRODUCING.md#offline-ab-iq-diversity)
 for combined RX1/RX2 recovery.
 
-**If you only have settings**, use **Open saved settings** with `settings.json`
-or `matlab-scenario.json`. When MATLAB is unavailable, **Use C++ settings**
-lets you generate new samples from compatible settings. Scheduled scenarios
-keep the specified replies. Seeded traffic and the resulting
-waveforms can differ. For exact comparisons, MATLAB capture profiles or
-missing terrain grids, choose **Import original IQ** and supply the pair.
-
 ## Enable MATLAB
 
 **C++ generator** is the default. When `./start.sh` finds MATLAB, it enables
@@ -118,9 +111,8 @@ python3 bench/iq-gui/server.py --build core/build/workbench \
 ```
 
 If MATLAB is on your shell path, use `--matlab "$(command -v matlab)"`.
-Reload the page. Open the first run's `settings.json` with **Open saved settings**,
-then change **IQ source** to **MATLAB generator** and run again. Loading settings
-also restores the saved generator, so make the switch last.
+Reload the page. To compare with the first C++ run, choose **MATLAB generator**
+under **IQ source**, select **Scheduled collisions** and click **Run scenario**.
 
 **MATLAB generator · Complete** confirms that MATLAB produced the IQ. The
 **C++** row under **Receiver** identifies the decoder used for both runs.
@@ -183,8 +175,10 @@ without increasing that denominator. **Unmatched** counts decoder outputs
 that could not be paired by payload and time. Zero unmatched can coexist
 with missed transmissions.
 
-The plot shows where the simulator placed aircraft. The dashboard can plot
-only aircraft whose decoded messages provide usable positions and altitudes.
+**Aircraft around the receiver** appears when the recording includes receiver
+and aircraft coordinates. It shows where the simulator placed aircraft. The
+dashboard can plot only aircraft whose decoded messages provide usable
+positions and altitudes.
 
 Each run gets a directory under `core/build/iq-gui/`. Use `--output PATH`
 to change that location. Download what you need before starting another run.
@@ -192,7 +186,7 @@ The page shows the current run and the folders stay on disk after shutdown.
 
 | Keep these files | What you can do with them |
 | --- | --- |
-| `settings.json`, plus `schedule.csv` for a scheduled run | Reopen the JSON to restore the controls. Keep the same local grid or profile files for repeatability. |
+| `schedule.csv` for a scheduled run | Check the transmit times, aircraft positions and payloads for each reply. |
 | `scenario.sigmf-data` and `scenario.sigmf-meta` | Analyze IQ with its timing, sample format and transmission truth. Keep the pair together with matching base names. |
 | `cpp.beast` and `cpp.json` | Inspect the baseline decoder's timestamped frames. The JSON score needs transmission truth. |
 | `matlab-scenario.json` | Repeat a MATLAB generation run with [runAdsbScenarioSigmf](../matlab/WAVEFORM_GENERATOR.md#workbench-scenario). |

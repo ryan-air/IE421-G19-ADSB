@@ -15,10 +15,7 @@
   <main>
     <section class="heading">
       <div><h1>Scenario builder</h1><p>Generate ADS-B signals or analyze an existing IQ recording on this computer.</p></div>
-      <div class="preset">
-        <div id="preset-control"><label for="preset">Scenario preset</label><select id="preset"></select></div>
-        <label class="open-settings">Open saved settings<input id="settings-file" type="file" accept=".json,application/json"></label>
-      </div>
+      <label id="preset-control">Scenario preset<select id="preset"></select></label>
     </section>
     <div class="layout">
       <form id="builder" aria-label="Scenario settings" class="card settings">
@@ -31,12 +28,6 @@
             </select>
           </label>
           <p class="caption" id="source-help"></p>
-        </div>
-        <div id="fallback" hidden>
-          <p id="fallback-note" role="status"></p>
-          <button type="button" class="secondary" id="use-cpp">Use C++ settings</button>
-          <button type="button" class="secondary" id="use-pair">Import original IQ</button>
-          <button type="button" class="secondary" id="cancel-load">Cancel</button>
         </div>
         <section id="import-panel" hidden>
           <p><a href="/beam.html">Import raw IQ or a synchronized RX1/RX2 pair</a></p>
@@ -83,10 +74,10 @@
           <button type="button" class="primary" id="replay-save" disabled>Replay file on map</button>
           <button type="button" class="secondary" id="replay-run" disabled>Replay this run</button>
         </section>
-        <section class="card plot">
-          <div class="section-title"><h2 id="plot-title">Mode S waveform</h2><span id="plot-badge">Pulse timing</span></div>
-          <canvas id="plot" width="660" height="300" aria-label="Illustrated Mode S preamble and payload"></canvas>
-          <p id="plot-detail" class="caption">Four preamble pulses mark the start of every Mode S reply.</p>
+        <section class="card plot" id="aircraft-plot" hidden>
+          <div class="section-title"><h2>Aircraft around the receiver</h2><span>Rendered traffic</span></div>
+          <canvas id="plot" width="660" height="300" aria-label="Aircraft positions relative to the receiver"></canvas>
+          <p class="caption">Yellow marks the receiver. Darker blue aircraft markers indicate higher altitude.</p>
         </section>
         <section class="card report">
           <div class="section-title"><h2>Decode results</h2><span class="status-dot" id="state-label">Ready to run</span></div>

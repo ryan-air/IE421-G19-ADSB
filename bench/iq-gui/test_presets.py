@@ -38,6 +38,9 @@ class PresetTest(unittest.TestCase):
                     score = state["scores"]["C++"]
                     self.assertEqual((score["matched"], score["truth"], score["unmatched"]),
                                      (expected, 9, 0))
+                    self.assertNotIn("settings.json", state["files"])
+                    self.assertFalse((Path(tmp) / run / "settings.json").exists())
+                    self.assertIn("schedule.csv", state["files"])
                     self.assertIn("scenario.adsbrec", state["files"])
                     subprocess.run([build / "tools/adsb-replay", Path(tmp) / run / "scenario.adsbrec"],
                                    check=True, timeout=15)

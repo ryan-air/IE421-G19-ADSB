@@ -98,7 +98,7 @@ recording. Count unique aircraft in the decoder output separately.
    **Busy airspace** with their unedited Workbench defaults. Use the default
    fixed reflector, no terrain grid and no measured profile. Save each run's
    `scenario.sigmf-meta`, `scenario.sigmf-data`, `cpp.beast` and `cpp.json`
-   together. Keep `settings.json` for generated runs.
+   together.
 3. Inspect `global["adsb:stats"]` and count distinct `adsb:icao` values in
    `annotations`. In `cpp.json`, `df.DF17` holds the matched and truth counts
    and `false` counts unmatched outputs. The Workbench uses

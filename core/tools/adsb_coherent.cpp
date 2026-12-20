@@ -23,7 +23,9 @@
 //     correlated coherently at the aircraft's carrier: C = sum over pulse
 //     intervals of (interval sum of w_k z_k) e^{-j 2 pi f t}. T = |C|^2 /
 //     (noise power * sum w^2) (exponential(1) on noise) must reach --t-min
-//     and the correlation coefficient |C|^2 / (sum w^2 sum |z|^2) --rho-min.
+//     and the correlation coefficient |C|^2 / (sum w^2 sum |z|^2) --rho-min
+//     (a sample the interval covers by less than 0.025 counts only in part,
+//     so both are continuous in the start; coherent.hpp).
 //     Survivors: the samples are mixed down by the carrier, the start
 //     refined in 0.05-sample steps, the phase taken from the header fit,
 //     every bit decided as Re(e^-j phi (first half - second half)), then
@@ -109,6 +111,7 @@ void usage() {
                "  --chase-pool N      least reliable bits tried for Chase flips (default 6)\n"
                "  --no-df11           search only the DF17 template\n"
                "  --control           unused addresses instead of the aircraft's (false-accept control)\n"
+               "  --origin-pad N      testing: start the search buffers N samples earlier (same output)\n"
                "  --plant N --plant-snr DB [--plant-seed S] [--plant-search]\n"
                "  --threads N         (default: hardware)\n");
 }
@@ -217,6 +220,9 @@ struct SearchOptions {
   double pre_ratio = 1.3, pre_quiet = 1.3;
   int phases = 2, chase_pool = 6;
   bool df11 = true;
+  // Testing: the screen and decode buffers start this many samples earlier,
+  // so the start positions the core sees are larger (output must not change).
+  int origin_pad = 0;
 };
 
 // Integral of the piecewise-constant magnitude (sample i covers [i - 0.5, i + 0.5))
@@ -245,17 +251,18 @@ class Searcher {
     dopt_.t_min = o.t_min;
     dopt_.rho_min = o.rho_min;
     dopt_.chase_pool = o.chase_pool;
-    yl_.reserve(tail_ + 16);
-    phs_.resize(list.size() * (tail_ + 16));
+    pad_ = static_cast<std::size_t>(o.origin_pad);
+    yl_.reserve(tail_ + 16 + pad_);
+    phs_.resize(list.size() * (tail_ + 16 + pad_));
     ph_f_.assign(list.size(), std::nan(""));
-    decoder_.reserve(tail_ + 16);
+    decoder_.reserve(tail_ + 16 + pad_);
   }
 
   // Candidates starting in [from, to) (absolute samples).
   void run(std::int64_t from, std::int64_t to, std::vector<Found>& out, std::uint64_t& candidates,
            std::uint64_t& tries) {
     const std::size_t tail = tail_;
-    std::vector<cf> y;
+    std::vector<cf> y, ypad;
     std::vector<double> m, F;
     std::vector<float> score;
     std::vector<std::uint8_t> phase_of;
@@ -287,7 +294,8 @@ class Searcher {
       }
       // Samples k = n0 + kJ0 + i.
       complex_at(in_, n0 + kJ0, B + tail, tmp_, y);
-      const coh::Samples blk{y.data(), y.size(), spu_};
+      if (pad_ > 0) complex_at(in_, n0 + kJ0 - static_cast<std::int64_t>(pad_), pad_ + B + tail, tmp_, ypad);
+      const coh::Samples blk = pad_ > 0 ? coh::Samples{ypad.data(), ypad.size(), spu_} : coh::Samples{y.data(), y.size(), spu_};
       m.resize(y.size());
       F.assign(y.size() + 1, 0.0);
       for (std::size_t i = 0; i < y.size(); ++i) {
@@ -346,7 +354,7 @@ class Searcher {
           if (it != p1_.end() && *it <= abs_s + 3.0) continue;
         }
         ++candidates;
-        cs.compute(blk, s);
+        cs.compute(blk, s + static_cast<double>(pad_));
         bank_.screen(cs, sigma2, o_.t_min, o_.rho_min, pass_.data());
         mixed_for_ = static_cast<std::size_t>(-1);
         std::size_t inside_of = static_cast<std::size_t>(-1);
@@ -382,6 +390,7 @@ class Searcher {
   const std::vector<Aircraft>& list_;
   const std::vector<double>& p1_;  // sorted pass-1 frame starts
   std::size_t tail_;
+  std::size_t pad_ = 0;
   std::vector<PerAircraft> per_;
   coh::HeaderBank bank_;
   std::vector<std::uint8_t> pass_;
@@ -402,11 +411,11 @@ class Searcher {
     const Aircraft& ac = list_[a];
     if (mixed_for_ != a) {
       const double f = ac.freq_at(abs_s);
-      const auto kbase = static_cast<std::int64_t>(std::floor(abs_s)) - 8;
-      complex_at(in_, kbase, tail_ + 16, tmp_, yl_);
+      const auto kbase = static_cast<std::int64_t>(std::floor(abs_s)) - 8 - static_cast<std::int64_t>(pad_);
+      complex_at(in_, kbase, tail_ + 16 + pad_, tmp_, yl_);
       // e^{-j 2 pi f k / fs} by the recurrence ph *= rot, kept per aircraft
       // while its carrier estimate stays the same.
-      const std::size_t len = tail_ + 16;
+      const std::size_t len = tail_ + 16 + pad_;
       cf* ph = &phs_[a * len];
       if (!(ph_f_[a] == f)) {
         const cf rot = std::polar(1.0, -2.0 * kPi * f / in_.fs);
@@ -429,7 +438,11 @@ class Searcher {
     r.f.len = static_cast<std::uint8_t>(d.nbits / 8);
     r.f.df = static_cast<std::uint8_t>(df);
     r.f.icao = ac.search_icao;
-    r.f.sample_pos = static_cast<double>(n0l_) + d.s;
+    // The refined start is the candidate plus k 0.05-sample steps; taken
+    // from abs_s so the time does not depend on where the buffer starts (a
+    // start on a 12 MHz tick edge would otherwise round either way).
+    const double s_local = abs_s - static_cast<double>(n0l_);
+    r.f.sample_pos = abs_s + 0.05 * std::round((d.s - s_local) / 0.05);
     r.f.signal = static_cast<float>(d.amp);
     r.f.noise = static_cast<float>(std::sqrt(sigma2) * 0.886);
     r.f.snr_db = static_cast<float>(10.0 * std::log10(d.amp * d.amp / sigma2));
@@ -519,6 +532,7 @@ int main(int argc, char** argv) {
     else if (a == "--rho-min") num(so.rho_min);
     else if (a == "--chase-pool") inum(so.chase_pool);
     else if (a == "--no-df11") so.df11 = false;
+    else if (a == "--origin-pad") inum(so.origin_pad);
     else if (a == "--control") control = true;
     else if (a == "--plant") inum(plant_n);
     else if (a == "--plant-snr") num(plant_snr);
@@ -541,7 +555,7 @@ int main(int argc, char** argv) {
       return 2;
     }
   }
-  if (input.empty() || so.phases < 1 || so.phases > 8) {
+  if (input.empty() || so.phases < 1 || so.phases > 8 || so.origin_pad < 0 || so.origin_pad > 1000000) {
     usage();
     return 2;
   }

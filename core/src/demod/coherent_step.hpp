@@ -111,8 +111,9 @@ class CoherentStep {
   }
 
   // Tries a candidate start at buffer index `start` + `frac` (frac in [0, 1),
-  // passed apart so that the fraction does not depend on where the buffer
-  // starts: the decoder's sums are not continuous in it) with noise power
+  // passed apart so that the start the decoder sees is the same whatever the
+  // buffer's origin: its statistics are continuous in the start, but only
+  // the same input gives bit-identical output) with noise power
   // sigma2 (complex, E|z|^2) at absolute time `now`. iq as in observe().
   // `limit`: a frame must end at or before this buffer index. Returns true
   // with `out` filled (bytes, len, df, icao, sample_pos, signal, margin,

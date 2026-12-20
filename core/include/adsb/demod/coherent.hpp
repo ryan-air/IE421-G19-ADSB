@@ -9,6 +9,18 @@
 // Sample k covers [k - 0.5, k + 0.5); an interval [a, b) us after the start
 // sums w_k y_k with w_k its overlap with sample k (interval_sum()).
 //
+// Detection tests (screen(), decode()), with C the coherent sum over a
+// template's intervals and every sum over its (interval, sample) pairs:
+//   T    = |C|^2 / (noise power * sum w^2)        (exponential(1) on noise)
+//   rho2 = |C|^2 / (sum w^2 / v * sum v |y|^2)    (in [0, 1] by Cauchy-Schwarz)
+// with v = min(1, w / kEdge). A sample covered by at least kEdge counts its
+// whole power, as before; one an interval barely touches fades out linearly,
+// so both statistics are continuous in the start. (Until 2026-12, every
+// sample touched counted fully: rho2 jumped by a whole sample's power when an
+// interval end crossed a sample boundary, so starts 1e-12 apart could be
+// accepted differently, and the offline tool's output depended on where its
+// buffers started.)
+//
 // Pieces:
 //  * CandidateSums: the unmixed interval sums at one candidate start (four
 //    preamble pulses, both halves of the first 32 bits).
@@ -91,10 +103,17 @@ struct Samples {
   double spu = 2.4;  // samples per microsecond
 };
 
+// Overlap below which a sample's power fades out of rho2 (see the top). Half
+// the start search's 0.05-sample step: on that grid an overlap is either
+// about 0 (an interval end on a sample boundary, up to rounding) or >= 0.05,
+// so only the rounding-dependent samples change.
+inline constexpr double kEdge = 0.025;
+
 // Sum of w_k y_k over [s + u0 spu, s + u1 spu) (plus kJ0 offset); adds sum w_k^2
-// to *w2 and sum |y_k|^2 to *e2 over the samples touched.
+// to *w2, and with v_k = min(1, w_k / kEdge) sum v_k |y_k|^2 to *e2 and
+// sum w_k^2 / v_k to *wq.
 inline cf interval_sum(const Samples& in, double s, double u0, double u1, double* w2 = nullptr,
-                       double* e2 = nullptr) {
+                       double* e2 = nullptr, double* wq = nullptr) {
   const double a = s + u0 * in.spu - static_cast<double>(kJ0), b = s + u1 * in.spu - static_cast<double>(kJ0);
   double re = 0.0, im = 0.0;
   const auto lo = static_cast<std::ptrdiff_t>(std::floor(a - 0.5));
@@ -108,39 +127,53 @@ inline cf interval_sum(const Samples& in, double s, double u0, double u1, double
     re += w * v.real();
     im += w * v.imag();
     if (w2) *w2 += w * w;
-    if (e2) *e2 += v.real() * v.real() + v.imag() * v.imag();
+    if (w >= kEdge) {
+      if (e2) *e2 += v.real() * v.real() + v.imag() * v.imag();
+      if (wq) *wq += w * w;
+    } else {
+      if (e2) *e2 += (w / kEdge) * (v.real() * v.real() + v.imag() * v.imag());
+      if (wq) *wq += w * kEdge;
+    }
   }
   return {re, im};
 }
 
 // Coherent sum over the preamble + the first nbits bits (values from `bytes`).
 inline cf pattern_sum(const Samples& in, double s, const std::uint8_t* bytes, int nbits, double* w2 = nullptr,
-                      double* e2 = nullptr) {
+                      double* e2 = nullptr, double* wq = nullptr) {
   cf acc{};
   for (int q = 0; q < 4; ++q) {
     double u0, u1;
     preamble_us(q, u0, u1);
-    acc += interval_sum(in, s, u0, u1, w2, e2);
+    acc += interval_sum(in, s, u0, u1, w2, e2, wq);
   }
   for (int i = 0; i < nbits; ++i) {
     double u0, u1;
     half_us(i, bit_of(bytes, i) ? 0 : 1, u0, u1);
-    acc += interval_sum(in, s, u0, u1, w2, e2);
+    acc += interval_sum(in, s, u0, u1, w2, e2, wq);
   }
   return acc;
 }
 
-// Unmixed interval sums at one candidate start: preamble pulses, bit halves.
+// Both detection tests from a template's sums (see the top of this file).
+inline bool detection_passes(double norm_c, double w2, double wq, double e2, double sigma2, double t_min,
+                             double rho_min) {
+  const double t_stat = norm_c / (sigma2 * w2);
+  return !(t_stat < t_min || norm_c < rho_min * wq * e2);
+}
+
+// Unmixed interval sums at one candidate start: preamble pulses, bit halves
+// (sum w y as re/im, sum w^2, sum v |y|^2, sum w^2 / v; see interval_sum()).
 struct CandidateSums {
-  double hp_re[4], hp_im[4], wp[4], ep[4];
-  double hb_re[2][32], hb_im[2][32], wb[2][32], eb[2][32];
+  double hp_re[4], hp_im[4], wp[4], ep[4], qp[4];
+  double hb_re[2][32], hb_im[2][32], wb[2][32], eb[2][32], qb[2][32];
 
   void compute(const Samples& in, double s) {
     for (int q = 0; q < 4; ++q) {
       double u0, u1;
       preamble_us(q, u0, u1);
-      wp[q] = ep[q] = 0.0;
-      const cf v = interval_sum(in, s, u0, u1, &wp[q], &ep[q]);
+      wp[q] = ep[q] = qp[q] = 0.0;
+      const cf v = interval_sum(in, s, u0, u1, &wp[q], &ep[q], &qp[q]);
       hp_re[q] = v.real();
       hp_im[q] = v.imag();
     }
@@ -148,8 +181,8 @@ struct CandidateSums {
       for (int h = 0; h < 2; ++h) {
         double u0, u1;
         half_us(i, h, u0, u1);
-        wb[h][i] = eb[h][i] = 0.0;
-        const cf v = interval_sum(in, s, u0, u1, &wb[h][i], &eb[h][i]);
+        wb[h][i] = eb[h][i] = qb[h][i] = 0.0;
+        const cf v = interval_sum(in, s, u0, u1, &wb[h][i], &eb[h][i], &qb[h][i]);
         hb_re[h][i] = v.real();
         hb_im[h][i] = v.imag();
       }
@@ -240,38 +273,45 @@ class HeaderBank {
   }
 
   // Detection tests of every template at one candidate: pass[t] = 1 when
-  // T = |C|^2 / (sigma2 sum w^2) >= t_min and |C|^2 >= rho_min sum w^2 sum |y|^2,
-  // with C, sum w^2 and sum |y|^2 accumulated exactly as correlate() does.
+  // T = |C|^2 / (sigma2 sum w^2) >= t_min and |C|^2 >= rho_min sum w^2/v sum v |y|^2,
+  // with C and the sums accumulated exactly as correlate() does.
   //
   // C is first evaluated in single precision, four aircraft per vector, the
   // preamble and address terms shared by an aircraft's two templates. Its
   // error is below about 50 u (u = 2^-24) times U = sum over the terms of the
   // larger |re| + |im| of the two halves (|rotation| = 1); the bound used is
-  // 1e-5 U, and the sums of w^2 and |y|^2 (positive terms) are taken within
-  // 1e-4. A template is decided from this only when every value inside those
-  // bounds gives the same answer; otherwise correlate() decides it. So pass[]
-  // equals screen_exact() for every input.
+  // 1e-5 U, and the sums of w^2 and v |y|^2 (positive terms) are taken
+  // within 1e-4. sum w^2 / v is not summed in single precision: it is
+  // sum w^2 plus terms w (kEdge - w) >= 0 from samples covered by less than
+  // kEdge, and dq (the larger of a bit's two halves, summed) bounds those
+  // for every template; dq is 0 unless an interval end lies within kEdge of
+  // a sample boundary. A template is decided from this only when every value
+  // inside those bounds gives the same answer; otherwise correlate() decides
+  // it. So pass[] equals screen_exact() for every input.
   void screen(const CandidateSums& cs, double sigma2, double t_min, double rho_min, std::uint8_t* pass) {
-    double U = 0.0, big = 0.0;
+    double U = 0.0, big = 0.0, dq = 0.0;
     for (int q = 0; q < 4; ++q) {
       fp_re_[q] = static_cast<float>(cs.hp_re[q]);
       fp_im_[q] = static_cast<float>(cs.hp_im[q]);
       fp_w_[q] = static_cast<float>(cs.wp[q]);
       fp_e_[q] = static_cast<float>(cs.ep[q]);
+      dq += std::max(0.0, cs.qp[q] - cs.wp[q]);
       U += std::fabs(cs.hp_re[q]) + std::fabs(cs.hp_im[q]);
       big = std::max(big, cs.ep[q]);
     }
     for (int i = 0; i < 32; ++i) {
-      double m = 0.0;
+      double m = 0.0, d = 0.0;
       for (int h = 0; h < 2; ++h) {
         fb_re_[h][i] = static_cast<float>(cs.hb_re[h][i]);
         fb_im_[h][i] = static_cast<float>(cs.hb_im[h][i]);
         fb_w_[h][i] = static_cast<float>(cs.wb[h][i]);
         fb_e_[h][i] = static_cast<float>(cs.eb[h][i]);
+        d = std::max(d, cs.qb[h][i] - cs.wb[h][i]);
         m = std::max(m, std::fabs(cs.hb_re[h][i]) + std::fabs(cs.hb_im[h][i]));
         big = std::max(big, cs.eb[h][i]);
       }
       U += m;
+      dq += d;
     }
     // Values whose squares or sums could leave float's range (or NaN): exact.
     const bool fast = U < 1e15 && big < 1e30 && U == U && big == big;
@@ -283,24 +323,24 @@ class HeaderBank {
     const std::size_t ng = (slots_ + kLanes - 1) / kLanes;
     for (std::size_t g = 0; g < ng; ++g) {
       const Group& G = groups_[g];
-      V cr{}, ci{}, w2{}, e2{};
+      Acc acc{};
       for (int q = 0; q < 4; ++q) {
         const V tr = splat(fp_re_[q]), ti = splat(fp_im_[q]);
-        cr += tr * G.rr[q] - ti * G.ri[q];
-        ci += tr * G.ri[q] + ti * G.rr[q];
-        w2 += splat(fp_w_[q]);
-        e2 += splat(fp_e_[q]);
+        acc.cr += tr * G.rr[q] - ti * G.ri[q];
+        acc.ci += tr * G.ri[q] + ti * G.rr[q];
+        acc.w2 += splat(fp_w_[q]);
+        acc.e2 += splat(fp_e_[q]);
       }
-      for (int i = 8; i < 32; ++i) term(G, i - 4, i, cr, ci, w2, e2);
-      V ar = cr, ai = ci, aw = w2, ae = e2;
-      for (int i = 0; i < 8; ++i) term(G, 28 + i, i, ar, ai, aw, ae);
-      V br = cr, bi = ci, bw = w2, be = e2;
-      for (int i = 0; i < 8; ++i) term(G, 36 + i, i, br, bi, bw, be);
+      for (int i = 8; i < 32; ++i) term(G, i - 4, i, acc);
+      Acc a = acc;
+      for (int i = 0; i < 8; ++i) term(G, 28 + i, i, a);
+      Acc b = acc;
+      for (int i = 0; i < 8; ++i) term(G, 36 + i, i, b);
       const std::size_t lanes = std::min(kLanes, slots_ - g * kLanes);
       for (std::size_t l = 0; l < lanes; ++l) {
         const std::size_t t = G.tmpl[l];
-        pass[t] = decide(cs, t, ar[l], ai[l], aw[l], ae[l], eabs, sigma2, t_min, rho_min);
-        if (G.has_b[l]) pass[t + 1] = decide(cs, t + 1, br[l], bi[l], bw[l], be[l], eabs, sigma2, t_min, rho_min);
+        pass[t] = decide(cs, t, a, l, eabs, dq, sigma2, t_min, rho_min);
+        if (G.has_b[l]) pass[t + 1] = decide(cs, t + 1, b, l, eabs, dq, sigma2, t_min, rho_min);
       }
     }
   }
@@ -309,31 +349,31 @@ class HeaderBank {
   void screen_exact(const CandidateSums& cs, double sigma2, double t_min, double rho_min, std::uint8_t* pass) const {
     for (std::size_t t = 0; t < size_; ++t) {
       cf c;
-      double w2, e2;
-      correlate(cs, t, c, w2, e2);
-      const double t_stat = std::norm(c) / (sigma2 * w2);
-      pass[t] = (t_stat < t_min || std::norm(c) < rho_min * w2 * e2) ? 0 : 1;
+      double w2, e2, wq;
+      correlate(cs, t, c, w2, e2, wq);
+      pass[t] = detection_passes(std::norm(c), w2, wq, e2, sigma2, t_min, rho_min) ? 1 : 0;
     }
   }
 
   // Coherent correlation of template t at the candidate: C = sum over the
   // preamble pulses and the header's bit halves of (interval sum) x rotation,
-  // with sum w^2 and sum |y|^2 of those intervals.
-  void correlate(const CandidateSums& cs, std::size_t t, cf& c, double& w2, double& e2) const {
+  // with sum w^2, sum v |y|^2 and sum w^2 / v of those intervals.
+  void correlate(const CandidateSums& cs, std::size_t t, cf& c, double& w2, double& e2, double& wq) const {
     const Exact& X = exact_[t];
     c = cf{};
-    w2 = e2 = 0.0;
+    w2 = e2 = wq = 0.0;
     for (int j = 0; j < kTerms; ++j) {
-      double hr, hi, w, e;
+      double hr, hi, w, e, l;
       if (j < 4) {
-        hr = cs.hp_re[j], hi = cs.hp_im[j], w = cs.wp[j], e = cs.ep[j];
+        hr = cs.hp_re[j], hi = cs.hp_im[j], w = cs.wp[j], e = cs.ep[j], l = cs.qp[j];
       } else {
         const int h = X.half[j], i = j - 4;
-        hr = cs.hb_re[h][i], hi = cs.hb_im[h][i], w = cs.wb[h][i], e = cs.eb[h][i];
+        hr = cs.hb_re[h][i], hi = cs.hb_im[h][i], w = cs.wb[h][i], e = cs.eb[h][i], l = cs.qb[h][i];
       }
       c += cf(hr, hi) * cf(X.rr[j], X.ri[j]);
       w2 += w;
       e2 += e;
+      wq += l;
     }
   }
 
@@ -354,40 +394,43 @@ class HeaderBank {
     double rr[kTerms], ri[kTerms];
     std::uint8_t half[kTerms];
   };
+  struct Acc {
+    V cr, ci, w2, e2;
+  };
   static V splat(float x) { return V{x, x, x, x}; }
   static V select(M m, float a, float b) {
     const M ma = __builtin_bit_cast(M, splat(a)), mb = __builtin_bit_cast(M, splat(b));
     return __builtin_bit_cast(V, (ma & m) | (mb & ~m));
   }
   // Adds data bit i through float term fj.
-  void term(const Group& G, int fj, int i, V& cr, V& ci, V& w2, V& e2) const {
+  void term(const Group& G, int fj, int i, Acc& a) const {
     const M m = G.first[fj];
     const V tr = select(m, fb_re_[0][i], fb_re_[1][i]);
     const V ti = select(m, fb_im_[0][i], fb_im_[1][i]);
-    cr += tr * G.rr[fj] - ti * G.ri[fj];
-    ci += tr * G.ri[fj] + ti * G.rr[fj];
-    w2 += select(m, fb_w_[0][i], fb_w_[1][i]);
-    e2 += select(m, fb_e_[0][i], fb_e_[1][i]);
+    a.cr += tr * G.rr[fj] - ti * G.ri[fj];
+    a.ci += tr * G.ri[fj] + ti * G.rr[fj];
+    a.w2 += select(m, fb_w_[0][i], fb_w_[1][i]);
+    a.e2 += select(m, fb_e_[0][i], fb_e_[1][i]);
   }
-  std::uint8_t decide(const CandidateSums& cs, std::size_t t, float cr, float ci, float w2f, float e2f, double eabs,
+  std::uint8_t decide(const CandidateSums& cs, std::size_t t, const Acc& a, std::size_t l, double eabs, double dq,
                       double sigma2, double t_min, double rho_min) {
     constexpr double kLo = 1.0 - 1e-4, kHi = 1.0 + 1e-4;
-    const double re = static_cast<double>(cr), im = static_cast<double>(ci);
+    const double re = static_cast<double>(a.cr[l]), im = static_cast<double>(a.ci[l]);
     const double mag = std::sqrt(re * re + im * im);
     const double hi = mag + eabs, lo = std::max(0.0, mag - eabs);
-    const double tw = t_min * sigma2 * static_cast<double>(w2f);
-    const double rw = rho_min * static_cast<double>(w2f) * static_cast<double>(e2f);
-    if (hi * hi < tw * kLo || hi * hi < rw * kLo) return 0;
-    if (lo * lo > tw * kHi && lo * lo > rw * kHi) return 1;
+    const double tw = t_min * sigma2 * static_cast<double>(a.w2[l]);
+    const double w2 = static_cast<double>(a.w2[l]), e2 = static_cast<double>(a.e2[l]);
+    const double rw_lo = rho_min * w2 * e2, rw_hi = rho_min * (w2 + dq) * e2;  // sum w^2 / v in [w2, w2 + dq]
+    if (hi * hi < tw * kLo || hi * hi < rw_lo * kLo) return 0;
+    if (lo * lo > tw * kHi && lo * lo > rw_hi * kHi) return 1;
     return exact_pass(cs, t, sigma2, t_min, rho_min);
   }
   std::uint8_t exact_pass(const CandidateSums& cs, std::size_t t, double sigma2, double t_min, double rho_min) {
     ++exact_checks_;
     cf c;
-    double w2, e2;
-    correlate(cs, t, c, w2, e2);
-    const double t_stat = std::norm(c) / (sigma2 * w2);
-    return (t_stat < t_min || std::norm(c) < rho_min * w2 * e2) ? 0 : 1;
+    double w2, e2, wq;
+    correlate(cs, t, c, w2, e2, wq);
+    return detection_passes(std::norm(c), w2, wq, e2, sigma2, t_min, rho_min) ? 1 : 0;
   }
 
   std::size_t cap_ = 0, size_ = 0, slots_ = 0;
@@ -553,13 +596,13 @@ class Decoder {
     out.nbits = nbits;
     const double s = refine(s0, hdr);
     // Interval sums at s, shared by the detection test, both decisions and
-    // the refit; C, sum w^2 and sum |y|^2 accumulate in pattern_sum()'s order.
-    double w2 = 0, e2 = 0;
+    // the refit; C and the sums accumulate in pattern_sum()'s order.
+    double w2 = 0, e2 = 0, wq = 0;
     cf c{};
     for (int q = 0; q < 4; ++q) {
       double u0, u1;
       preamble_us(q, u0, u1);
-      p_[q] = interval_sum(in_, s, u0, u1, &w2, &e2);
+      p_[q] = interval_sum(in_, s, u0, u1, &w2, &e2, &wq);
       c += p_[q];
     }
     for (int i = 0; i < 32; ++i) {
@@ -568,7 +611,7 @@ class Decoder {
         double u0, u1;
         half_us(i, h, u0, u1);
         if (h == sel) {
-          hb_[h][i] = interval_sum(in_, s, u0, u1, &w2, &e2);
+          hb_[h][i] = interval_sum(in_, s, u0, u1, &w2, &e2, &wq);
           c += hb_[h][i];
         } else {
           hb_[h][i] = interval_sum(in_, s, u0, u1);
@@ -576,7 +619,7 @@ class Decoder {
       }
     }
     const double t_stat = std::norm(c) / (sigma2 * w2);
-    const double rho2 = std::norm(c) / (w2 * e2);
+    const double rho2 = std::norm(c) / (wq * e2);
     out.s = s;
     out.t_stat = t_stat;
     out.rho2 = rho2;

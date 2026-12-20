@@ -1,24 +1,22 @@
 const get = (id) => document.getElementById(id);
 const form = get("builder");
 const runButton = get("run");
-const canvas = get("plot");
-const ctx = canvas.getContext("2d");
+const aircraftPlot = get("aircraft-plot");
 const numberFormat = new Intl.NumberFormat();
 let schema;
 let runId;
 let editors = {};
 const source = get("source");
 let pair;
-let pendingSettings;
 let busy = false;
 let selectionId = 0;
 
 function updateRun() {
-  get("settings-file").disabled = get("preset").disabled = busy;
+  get("preset").disabled = busy;
   get("matlab-file").disabled = busy;
   source.disabled = !schema || busy;
   get("import-panel").inert = busy;
-  runButton.disabled = !schema || busy || !!pendingSettings || (source.value === "import" && !pair);
+  runButton.disabled = !schema || busy || (source.value === "import" && !pair);
 }
 
 function applySource() {
@@ -37,47 +35,6 @@ function applySource() {
   applyMode();
   updateRun();
 }
-
-function closeFallback() {
-  pendingSettings = null;
-  get("fallback").hidden = true;
-  updateRun();
-}
-
-function openSettings(data) {
-  closeFallback();
-  if (data.generator === "matlab" && !schema.matlab) {
-    pendingSettings = data;
-    const profile = data.capture_profile && data.capture_profile !== "none";
-    const terrain = data.terrain && !schema.terrain;
-    get("use-cpp").hidden = !!(profile || terrain);
-    get("fallback-note").textContent = profile || terrain
-      ? "This MATLAB setup requires " + (profile ? "a MATLAB capture profile" : "a missing terrain grid") +
-        ". Import the original SigMF pair to preserve those conditions."
-      : "MATLAB is unavailable. C++ can reuse the scenario settings, but the waveform and seeded traffic may differ. Import the original IQ to compare the exact same samples.";
-    get("fallback").hidden = false;
-    get("form-status").textContent = "Choose how to open the MATLAB setup.";
-    updateRun();
-    return;
-  }
-  applySettings(data);
-  get("preset").selectedIndex = -1;
-  get("form-status").textContent = data.readsb && !schema.readsb
-    ? "Settings loaded. The readsb comparison is unavailable." : "Saved settings loaded.";
-}
-
-get("use-cpp").addEventListener("click", () => {
-  // MATLAB seeded traffic is airborne. Avoid adding the C++ ground traffic default.
-  openSettings({...pendingSettings, generator: "cpp", ground: 0, modeac_rate: 0});
-  get("form-status").textContent = "C++ settings loaded. Generated samples may differ from MATLAB.";
-});
-get("use-pair").addEventListener("click", () => {
-  closeFallback();
-  source.value = "import";
-  applySource();
-  get("drop-zone").focus();
-});
-get("cancel-load").addEventListener("click", () => { closeFallback(); applySource(); });
 
 function readsbAvailability(info) {
   const compatible = info && info["core:sample_rate"] === 2400000 &&
@@ -365,15 +322,9 @@ function applyMode() {
   form.elements.seed.max = matlab ? 4294967295 : schema.groups.Traffic.seed[3];
 }
 
-function applySettings(preset) {
-  const generator = preset.generator ?? "cpp";
-  if (!["cpp", "matlab"].includes(generator)) throw new Error("The saved setup uses an unknown IQ generator.");
-  if (generator === "matlab" && !schema.matlab) throw new Error("Start the workbench with --matlab PATH before opening this setup.");
-  if (preset.capture_profile && preset.capture_profile !== "none" && !schema.matlabProfile) {
-    throw new Error("Start the workbench with --capture-profile PATH before opening this setup.");
-  }
-  if (preset.terrain && !schema.terrain) throw new Error("Start with --terrain PATH to reopen this scenario.");
-  form.elements.generator.value = generator;
+function applyPreset() {
+  const preset = schema.presets[get("preset").value];
+  if (!preset) return;
   for (const entries of Object.values(schema.groups)) {
     for (const [key, spec] of Object.entries(entries)) form.elements[key].value = preset[key] ?? spec[1];
   }
@@ -386,12 +337,6 @@ function applySettings(preset) {
   editors.schedule.set(preset.schedule?.length ? preset.schedule : schema.fixture);
   editors.reflectors.set(preset.reflectors ?? [{lat: 40.06, lon: -88.25, alt: 250, loss: 15}]);
   applySource();
-}
-
-function applyPreset() {
-  closeFallback();
-  const preset = schema.presets[get("preset").value];
-  if (preset) applySettings({generator: form.elements.generator.value || "cpp", ...preset});
 }
 
 function config() {
@@ -413,41 +358,10 @@ async function api(path, options = {}) {
   return data;
 }
 
-function waveform() {
-  const pulses = [0, 1, 3.5, 4.5, 8, 9.5, 10, 11.5, 12.5, 13];
-  ctx.clearRect(0, 0, 660, 300);
-  ctx.fillStyle = "#394148";
-  for (let x = 40; x <= 610; x += 38) ctx.fillRect(x, 55, 1, 167);
-  for (let y = 55; y <= 220; y += 33) ctx.fillRect(40, y, 570, 1);
-  ctx.fillStyle = "#ffdb70";
-  ctx.font = "17px system-ui";
-  ctx.fillText("PREAMBLE", 43, 40);
-  ctx.fillText("PAYLOAD (first bits)", 355, 40);
-  ctx.fillStyle = "#b7bfc6";
-  ctx.fillText("0 µs", 40, 256);
-  ctx.fillText("8 µs", 337, 256);
-  ctx.fillText("15 µs", 556, 256);
-  ctx.strokeStyle = "#ffcc00";
-  ctx.lineWidth = 3.5;
-  ctx.beginPath();
-  ctx.moveTo(40, 205);
-  for (const position of pulses) {
-    const x = 40 + position * 38;
-    ctx.lineTo(x, 205);
-    ctx.lineTo(x, 100);
-    ctx.lineTo(x + 19, 100);
-    ctx.lineTo(x + 19, 205);
-  }
-  ctx.lineTo(610, 205);
-  ctx.stroke();
-}
-
 function geometry(points, receiver) {
-  if (!points.length) return;
-  get("plot-title").textContent = "Aircraft around the receiver";
-  get("plot-badge").textContent = "Rendered traffic";
-  get("plot-detail").textContent = "Yellow marks the receiver. Darker blue aircraft markers indicate higher altitude.";
-  canvas.setAttribute("aria-label", "Aircraft positions relative to the receiver");
+  aircraftPlot.hidden = !points.length;
+  if (aircraftPlot.hidden) return;
+  const ctx = get("plot").getContext("2d");
   ctx.clearRect(0, 0, 660, 300);
   const scaleLongitude = Math.cos(receiver[0] * Math.PI / 180);
   const coords = points.map(([lat, lon, alt]) => {
@@ -714,10 +628,7 @@ form.addEventListener("submit", async (event) => {
   get("files").replaceChildren();
   get("notes").textContent = "";
   get("empty").hidden = true;
-  get("plot-title").textContent = "Mode S waveform";
-  get("plot-badge").textContent = "Pulse timing";
-  get("plot-detail").textContent = "Four preamble pulses mark the start of every Mode S reply.";
-  waveform();
+  aircraftPlot.hidden = true;
   try {
     const run = settings ? await api("/api/runs", {
       method: "POST", headers: {"Content-Type": "application/json", "X-IQ-Workbench": "1"},
@@ -767,28 +678,8 @@ get("matlab-file").addEventListener("change", async (event) => {
   }
 });
 
-get("settings-file").addEventListener("change", async (event) => {
-  const file = event.target.files[0];
-  if (!file) return;
-  try {
-    if (!schema || file.size > 1_000_000) throw new Error("Choose a saved settings file under 1 MB.");
-    const data = JSON.parse(await file.text());
-    if (!data || typeof data !== "object" || Array.isArray(data) || "global" in data ||
-        ["schedule", "reflectors"].some((name) => data[name] !== undefined &&
-          (!Array.isArray(data[name]) || data[name].some((row) => !row || typeof row !== "object" || Array.isArray(row))))) {
-      throw new Error("Choose a settings.json file saved by the workbench.");
-    }
-    openSettings(data);
-  } catch (error) {
-    get("form-status").textContent = error.message;
-  } finally {
-    event.target.value = "";
-  }
-});
-
 document.querySelectorAll(".tab").forEach((tab) => tab.addEventListener("click", () => toggleTab(tab.dataset.tab)));
 form.noValidate = true;
-waveform();
 try {
   schema = await api("/api/schema");
   for (const name of Object.keys(schema.presets)) get("preset").append(element("option", name));
@@ -796,7 +687,7 @@ try {
   const matlabOption = source.querySelector('[value="matlab"]');
   matlabOption.disabled = !schema.matlab;
   if (!schema.matlab) matlabOption.textContent = "MATLAB · unavailable";
-  source.addEventListener("change", () => { closeFallback(); applySource(); });
+  source.addEventListener("change", applySource);
   readsbAvailability();
   buildPanels();
   applyPreset();

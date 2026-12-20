@@ -32,9 +32,7 @@ h1 { font-size: clamp(2.05rem, 4vw, 3.1rem); letter-spacing: -.055em; line-heigh
 h2 { font-size: 1.13rem; letter-spacing: -.023em; margin: 0; }
 h3 { font-size: .93rem; margin: 0 0 12px; }
 .heading p, .caption { color: var(--muted); margin: 0; font-size: .91rem; line-height: 1.55; }
-.preset { min-width: min(205px, 100%); max-width: 100%; }
-.open-settings { margin-top: 9px; font-size: .76rem; }
-.open-settings input { font-size: .76rem; padding: 4px; min-height: 0; }
+#preset-control { min-width: min(205px, 100%); max-width: 100%; }
 .layout { display: grid; grid-template-columns: minmax(0, 1.36fr) minmax(0, 1fr); gap: 24px; align-items: start; }
 .card { border: 1px solid var(--line); border-radius: 15px; background: var(--surface); box-shadow: 0 2px 5px #0002; min-width: 0; }
 #generation { padding: 0; border: 0; margin: 0; min-width: 0; }
@@ -46,9 +44,6 @@ h3 { font-size: .93rem; margin: 0 0 12px; }
 #drop-zone span { font-size: .84rem; color: var(--muted); }
 #import-panel .caption { margin-top: 10px; }
 #file-summary.invalid { color: #ffaaa1; }
-#fallback { padding: 15px 24px; background: #3a3224; color: #ffdf9a; font-size: .87rem; line-height: 1.5; }
-#fallback p { margin: 0 0 6px; }
-#fallback button { margin: 4px 5px 0 0; }
 .tabs { display: flex; gap: 22px; flex-wrap: wrap; padding: 0 24px; border-bottom: 1px solid var(--line); }
 .tab { background: transparent; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; padding: 17px 0 14px; color: var(--muted); font-size: .9rem; font-weight: 660; }
 .tab.selected { border-color: var(--accent); color: var(--accent); }

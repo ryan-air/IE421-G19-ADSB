@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <complex>
 #include <cstring>
 #include <map>
 #include <sstream>
@@ -188,6 +189,9 @@ TEST(PortableMath, MatchesLibmClosely) {
     for (double x : {-2.0, -0.1, 0.0, 0.3, 4.0}) EXPECT_NEAR(adsb::pm::atan2(y, x), std::atan2(y, x), 1e-15);
   }
   EXPECT_NEAR(adsb::pm::power_to_db(adsb::pm::db_to_power(-73.25)), -73.25, 1e-12);
+  for (double x = -6; x <= 6; x += 0.0071) EXPECT_NEAR(adsb::pm::erf(x), std::erf(x), 1.5e-7) << x;
+  EXPECT_NEAR(adsb::pm::erf(0.0), 0.0, 1.5e-7);
+  EXPECT_EQ(adsb::pm::erf(-0.3), -adsb::pm::erf(0.3));
 }
 
 // ---------------------------------------------------------------------------
@@ -1552,6 +1556,403 @@ TEST(IqRealism, ConfigValidation) {
   ok.pulse_phase_wander_rad = 0.035;
   ok.tx_offset_tail_share = 0.29;
   ok.modeac_fruit_hz = 9000;
+  EXPECT_TRUE(validate_iq_config(ok, &why)) << why;
+}
+
+// ---------------------------------------------------------------------------
+// Within-pulse shape and diffuse multipath
+// ---------------------------------------------------------------------------
+
+std::complex<double> at_sample(const std::vector<float>& iq, std::size_t i) {
+  return {static_cast<double>(iq[2 * i]), static_cast<double>(iq[2 * i + 1])};
+}
+
+IqConfig shaped(IqConfig c) {
+  c.pulse_edge_sigma_us = 0.1;
+  c.pulse_width_error_us = -0.05;
+  c.pulse_droop_per_us = 0.1;
+  c.pulse_chirp_rad = 0.5;
+  c.pulse_chirp_us = 0.13;
+  return c;
+}
+
+TEST(IqShape, OffByDefaultAndTimeConstantsAloneChangeNothing) {
+  const SynthConfig s = scenario_synth();
+  const SynthOutput traffic = generate(s);
+  const IqConfig base;
+  EXPECT_FALSE(pulse_shape_on(base));
+  IqPath paths[kMaxDiffuseEchoes];
+  IqMessage m;
+  m.link.n_paths = 1;
+  m.link.paths[0].amplitude = 1.0;
+  EXPECT_EQ(diffuse_paths(base, m, paths), 0);
+  const IqPlan p0 = plan_iq(s, traffic, base);
+  const auto a = render_all(p0, base);
+  // Parameters that only shape a model that is off: same bytes, same plan.
+  IqConfig c = base;
+  c.pulse_chirp_us = 0.5;
+  c.diffuse_power_db = -10;
+  c.diffuse_decay_us = 2;
+  c.diffuse_doppler_hz = 100;
+  c.diffuse_min_delay_us = 1;
+  EXPECT_FALSE(pulse_shape_on(c));
+  const IqPlan p1 = plan_iq(s, traffic, c);
+  EXPECT_EQ(p1.total_samples, p0.total_samples);
+  EXPECT_EQ(p1.diffuse_tail_samples, 0);
+  const auto b = render_all(p1, c);
+  ASSERT_EQ(a.size(), b.size());
+  EXPECT_EQ(0, std::memcmp(a.data(), b.data(), a.size() * sizeof(float)));
+  EXPECT_EQ(sigmf_meta(s, base, p0), sigmf_meta(s, c, p1));
+  EXPECT_EQ(sigmf_meta(s, base, p0).find("pulse_shape"), std::string::npos);
+  EXPECT_EQ(sigmf_meta(s, base, p0).find("diffuse_multipath"), std::string::npos);
+  // Each part alone turns the model on.
+  for (auto set : {+[](IqConfig& x) { x.pulse_edge_sigma_us = 0.1; }, +[](IqConfig& x) { x.pulse_width_error_us = 0.01; },
+                   +[](IqConfig& x) { x.pulse_droop_per_us = 0.1; }, +[](IqConfig& x) { x.pulse_chirp_rad = -0.2; },
+                   +[](IqConfig& x) { x.pulse_edge_sigma_sd_us = 0.01; },
+                   +[](IqConfig& x) { x.pulse_width_error_sd_us = 0.01; },
+                   +[](IqConfig& x) { x.pulse_droop_sd_per_us = 0.01; }, +[](IqConfig& x) { x.pulse_chirp_sd_rad = 0.1; }}) {
+    IqConfig on = base;
+    set(on);
+    EXPECT_TRUE(pulse_shape_on(on));
+  }
+}
+
+// The rendered samples are the aperture average of the specified envelope:
+// rectangle [a, b + width] with erf edges, droop and turn-on chirp, summed
+// over the pulses (computed here with libm, independently of the renderer).
+TEST(IqShape, PulsesHaveTheSpecifiedShape) {
+  const double fs = 12e6;
+  SynthConfig syn = one_message_synth();
+  IqConfig cfg = shaped(clean_config(fs));
+  cfg.oversample = 64;
+  const IqPlan plan = plan_iq(syn, traffic_of({transmission(syn, df17(), 0.5, 30000)}), cfg);
+  ASSERT_EQ(plan.messages.size(), 1u);
+  const IqMessage& m = plan.messages[0];
+  ASSERT_EQ(m.link.n_paths, 1);
+  const auto iq = render_all(plan, cfg);
+  std::vector<std::pair<double, double>> pulses = {{0, 0.5}, {1, 1.5}, {3.5, 4}, {4.5, 5}};
+  for (int i = 0; i < m.len * 8; ++i) {
+    const bool one = (m.bytes[i / 8] >> (7 - i % 8)) & 1;
+    const double a = 8.0 + i + (one ? 0.0 : 0.5);
+    if (!pulses.empty() && pulses.back().second == a) pulses.back().second = a + 0.5;
+    else pulses.push_back({a, a + 0.5});
+  }
+  const double sig = 0.1, widen = -0.05, droop = 0.1, chirp = 0.5, tc = 0.13;
+  auto envelope = [&](double t_us) {
+    std::complex<double> e{};
+    for (const auto& [a, b0] : pulses) {
+      const double b = b0 + widen;
+      const double amp = 0.5 * (std::erf((t_us - a) / (std::sqrt(2.0) * sig)) - std::erf((t_us - b) / (std::sqrt(2.0) * sig)));
+      const double since = std::max(t_us - a, 0.0);
+      e += amp * (1 - droop * since) * std::polar(1.0, chirp * std::exp(-since / tc));
+    }
+    return e;
+  };
+  // The span holds the edges out to 5 sigma.
+  EXPECT_LE((static_cast<double>(m.first_sample) + 0.5) / fs, m.arrival_s - 5 * sig * 1e-6);
+  EXPECT_GE((static_cast<double>(m.last_sample) - 0.5) / fs, m.arrival_s + (pulses.back().second + widen + 5 * sig) * 1e-6);
+  const double a0 = m.link.paths[0].amplitude;
+  double worst = 0, peak = 0;
+  for (std::int64_t k = m.first_sample; k <= m.last_sample; ++k) {
+    std::complex<double> want{};
+    const int sub = 256;
+    for (int j = 0; j < sub; ++j) {
+      const double t = (static_cast<double>(k) - 0.5 + (j + 0.5) / sub) / fs - m.arrival_s;
+      want += envelope(t * 1e6);
+    }
+    want *= a0 / sub * std::polar(1.0, m.phase0);
+    const auto i = static_cast<std::size_t>(k);
+    const std::complex<double> got = at_sample(iq, i);
+    worst = std::max(worst, std::abs(got - want));
+    peak = std::max(peak, std::abs(want));
+  }
+  EXPECT_LT(worst, 1e-4 * peak);  // measured 3e-6; a 3-sigma reach gives 4e-4
+  // And it is not the trapezoid: the same message unshaped differs.
+  const IqConfig plain = clean_config(fs);
+  const auto flat = render_all(plan_iq(syn, traffic_of({transmission(syn, df17(), 0.5, 30000)}), plain), plain);
+  double diff = 0;
+  for (std::size_t i = 0; i < std::min(flat.size(), iq.size()); ++i) diff = std::max(diff, std::fabs(static_cast<double>(flat[i] - iq[i])));
+  EXPECT_GT(diff, 0.1 * peak);
+}
+
+TEST(IqShape, EdgesWithoutSigmaKeepTheTrapezoidAndWidthMovesTheTrailingEdge) {
+  const double fs = 12e6;
+  SynthConfig syn = one_message_synth();
+  IqConfig plain = clean_config(fs);
+  IqConfig wide = plain;
+  wide.pulse_width_error_us = 0.2;  // trapezoid edges, every pulse 0.2 us longer
+  const auto txs = traffic_of({transmission(syn, df17(), 0.5, 30000)});
+  const IqPlan pp = plan_iq(syn, txs, plain), pw = plan_iq(syn, txs, wide);
+  const auto a = render_all(pp, plain), b = render_all(pw, wide);
+  const IqMessage& m = pp.messages[0];
+  const double amp = m.link.paths[0].amplitude;
+  // |sample| whose centre is nearest t us after the preamble start.
+  auto at = [&](const std::vector<float>& iq, double t_us) {
+    const auto k = static_cast<std::size_t>(std::llround(m.sample_pos + t_us * 1e-6 * fs));
+    return std::hypot(static_cast<double>(iq[2 * k]), static_cast<double>(iq[2 * k + 1]));
+  };
+  // Preamble pulse 1 spans 0-0.5 us (fall 0.12 us): at 0.58 us it has
+  // ended, widened to 0.7 us it is still on.
+  EXPECT_LT(at(a, 0.58), 0.25 * amp);
+  EXPECT_GT(at(b, 0.58), 0.93 * amp);
+  // Leading edges and pulse middles are unchanged.
+  for (const double t : {0.0, 0.25, 1.0, 1.25, 3.5}) EXPECT_NEAR(at(b, t), at(a, t), 1e-6 * amp) << t;
+}
+
+TEST(IqShape, PerAircraftDrawsHaveTheRequestedSpread) {
+  IqConfig cfg = shaped(IqConfig{});
+  cfg.pulse_edge_sigma_sd_us = 0.02;
+  cfg.pulse_width_error_sd_us = 0.03;
+  cfg.pulse_droop_sd_per_us = 0.05;
+  cfg.pulse_chirp_sd_rad = 0.2;
+  double s[4] = {}, ss[4] = {};
+  const int n = 4000;
+  for (int i = 0; i < n; ++i) {
+    IqMessage m;
+    m.icao = 0x100000u + static_cast<std::uint32_t>(i);
+    m.tx_ns = 1000;
+    const IqPulseShape p = pulse_shape_of(cfg, m);
+    IqMessage later = m;
+    later.tx_ns = 5'000'000'000ULL;  // the same aircraft later: the same shape
+    const IqPulseShape q = pulse_shape_of(cfg, later);
+    ASSERT_EQ(p.edge_sigma_us, q.edge_sigma_us);
+    ASSERT_EQ(p.chirp_rad, q.chirp_rad);
+    ASSERT_GE(p.edge_sigma_us, 0.01);
+    ASSERT_LE(p.edge_sigma_us, cfg.pulse_edge_sigma_us + 4 * cfg.pulse_edge_sigma_sd_us);
+    ASSERT_LE(p.width_error_us, cfg.pulse_width_error_us + 4 * cfg.pulse_width_error_sd_us);
+    EXPECT_EQ(p.chirp_us, cfg.pulse_chirp_us);
+    const double v[4] = {p.edge_sigma_us - 0.1, p.width_error_us + 0.05, p.droop_per_us - 0.1, p.chirp_rad - 0.5};
+    for (int k = 0; k < 4; ++k) {
+      s[k] += v[k];
+      ss[k] += v[k] * v[k];
+    }
+  }
+  const double sd_want[4] = {0.02, 0.03, 0.05, 0.2};
+  for (int k = 0; k < 4; ++k) {
+    const double mean = s[k] / n, sd = std::sqrt(ss[k] / n - mean * mean);
+    EXPECT_NEAR(mean, 0.0, 4 * sd_want[k] / std::sqrt(n)) << k;
+    EXPECT_NEAR(sd, sd_want[k], 0.05 * sd_want[k]) << k;
+  }
+  // Fruit has no identity: every reply draws its own.
+  IqMessage f1, f2;
+  f1.fruit = f2.fruit = true;
+  f1.icao = f2.icao = 0x123456;
+  f1.tx_ns = 1;
+  f2.tx_ns = 2;
+  EXPECT_NE(pulse_shape_of(cfg, f1).chirp_rad, pulse_shape_of(cfg, f2).chirp_rad);
+  // Without spreads every message has the configured shape.
+  const IqConfig fixed = shaped(IqConfig{});
+  IqMessage m;
+  m.icao = 77;
+  const IqPulseShape p = pulse_shape_of(fixed, m);
+  EXPECT_EQ(p.edge_sigma_us, 0.1);
+  EXPECT_EQ(p.width_error_us, -0.05);
+  EXPECT_EQ(p.droop_per_us, 0.1);
+  EXPECT_EQ(p.chirp_rad, 0.5);
+}
+
+TEST(IqShape, DiffuseCopiesHaveTheRequestedDelaysPowerAndDoppler) {
+  IqConfig cfg;
+  cfg.diffuse_echoes = 12;
+  cfg.diffuse_power_db = -15;
+  cfg.diffuse_decay_us = 4;
+  cfg.diffuse_min_delay_us = 0.5;
+  cfg.diffuse_doppler_hz = 600;
+  IqPath paths[kMaxDiffuseEchoes];
+  double power = 0, delay = 0, dop = 0, dop2 = 0, max_delay = 0, min_delay = 1, max_dop = 0;
+  const int n = 3000;
+  for (int i = 0; i < n; ++i) {
+    IqMessage m;
+    m.icao = 0xABC000u + static_cast<std::uint32_t>(i % 7);
+    m.tx_ns = 1'000'000ULL * static_cast<std::uint64_t>(i);
+    m.link.n_paths = 1;
+    m.link.paths[0] = {0.0, 0.5, 0.0, 1000.0};
+    ASSERT_EQ(diffuse_paths(cfg, m, paths), 12);
+    IqPath again[kMaxDiffuseEchoes];
+    ASSERT_EQ(diffuse_paths(cfg, m, again), 12);
+    for (int k = 0; k < 12; ++k) {
+      ASSERT_EQ(paths[k].delay_s, again[k].delay_s);  // deterministic per message
+      power += paths[k].amplitude * paths[k].amplitude / (0.5 * 0.5);
+      delay += paths[k].delay_s * 1e6;
+      max_delay = std::max(max_delay, paths[k].delay_s * 1e6);
+      min_delay = std::min(min_delay, paths[k].delay_s * 1e6);
+      const double d = paths[k].freq_hz - 1000.0;
+      dop += d;
+      dop2 += d * d;
+      max_dop = std::max(max_dop, std::fabs(d));
+    }
+  }
+  const double copies = 12.0 * n;
+  EXPECT_NEAR(adsb::pm::power_to_db(power / n), -15.0, 0.15);  // total per message
+  // Mean of an exponential of mean 4 cut at 5 means, plus the minimum.
+  const double cut = 1 - std::exp(-5.0);
+  const double mean_exp = 4.0 * (1 - 6 * std::exp(-5.0)) / cut;
+  EXPECT_NEAR(delay / copies, 0.5 + mean_exp, 0.05);
+  EXPECT_GE(min_delay, 0.5);
+  EXPECT_LE(max_delay, 0.5 + 20.0 + 1e-9);
+  EXPECT_GT(max_delay, 15.0);
+  EXPECT_NEAR(dop / copies, 0.0, 10.0);
+  EXPECT_NEAR(std::sqrt(dop2 / copies), 600.0 / std::sqrt(3.0), 5.0);  // uniform in +-600
+  EXPECT_LE(max_dop, 600.0);
+  // Another message of the same aircraft draws other copies.
+  IqMessage a, b;
+  a.icao = b.icao = 1;
+  a.tx_ns = 1;
+  b.tx_ns = 2;
+  a.link.n_paths = b.link.n_paths = 1;
+  a.link.paths[0] = b.link.paths[0] = {0.0, 1.0, 0.0, 0.0};
+  IqPath pa[kMaxDiffuseEchoes], pb[kMaxDiffuseEchoes];
+  diffuse_paths(cfg, a, pa);
+  diffuse_paths(cfg, b, pb);
+  EXPECT_NE(pa[0].delay_s, pb[0].delay_s);
+}
+
+TEST(IqShape, DiffuseTailIsRenderedAfterTheSpanAndLeavesCollisionsAlone) {
+  const double fs = 2.4e6;
+  SynthConfig syn;
+  syn.duration_s = 0.01;
+  IqConfig plain = clean_config(fs);
+  IqConfig cfg = plain;
+  cfg.diffuse_echoes = 16;
+  cfg.diffuse_power_db = -10;
+  cfg.diffuse_decay_us = 3;
+  // Two replies 150 us apart: their own spans do not overlap, their tails would.
+  const auto txs = traffic_of({transmission(syn, df17(), 0.5, 30000, 0.0002),
+                               transmission(syn, df17(), 0.5, 30000, 0.0002 + 150e-6)});
+  const IqPlan pp = plan_iq(syn, txs, plain), pd = plan_iq(syn, txs, cfg);
+  ASSERT_EQ(pd.messages.size(), 2u);
+  EXPECT_EQ(pd.stats.collided, 0u);
+  EXPECT_EQ(pd.messages[0].last_sample, pp.messages[0].last_sample);
+  EXPECT_EQ(pd.diffuse_tail_samples, static_cast<std::int64_t>(std::ceil(15e-6 * fs * 1.001)) + 2);
+  EXPECT_GE(pd.total_samples, static_cast<std::uint64_t>(pd.messages[1].last_sample + pd.diffuse_tail_samples) + 1);
+  const auto a = render_all(pp, plain), d = render_all(pd, cfg);
+  const IqMessage& m = pd.messages[0];
+  // Before the reply: silence either way. Just after its span (before the
+  // next one): only the diffuse copies.
+  double before = 0, after = 0;
+  for (std::int64_t k = m.first_sample - 20; k < m.first_sample; ++k) before += std::norm(at_sample(d, static_cast<std::size_t>(k)));
+  for (std::int64_t k = m.last_sample + 1; k <= m.last_sample + 12; ++k) {
+    const auto i = static_cast<std::size_t>(k);
+    after += std::norm(at_sample(d, i));
+    EXPECT_EQ(a[2 * i], 0.0f);
+  }
+  const double amp = m.link.paths[0].amplitude;
+  EXPECT_EQ(before, 0.0);
+  EXPECT_GT(after / 12, 1e-4 * amp * amp);
+  // Inside the span the copies add about their power.
+  double direct = 0, extra = 0;
+  for (std::int64_t k = m.first_sample; k <= m.last_sample; ++k) {
+    const auto i = static_cast<std::size_t>(k);
+    const std::complex<double> x = at_sample(a, i), y = at_sample(d, i);
+    direct += std::norm(x);
+    extra += std::norm(y - x);
+  }
+  EXPECT_GT(extra / direct, 0.01);
+  EXPECT_LT(extra / direct, 0.5);
+}
+
+TEST(IqShape, DiffuseTailCrossesChunksAndTheEndOfTheRecording) {
+  const double fs = 2.4e6;
+  SynthConfig syn;
+  syn.duration_s = 0.03;
+  IqConfig cfg = clean_config(fs);
+  cfg.diffuse_echoes = 16;
+  cfg.diffuse_power_db = -10;
+  cfg.diffuse_decay_us = 3;
+  // One reply ending a few samples before the second chunk starts, one at
+  // the very end of the recording.
+  const IqPlan solo = plan_iq(syn, traffic_of({transmission(syn, df17(), 0.5, 30000, 0.0002)}), cfg);
+  const double delay = solo.messages[0].arrival_s - 0.0002;
+  const double span = static_cast<double>(solo.messages[0].last_sample - solo.messages[0].first_sample) / fs;
+  const double boundary = static_cast<double>(kIqChunkSamples) / fs;
+  const double last_tx = 0.03 - 121e-6 - delay;  // ends right at the end
+  const IqPlan plan = plan_iq(syn,
+                              traffic_of({transmission(syn, df17(), 0.5, 30000, boundary - span - 4 / fs - delay),
+                                          transmission(syn, df17(), 0.5, 30000, last_tx)}),
+                              cfg);
+  ASSERT_EQ(plan.messages.size(), 2u);
+  const IqMessage& m = plan.messages[0];
+  const auto chunk = static_cast<std::int64_t>(kIqChunkSamples);
+  ASSERT_LT(m.last_sample, chunk);
+  ASSERT_GT(m.last_sample + plan.diffuse_tail_samples, chunk + 12);
+  const auto iq = render_all(plan, cfg);
+  const double amp = m.link.paths[0].amplitude;
+  double after = 0;
+  for (std::int64_t k = chunk; k < chunk + 12; ++k) after += std::norm(at_sample(iq, static_cast<std::size_t>(k)));
+  EXPECT_GT(after / 12, 1e-4 * amp * amp);  // the next chunk renders the tail
+  // The recording holds the last reply's tail.
+  const IqMessage& z = plan.messages[1];
+  ASSERT_GT(z.last_sample + plan.diffuse_tail_samples, static_cast<std::int64_t>(0.03 * fs));
+  EXPECT_GE(plan.total_samples, static_cast<std::uint64_t>(z.last_sample + plan.diffuse_tail_samples) + 1);
+}
+
+TEST(IqShape, ShapeAndDiffuseAreDeterministicAndIndependentOfChunking) {
+  const SynthConfig s = scenario_synth();
+  const SynthOutput traffic = generate(s);
+  IqConfig cfg = shaped(IqConfig{});
+  cfg.pulse_edge_sigma_sd_us = 0.02;
+  cfg.pulse_chirp_sd_rad = 0.2;
+  cfg.pulse_amp_jitter = 0.06;
+  cfg.pulse_phase_jitter_rad = 0.06;
+  cfg.diffuse_echoes = 8;
+  cfg.diffuse_power_db = -15;
+  cfg.modeac_fruit_hz = 2000;
+  const IqPlan plan = plan_iq(s, traffic, cfg);
+  const auto forward = render_all(plan, cfg);
+  std::vector<float> backward(forward.size());
+  std::vector<float> chunk(2 * kIqChunkSamples);
+  const std::uint64_t chunks = (plan.total_samples + kIqChunkSamples - 1) / kIqChunkSamples;
+  ASSERT_GT(chunks, 2u);
+  for (std::uint64_t c = chunks; c-- > 0;) {
+    const std::size_t n = render_iq_chunk(plan, cfg, c, chunk.data());
+    std::memcpy(backward.data() + 2 * c * kIqChunkSamples, chunk.data(), 2 * n * sizeof(float));
+  }
+  EXPECT_EQ(0, std::memcmp(forward.data(), backward.data(), forward.size() * sizeof(float)));
+  const auto again = render_all(plan_iq(s, traffic, cfg), cfg);
+  EXPECT_EQ(0, std::memcmp(forward.data(), again.data(), forward.size() * sizeof(float)));
+  const std::string meta = sigmf_meta(s, cfg, plan);
+  EXPECT_NE(meta.find("\"pulse_shape\": {\"edge_sigma_us\": 0.1000"), std::string::npos);
+  EXPECT_NE(meta.find("\"diffuse_multipath\": {\"echoes\": 8"), std::string::npos);
+  // The truth is the same as without the models (only the samples change).
+  IqConfig plain = cfg;
+  plain = IqConfig{};
+  plain.pulse_amp_jitter = 0.06;
+  plain.pulse_phase_jitter_rad = 0.06;
+  plain.modeac_fruit_hz = 2000;
+  const IqPlan p0 = plan_iq(s, traffic, plain);
+  ASSERT_EQ(p0.messages.size(), plan.messages.size());
+  for (std::size_t i = 0; i < p0.messages.size(); ++i) {
+    EXPECT_EQ(p0.messages[i].sample_pos, plan.messages[i].sample_pos);
+    EXPECT_EQ(p0.messages[i].snr_db, plan.messages[i].snr_db);
+  }
+}
+
+TEST(IqShape, ConfigValidation) {
+  std::string why;
+  auto bad = [&](auto mutate) {
+    IqConfig c;
+    mutate(c);
+    return !validate_iq_config(c, &why) && !why.empty();
+  };
+  EXPECT_TRUE(bad([](IqConfig& c) { c.pulse_edge_sigma_us = -0.01; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.pulse_edge_sigma_us = 0.31; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.pulse_width_error_us = 0.25; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.pulse_droop_per_us = 0.6; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.pulse_chirp_rad = 4; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.pulse_chirp_us = 0; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.pulse_edge_sigma_sd_us = 0.06; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.pulse_width_error_sd_us = -0.01; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.pulse_droop_sd_per_us = 0.3; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.pulse_chirp_sd_rad = 1.5; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.diffuse_echoes = -1; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.diffuse_echoes = kMaxDiffuseEchoes + 1; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.diffuse_power_db = 1; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.diffuse_decay_us = 0; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.diffuse_min_delay_us = -1; }));
+  EXPECT_TRUE(bad([](IqConfig& c) { c.diffuse_doppler_hz = std::nan(""); }));
+  IqConfig ok = shaped(IqConfig{});
+  ok.pulse_edge_sigma_us = 0.13;
+  ok.diffuse_echoes = kMaxDiffuseEchoes;
   EXPECT_TRUE(validate_iq_config(ok, &why)) << why;
 }
 

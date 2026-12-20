@@ -81,6 +81,11 @@ namespace {
                "                        (rad), and a phase random walk across the reply (rad per sqrt(us)) on\n"
                "                        SHARE of the aircraft (default 1); default off; real captures:\n"
                "                        0.06,0.06,0.07,0.25\n"
+               "  --pulse-shape SIGMA,WIDTH,DROOP,CHIRP[,CHIRP_US]  within-pulse shape: Gaussian edges of sd\n"
+               "                        SIGMA us, pulses WIDTH us longer, amplitude droop per us, phase\n"
+               "                        step CHIRP rad at turn-on decaying with CHIRP_US (default 0.13);\n"
+               "                        default off; Pluto+ captures: 0.13,-0.05,0.10,0.48,0.13\n"
+               "  --pulse-shape-spread SIGMA,WIDTH,DROOP,CHIRP  per-aircraft sd of each (default 0)\n"
                "  --tx-power MIN,MAX    dBm (default 51,57: 125-500 W)\n"
                "  --tx-antenna MOUNT   omni | bottom | top (default omni)\n"
                "  --tx-shadow DB       opposite-hemisphere loss for bottom or top (default 15)\n"
@@ -92,6 +97,10 @@ namespace {
                "  --terrain FILE       local WGS-84 Esri ASCII elevation grid (metres MSL)\n"
                "  --ground-reflection G two-ray |Gamma| (default 0.3; 0 = off)\n"
                "  --reflector LAT,LON,ALT_M,LOSS_DB   fixed reflector (repeatable, up to 6)\n"
+               "  --diffuse-multipath POWER_DB,DECAY_US[,DOPPLER_HZ[,ECHOES[,MIN_DELAY_US]]]  weak delayed copies\n"
+               "                        of every message (dense urban scattering): total power relative to the\n"
+               "                        direct path, exponential delays, Doppler spread (default 800), copies\n"
+               "                        per message (default 12); default off; real captures: -15,6.5\n"
                "  --min-snr DB          skip messages below this SNR (default -15)\n"
                "  --tail S              noise-only seconds after the traffic (default 0)\n"
                "Mode A/C (off by default; replies to simulated rotating SSR radars):\n"
@@ -367,6 +376,38 @@ int main(int argc, char** argv) {
       cfg.pulse_phase_jitter_rad = parts[1];
       if (parts.size() >= 3) cfg.pulse_phase_wander_rad = parts[2];
       if (parts.size() == 4) cfg.pulse_wander_share = parts[3];
+    } else if (a == "--pulse-shape") {
+      const std::string v = val();
+      const auto commas = static_cast<std::size_t>(std::count(v.begin(), v.end(), ','));
+      const auto parts = nums(v, "--pulse-shape", std::clamp<std::size_t>(commas + 1, 4, 5));
+      cfg.pulse_edge_sigma_us = parts[0];
+      cfg.pulse_width_error_us = parts[1];
+      cfg.pulse_droop_per_us = parts[2];
+      cfg.pulse_chirp_rad = parts[3];
+      if (parts.size() == 5) cfg.pulse_chirp_us = parts[4];
+    } else if (a == "--pulse-shape-spread") {
+      const auto parts = nums(val(), "--pulse-shape-spread", 4);
+      cfg.pulse_edge_sigma_sd_us = parts[0];
+      cfg.pulse_width_error_sd_us = parts[1];
+      cfg.pulse_droop_sd_per_us = parts[2];
+      cfg.pulse_chirp_sd_rad = parts[3];
+    } else if (a == "--diffuse-multipath") {
+      const std::string v = val();
+      const auto commas = static_cast<std::size_t>(std::count(v.begin(), v.end(), ','));
+      const auto parts = nums(v, "--diffuse-multipath", std::clamp<std::size_t>(commas + 1, 2, 5));
+      cfg.diffuse_power_db = parts[0];
+      cfg.diffuse_decay_us = parts[1];
+      if (parts.size() >= 3) cfg.diffuse_doppler_hz = parts[2];
+      cfg.diffuse_echoes = 12;
+      if (parts.size() >= 4) {
+        if (parts[3] != std::floor(parts[3]) || parts[3] < 1 || parts[3] > adsb::sim::kMaxDiffuseEchoes) {
+          std::fprintf(stderr, "adsb-iqsynth: --diffuse-multipath: ECHOES must be an integer in [1, %d]\n",
+                       adsb::sim::kMaxDiffuseEchoes);
+          return 1;
+        }
+        cfg.diffuse_echoes = static_cast<int>(parts[3]);
+      }
+      if (parts.size() == 5) cfg.diffuse_min_delay_us = parts[4];
     }
     else if (a == "--tx-power") {
       const auto v = nums(val(), "--tx-power", 2);

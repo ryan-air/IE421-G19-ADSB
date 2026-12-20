@@ -138,6 +138,29 @@ struct IqConfig {
   double pulse_phase_jitter_rad = 0.0;
   double pulse_phase_wander_rad = 0.0;
   double pulse_wander_share = 1.0;
+  // Within-pulse shape (off while pulse_edge_sigma_us, pulse_width_error_us,
+  // pulse_droop_per_us, pulse_chirp_rad and the four spreads are all 0; then
+  // the pulses are the trapezoids above, byte for byte). A pulse [a, b] (a
+  // merged 1 us Mode S pulse counts as one) becomes
+  //   E(t) (1 - droop (t - a)) exp(j chirp exp(-(t - a) / chirp_us))
+  // where E is the rectangle [a, b + width_error] with Gaussian edges of sd
+  // edge_sigma (an erf step: the transmitter's edges and the receiver's
+  // filter together; trapezoid edges with rise_us/fall_us when edge_sigma is
+  // 0), droop the amplitude lost per us since the leading edge and chirp the
+  // phase step at turn-on, decaying with chirp_us. Per aircraft (per reply
+  // for fruit) each of edge_sigma, width_error, droop and chirp is drawn
+  // around its value with the sd below (edge_sigma floored at 0.01 us).
+  // Same on every path. Measured on strong isolated DF17s of three Pluto+
+  // captures (core/README, "Synthetic IQ"): 0.13, -0.05, 0.10, 0.48, 0.13.
+  double pulse_edge_sigma_us = 0.0;
+  double pulse_width_error_us = 0.0;
+  double pulse_droop_per_us = 0.0;
+  double pulse_chirp_rad = 0.0;
+  double pulse_chirp_us = 0.13;
+  double pulse_edge_sigma_sd_us = 0.0;
+  double pulse_width_error_sd_us = 0.0;
+  double pulse_droop_sd_per_us = 0.0;
+  double pulse_chirp_sd_rad = 0.0;
 
   // Channel.
   bool doppler = true;
@@ -147,6 +170,23 @@ struct IqConfig {
   double ground_reflection = 0.3;  // |Gamma| of the two-ray ground bounce; 0 = off
   std::vector<Reflector> reflectors;
   std::optional<TerrainGrid> terrain;
+  // Diffuse multipath (off when diffuse_echoes is 0): every rendered message
+  // also arrives as diffuse_echoes weak copies of its direct path (scattering
+  // from many buildings), each delayed by diffuse_min_delay_us plus an
+  // exponential delay of mean diffuse_decay_us (cut at 5 means), with a
+  // complex Gaussian gain (total mean power diffuse_power_db relative to the
+  // direct path) and a frequency offset uniform in +-diffuse_doppler_hz from
+  // it (scatterers in other directions see other Doppler). Drawn per message
+  // from a stream of its own, so the copies differ from reply to reply as
+  // the aircraft moves. Not part of a message's span for collision flags.
+  // Calibrated so that the power after the last pulse and the interference
+  // cancellation residual of strong replies match the real captures
+  // (core/README, "Synthetic IQ"): -15 dB, 6.5 us, 12 copies.
+  int diffuse_echoes = 0;
+  double diffuse_power_db = -15.0;
+  double diffuse_decay_us = 6.5;
+  double diffuse_min_delay_us = 0.0;
+  double diffuse_doppler_hz = 800.0;
 
   // Noise-only seconds after the traffic ends (readsb drops about the last
   // second of an input file, so scoring runs add a tail).
@@ -306,7 +346,8 @@ struct IqPlan {
   std::uint64_t total_samples = 0;
   double noise_dbm = 0.0;                // thermal noise over the sample bandwidth
   double noise_sigma = 0.0;              // per component, relative to full scale
-  std::int64_t max_span_samples = 0;     // longest message span (for chunk lookups)
+  std::int64_t max_span_samples = 0;     // longest rendered span, diffuse tail included (for chunk lookups)
+  std::int64_t diffuse_tail_samples = 0; // rendered after last_sample for the diffuse copies (IqConfig::diffuse_*)
   IqPlanStats stats;
 };
 
@@ -317,6 +358,26 @@ struct IqPlan {
 // every message (propagation delay and echoes included) ends inside it.
 [[nodiscard]] IqPlan plan_iq(const SynthConfig& synth, const SynthOutput& traffic, const IqConfig& cfg,
                              std::span<const IqTransmitter> fixed_transmitters = {});
+
+// Within-pulse shape of one message (IqConfig::pulse_edge_sigma_us etc.),
+// after the per-aircraft draws. pulse_shape_on() says whether the shape
+// model is on at all; when it is off the trapezoid pulses are rendered.
+struct IqPulseShape {
+  double edge_sigma_us = 0.0;      // 0 = trapezoid edges (rise_us / fall_us)
+  double width_error_us = 0.0;
+  double droop_per_us = 0.0;
+  double chirp_rad = 0.0;
+  double chirp_us = 0.13;
+};
+[[nodiscard]] bool pulse_shape_on(const IqConfig& cfg) noexcept;
+[[nodiscard]] IqPulseShape pulse_shape_of(const IqConfig& cfg, const IqMessage& m);
+
+// Diffuse copies of a message (IqConfig::diffuse_*): writes
+// cfg.diffuse_echoes paths into out (delay after the direct arrival,
+// amplitude relative to full scale, phase relative to the direct path,
+// baseband frequency) and returns their number (0 when off).
+int diffuse_paths(const IqConfig& cfg, const IqMessage& m, IqPath* out);
+inline constexpr int kMaxDiffuseEchoes = 64;
 
 // Rendering works on fixed chunks so the noise (seeded per chunk) and thus
 // the output do not depend on how the caller splits the work.

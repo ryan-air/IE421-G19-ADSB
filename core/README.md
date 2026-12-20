@@ -231,7 +231,7 @@ python3 scripts/iq-score.py /tmp/scene.sigmf-meta /tmp/scene.beast
 
 The default scene is cleaner than a real receiver in ways that flatter some
 methods (interference cancellation cancelled ~17 dB of a synthetic reply but
-~13 dB of a strong real one). Four options, all off by default (default output
+~13 dB of a strong real one). Six options, all off by default (default output
 and the pinned hashes are unchanged; each draws from random streams of its own,
 so turning one on does not move any other draw), close the measured gaps:
 
@@ -241,6 +241,8 @@ so turning one on does not move any other draw), close the measured gaps:
 | `--tx-offset-tail SHARE,MIN,MAX` | SHARE of the aircraft transmit at an offset uniform in [MIN, MAX] Hz instead of the Gaussian one (use with `--tx-offset-sd 13.5e3`) | 0.29, 33e3, 224e3 (see "Who is in the tail") |
 | `--modeac-fruit HZ[,LO,HI[,SLOPE]]` | Mode A/C replies from aircraft outside the traffic: Poisson times, random squawk or altitude, SNR density ∝ 10^(−SLOPE·dB/10) over [LO, HI] dB (SLOPE 1 = emitters spread evenly over the area, N(>P) ∝ 1/P; 0 = uniform in dB), one path | see the table below |
 | `--modes-fruit HZ[,LO,HI[,SLOPE]]` | The same for Mode S replies of aircraft outside the traffic: DF0 35%, DF11 35%, DF4 15%, DF17 15%, random addresses and content, right parity. Keep HI below the decode threshold (~6 dB): aircraft a decoder can follow belong in the traffic | |
+| `--pulse-shape SIGMA,WIDTH,DROOP,CHIRP[,CHIRP_US]` (+ `--pulse-shape-spread SIGMA,WIDTH,DROOP,CHIRP`) | Within-pulse shape instead of the trapezoid: each pulse is a rectangle [a, b + WIDTH] µs with Gaussian edges of sd SIGMA (erf), amplitude droop 1 − DROOP·(t − a) per µs, and a phase step CHIRP·e^(−(t − a)/CHIRP_US) rad at turn-on. With the spread, each aircraft (each fruit reply) draws its own values around these. Same on every path | 0.13, −0.05, 0.10, 0.48, 0.13 (see below) |
+| `--diffuse-multipath POWER_DB,DECAY_US[,DOPPLER_HZ[,ECHOES[,MIN_DELAY_US]]]` | Every message also arrives as ECHOES (default 12) weak copies of its direct path: delays MIN_DELAY_US + exponential of mean DECAY_US (cut at 5 means), complex Gaussian gains of total power POWER_DB relative to the direct path, frequency offsets uniform in ±DOPPLER_HZ (default 800); drawn per message. The copies are rendered after the message's span (`diffuse_tail_samples`) but do not count as collisions | −15, 6.5 (calibrated, see below) |
 
 Fruit is annotated (`adsb:fruit: true`; Mode A/C fruit has `adsb:icao` 000000)
 and counted in the `adsb:mode_ac_fruit` / `adsb:mode_s_fruit` blocks. Each
@@ -267,10 +269,8 @@ the same fit returns what was set (0.06, 0.06, 0.035 → 0.061, 0.063, 0.034
 when every aircraft wanders) and ~0.005 without jitter. What the fit cannot
 remove is the within-pulse mismatch of an ideal rectangular pulse: the
 residual is −13.4 dB of the model on real replies and −27 to −30 dB on
-synthetic ones at the same SNR (−34 dB at higher SNR). That is the receiver's
-pulse shape (filtering, edges), which a cancellation can learn (the
-interference-cancellation prototype's FIR fit plateaued near 20 dB), while per-pulse jitter of 0.06 + 0.06 rad limits it to
-about −21 dB.
+synthetic ones at the same SNR (−34 dB at higher SNR). Only part of that is
+the pulse shape: most of it is diffuse multipath (next paragraphs).
 
 **Calibration summary** (`iq-calib.py`, 30 s each, 2.4 MS/s; real = Nov 30
 capture, `rx2_20261130_192146.sc16`; synthetic = 150 aircraft around the same
@@ -319,6 +319,95 @@ the decoded SNR distribution (which aircraft are heard how well, and so the
 decoded frame rate), and the receiver's pulse shape. The fruit rates above
 were tuned without the mix; with it, preambles and occupancy overshoot (lower
 `--modes-fruit` when using both).
+
+**Pulse shape and diffuse multipath.** `iq-calib.py` (on by default with the
+pulse fit; `--shape` adds the shape fit, ~1 min) splits the −13 dB mismatch.
+On the same strong isolated DF17s, relative to the pulse peak power:
+
+| Nov 30, first 30 s (46 frames, 16 aircraft) | Real | Synthetic, jitter only | + `--pulse-shape 0.13,-0.05,0.10,0.48,0.13 --diffuse-multipath -15,6.5` |
+|---|---|---|---|
+| Pulse fit residual, ideal rectangles | −13.3 dB | −26.3 | −14.5 |
+| Residual after a 5-tap filter + per-pulse gains (what cancellation can reach) | −17.0 | −28.0 | −20.0 |
+| The same, filter only (no per-pulse gains) | −15.7 | −18.5 | −16.4 |
+| Residual inside the frame / pulse peak | −20.9 | −32.3 | −24.0 |
+| Power 0–12 µs / 12–50 µs after the last pulse | −26.3 / −33.0 | −34.9 / – | −24.7 / −33.1 |
+| Background before the frame (noise) | −34 | −34 | −34 |
+| `adsb-sic` cancellation p50, all donors / DF17 30–35 dB / DF17 ≥ 35 dB | 9.0 / 14.9 / 16.1 dB | 15.0 / 19.8 / 20.9 | 12.7 / 15.2 / 16.4 |
+| `adsb-demod` frames (pass 1 of `adsb-sic`, 30 s) | | 19,596 | 19,086 (−2.6%) |
+
+Synthetic = 150 aircraft, 30 s, the "after" options of the summary below without fruit (scratch
+scripts, not committed). What the measurements show (hypothesis for the
+mechanism, evidence for the numbers):
+
+* **The residual is signal-proportional and fills the frame.** After a 5-tap
+  filter and a free gain per pulse it stays near −21 dB of the peak, far above
+  the noise (−34 dB) and nearly the same for the weaker and the stronger half
+  of the frames (−19.6 / −21.2 dB), and it is the same inside pulses and in
+  the gaps between them (where an ideal pulse has nothing). The Dec 14 captures agree (rx1 −20.8, rx2 −21.3 dB in frame).
+* **It does not stop when the frame stops.** After the last pulse the power
+  falls by ~0.9 dB/µs over ~15–20 µs (Nov 30: −19.8, −25.1, −27.5, −30.2,
+  −34.1 dB at 1, 4, 8, 12, 20 µs) before it reaches the noise: an exponential
+  power-delay profile. The pulse shape cannot do that; a filter of the
+  receiver would be the same for every reply, but a 33-tap filter fitted to
+  one frame removes only 2.4 dB more than 5 taps, and one frame's filter
+  applied to another frame of the same aircraft makes the residual worse.
+  So the copies change from reply to reply: scattering from many buildings
+  around a downtown Chicago antenna, with Doppler between scatterers
+  (diffuse multipath; my reading, not proven: an antenna with a clear view
+  would show whether the tail goes away).
+* **The mean pulse shape is the same on all three captures.** One shape for
+  all frames, fitted with free per-pulse gains (erf edges, width error,
+  droop, turn-on phase step): Nov 30 σ 0.15 µs, width −0.057 µs, droop
+  0.11/µs, chirp 0.40–0.44 rad decaying in 0.10–0.12 µs; Dec 14 rx1 0.125,
+  −0.040, 0.071, 0.48, 0.15; rx2 0.116, −0.060, 0.118, 0.52, 0.14. It takes
+  the box residual from −13.4 to −16.4 dB (rx1 −13.8 → −15.6, rx2 −14.3 →
+  −16.4): worth ~3 dB, the rest is the multipath. The defaults (0.13, −0.05,
+  0.10, 0.48, 0.13) are round values of the three. Per aircraft the shape
+  varies (sd ≤ 0.03 µs width, ≤ 0.12/µs droop, ≤ 0.33 rad chirp: upper
+  bounds, they include fit noise), but a per-aircraft fit improves the
+  residual by only 0.6 dB, so `--pulse-shape-spread` is off in the
+  calibration. Part of the shape is the receiver's filter (ringing sidelobes
+  of ~5% in a free-form fit), which the generator does not model separately.
+* **Calibration.** The diffuse power and delay were set so that the tail
+  after the frame and the cancellation of strong replies match: −18 dB /
+  4.7 µs (first guess from the tail) cancelled 16.3 / 17.4 dB at DF17 30–35 /
+  ≥ 35 dB; −15 dB / 4.7 µs 15.3 / 16.5 but the tail fell off too fast beyond
+  5 µs; −15 dB / 6.5 µs matches both (15.2 / 16.4 vs real 14.9 / 16.1; tail
+  −33.1 vs −33.0); −13 dB / 6.5 µs overshoots (14.4 / 15.5). A short cluster
+  of copies (half of them with 0.5 µs mean delay) made the match worse and
+  was dropped; a larger Doppler spread (3 kHz) changed the cancellation by 0.2 dB.
+* **What is still different.** The residual inside the frame stays ~3 dB
+  below the real one (−24 vs −21 dB) with any setting that keeps the tail
+  and the strong-reply cancellation right, and weak donors still cancel
+  better than real ones (all-donor p50 12.7 vs 9.0 dB: real weak replies
+  also carry fruit and overlaps the scene lacks). The multipath costs the
+  synthetic demodulator 2.6% of its frames. Rendering 12 copies per message
+  makes the generator ~9× slower (150 aircraft × 30 s: 45 s instead of 5 s
+  on 3 threads).
+
+`iq-calib.py` prints these quantities as the `channel:` (background, residual
+after filter + gains, weaker / stronger half, power by µs after the last
+pulse, exponential fit over the background) and `shape:` rows. The
+exponential fit over 1–12 µs (Nov 30: −17 dB, 3.2 µs) is steeper than the
+rendered model's decay, because the first microseconds also hold the end of
+the last pulse and the shortest copies: compare the tail rows of a real and
+a synthetic file side by side rather than entering the fit directly.
+Side by side (`--seconds 30 --shape`; the selection differs from the table
+above, which came from a scratch script with stricter frame selection): Nov
+30 vs the calibrated scene, residual after filter + gains −16.6 / −19.9 dB,
+residual over peak −19.6 / −23.8 (weaker half) and −21.2 / −23.8 (stronger
+half), power 8–9 / 12–13 / 20–21 µs after the last pulse −27.5 / −27.3,
+−30.2 / −29.3, −34.1 / −32.5 dB (background −32.2 / −34.0), exponential fit
+−17.0 dB, 3.2 µs / −15.8 dB, 4.1 µs. On the calibrated scene the shape fit
+returns droop 0.106 (set 0.10) and chirp 0.47 rad (set 0.48), but σ 0.157
+(set 0.13), width −0.020 (set −0.05) and chirp decay 0.18 µs (set 0.13): the
+diffuse copies blur the edges in the fit. The scene's fitted values (0.157,
+−0.020) are close to the real fit (0.15, −0.057), so the set values reproduce
+what the fit sees, and the real fits above probably overstate the transmitted
+edge width slightly. Without the models the
+same scene (jitter only) gives −23.0 dB pulse residual with −19.8 / −32.6 dB
+in the weaker / stronger half: some of its ≥ 28 dB frames carry an undecoded
+overlap.
 
 **Traffic mix** (`--traffic-mix real` in `adsb-synth` and `adsb-iqsynth`;
 `--mix NAME=VALUE` changes one rate; off by default, and then nothing is drawn
@@ -375,7 +464,7 @@ python3 scripts/iq-calib.py REAL.sc16@sc16q11 /tmp/scene.sigmf-data --seconds 30
 build/release/tools/adsb-iqsynth -o /tmp/mix --traffic-mix real --mix df0=8
 ```
 
-Open model extensions include aircraft attitude, antenna diversity, measured patterns by airframe, terrain reflections, intra-message frequency chirp, and the RTL-SDR's filter shape. The [MATLAB comparison](../bench/matlab/README.md) runs the MathWorks example on the same synthetic IQ and scores DF17 against SigMF truth.
+Open model extensions include aircraft attitude, antenna diversity, measured patterns by airframe, terrain reflections, intra-message frequency chirp, the receiver's filter as its own stage (the pulse shape above lumps it with the transmitter), and the RTL-SDR's filter shape. The [MATLAB comparison](../bench/matlab/README.md) runs the MathWorks example on the same synthetic IQ and scores DF17 against SigMF truth.
 
 ### Tools and scripts
 
@@ -412,7 +501,7 @@ Open model extensions include aircraft attitude, antenna diversity, measured pat
 | [`scripts/check-carrier.sh`](scripts/check-carrier.sh) | Check frequency and Doppler estimates against generated truth. |
 | [`scripts/check-sic.sh`](scripts/check-sic.sh) | Check offline interference cancellation against synthetic examples and controls. |
 | [`scripts/iq-score.py`](scripts/iq-score.py) | Scores any decoder's output (Beast with timestamps, or `--raw` text) against an IQ file's truth, by SNR band and collisions |
-| [`scripts/iq-calib.py`](scripts/iq-calib.py) | Channel statistics of any IQ recording (traffic by DF, Mode A/C fruit, SNR, carrier spread, overlap, occupancy, per-pulse jitter), side by side, to calibrate `adsb-iqsynth` against real captures |
+| [`scripts/iq-calib.py`](scripts/iq-calib.py) | Channel statistics of any IQ recording (traffic by DF, Mode A/C fruit, SNR, carrier spread, overlap, occupancy, per-pulse jitter, pulse shape, residual and tail after strong replies), side by side, to calibrate `adsb-iqsynth` against real captures |
 | [`scripts/check-host.sh`](scripts/check-host.sh) | Report a machine's low-latency capabilities (NIC timestamps, AF_XDP, RDT, isolation, ...) |
 | [`scripts/tune-host.sh`](scripts/tune-host.sh) | Put a Linux benchmark host into a reproducible tuned state (dry-run by default), and revert it |
 | [`scripts/check-determinism.sh`](scripts/check-determinism.sh) | Prove the determinism contract: identical output across speeds, threading, and optimized vs naive builds |

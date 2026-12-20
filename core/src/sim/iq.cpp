@@ -504,6 +504,20 @@ bool validate_iq_config(const IqConfig& c, std::string* why) {
       !in(c.pulse_phase_jitter_rad, 0, 3.2, "pulse phase jitter") ||
       !in(c.pulse_phase_wander_rad, 0, 1, "pulse phase wander") ||
       !in(c.pulse_wander_share, 0, 1, "pulse wander share") ||
+      !in(c.pulse_edge_sigma_us, 0, 0.3, "pulse edge sigma") ||
+      !in(c.pulse_width_error_us, -0.2, 0.2, "pulse width error") ||
+      !in(c.pulse_droop_per_us, -0.5, 0.5, "pulse droop") ||
+      !in(c.pulse_chirp_rad, -3.2, 3.2, "pulse chirp") ||
+      !in(c.pulse_chirp_us, 0.01, 2, "pulse chirp time constant") ||
+      !in(c.pulse_edge_sigma_sd_us, 0, 0.05, "pulse edge sigma spread") ||
+      !in(c.pulse_width_error_sd_us, 0, 0.05, "pulse width error spread") ||
+      !in(c.pulse_droop_sd_per_us, 0, 0.2, "pulse droop spread") ||
+      !in(c.pulse_chirp_sd_rad, 0, 1, "pulse chirp spread") ||
+      !check(c.diffuse_echoes >= 0 && c.diffuse_echoes <= kMaxDiffuseEchoes, "diffuse echoes must be in [0, 64]") ||
+      !in(c.diffuse_power_db, -60, 0, "diffuse power") ||
+      !in(c.diffuse_decay_us, 0.05, 20, "diffuse decay") ||
+      !in(c.diffuse_min_delay_us, 0, 20, "diffuse minimum delay") ||
+      !in(c.diffuse_doppler_hz, 0, 1e4, "diffuse Doppler spread") ||
       !in(c.modeac_fruit_hz, 0, 1e5, "Mode A/C fruit rate") ||
       !in(c.modeac_fruit_snr_min_db, -30, 80, "Mode A/C fruit SNR min") ||
       !in(c.modeac_fruit_snr_max_db, c.modeac_fruit_snr_min_db, 80, "Mode A/C fruit SNR max") ||
@@ -627,6 +641,71 @@ LinkResult compute_link(const Site& site, const Emitter& e, const IqConfig& cfg)
   return r;
 }
 
+bool pulse_shape_on(const IqConfig& c) noexcept {
+  return c.pulse_edge_sigma_us > 0.0 || c.pulse_width_error_us != 0.0 || c.pulse_droop_per_us != 0.0 ||
+         c.pulse_chirp_rad != 0.0 || c.pulse_edge_sigma_sd_us > 0.0 || c.pulse_width_error_sd_us > 0.0 ||
+         c.pulse_droop_sd_per_us > 0.0 || c.pulse_chirp_sd_rad > 0.0;
+}
+
+namespace {
+
+// Bounds of the per-aircraft draws: the plan sizes every span for them.
+double max_edge_sigma_us(const IqConfig& c) {
+  return std::min(0.3, c.pulse_edge_sigma_us + 4.0 * c.pulse_edge_sigma_sd_us);
+}
+double max_width_error_us(const IqConfig& c) {
+  return std::min(0.2, c.pulse_width_error_us + 4.0 * c.pulse_width_error_sd_us);
+}
+
+}  // namespace
+
+IqPulseShape pulse_shape_of(const IqConfig& c, const IqMessage& m) {
+  IqPulseShape s{c.pulse_edge_sigma_us, c.pulse_width_error_us, c.pulse_droop_per_us, c.pulse_chirp_rad,
+                 c.pulse_chirp_us};
+  if (c.pulse_edge_sigma_sd_us > 0.0 || c.pulse_width_error_sd_us > 0.0 || c.pulse_droop_sd_per_us > 0.0 ||
+      c.pulse_chirp_sd_rad > 0.0) {
+    // Per aircraft (per reply for fruit, which has no lasting identity).
+    // Four draws whatever is on, so turning one spread on does not move
+    // the others.
+    Rng r(mix(c.seed, 0x5A9E5A9E00000000ULL + (m.fruit ? mix(m.icao, m.tx_ns) : m.icao)));
+    const double ds = gaussian(r);
+    const double dw = gaussian(r);
+    const double dd = gaussian(r);
+    const double dc = gaussian(r);
+    if (c.pulse_edge_sigma_sd_us > 0.0) {
+      s.edge_sigma_us = std::clamp(s.edge_sigma_us + c.pulse_edge_sigma_sd_us * ds, 0.01, max_edge_sigma_us(c));
+    }
+    if (c.pulse_width_error_sd_us > 0.0) {
+      s.width_error_us = std::clamp(s.width_error_us + c.pulse_width_error_sd_us * dw, -0.2, max_width_error_us(c));
+    }
+    s.droop_per_us = std::clamp(s.droop_per_us + c.pulse_droop_sd_per_us * dd, -0.9, 0.9);
+    s.chirp_rad += c.pulse_chirp_sd_rad * dc;
+  }
+  return s;
+}
+
+int diffuse_paths(const IqConfig& c, const IqMessage& m, IqPath* out) {
+  const int n = std::clamp(c.diffuse_echoes, 0, kMaxDiffuseEchoes);
+  if (n == 0) return 0;
+  // Per message: the scatterers' phases change as the aircraft moves.
+  Rng r(mix(c.seed, mix((m.mode_ac ? 0xD1FFAC0000000000ULL : 0xD1FF000000000000ULL) +
+                            (m.fruit ? 0x0100000000ULL : 0) + m.icao,
+                        m.tx_ns)));
+  const IqPath& d = m.link.paths[0];
+  const double scale = d.amplitude * std::sqrt(pm::db_to_power(c.diffuse_power_db) / (2.0 * n));
+  const double cut = 1.0 - pm::exp(-5.0);  // delays cut at 5 means
+  for (int k = 0; k < n; ++k) {
+    const double u = r.uniform();
+    const double delay_us = c.diffuse_min_delay_us - c.diffuse_decay_us * pm::log(1.0 - u * cut);
+    const double gi = gaussian(r);
+    const double gq = gaussian(r);
+    const double dop = (2.0 * r.uniform() - 1.0) * c.diffuse_doppler_hz;
+    out[k] = {d.delay_s + delay_us * 1e-6, scale * std::sqrt(gi * gi + gq * gq), d.phase_rad + pm::atan2(gq, gi),
+              d.freq_hz + dop};
+  }
+  return n;
+}
+
 IqPlan plan_iq(const SynthConfig& synth, const SynthOutput& traffic, const IqConfig& cfg,
                std::span<const IqTransmitter> fixed_transmitters) {
   IqPlan plan;
@@ -666,7 +745,11 @@ IqPlan plan_iq(const SynthConfig& synth, const SynthOutput& traffic, const IqCon
     by_icao.emplace(plan.transmitters[i].icao, i);
   }
 
-  const double edge = std::max(cfg.rise_us, cfg.fall_us) * 1e-6;
+  double edge = std::max(cfg.rise_us, cfg.fall_us) * 1e-6;
+  if (pulse_shape_on(cfg)) {
+    // Gaussian edges reach 5 sigma out; a wider pulse ends later.
+    edge += (5.0 * max_edge_sigma_us(cfg) + std::max(0.0, max_width_error_us(cfg))) * 1e-6;
+  }
   // Plans one message (Mode S, or Mode A/C when mode_ac is 'A' or 'C').
   auto place = [&](const Transmission& tr, char mode_ac) {
     const auto it = by_icao.find(tr.icao);
@@ -855,9 +938,19 @@ IqPlan plan_iq(const SynthConfig& synth, const SynthOutput& traffic, const IqCon
       b.interferer_db = std::max(b.interferer_db, a.snr_db - b.snr_db);
     }
   }
+  if (cfg.diffuse_echoes > 0) {
+    // The diffuse copies render past each span (delays cut at 5 means).
+    const double max_delay_s =
+        (cfg.diffuse_min_delay_us + 5.0 * cfg.diffuse_decay_us) * 1e-6;
+    plan.diffuse_tail_samples =
+        static_cast<std::int64_t>(std::ceil(max_delay_s * cfg.sample_rate_hz * (1.0 + 1e-3))) + 2;
+  }
   for (const IqMessage& m : plan.messages) {
     if (m.collided) ++plan.stats.collided;
-    plan.max_span_samples = std::max(plan.max_span_samples, m.last_sample - m.first_sample + 1);
+    plan.max_span_samples =
+        std::max(plan.max_span_samples, m.last_sample + plan.diffuse_tail_samples - m.first_sample + 1);
+    plan.total_samples =
+        std::max(plan.total_samples, static_cast<std::uint64_t>(m.last_sample + plan.diffuse_tail_samples) + 1);
   }
   plan.stats.rendered = plan.messages.size();
   return plan;
@@ -888,9 +981,11 @@ std::size_t render_iq_chunk(const IqPlan& plan, const IqConfig& cfg, std::uint64
   double gain_r[4 + 112], gain_i[4 + 112];
   const bool jitter =
       cfg.pulse_amp_jitter > 0.0 || cfg.pulse_phase_jitter_rad > 0.0 || cfg.pulse_phase_wander_rad > 0.0;
+  const bool shaped = pulse_shape_on(cfg);
+  IqPath paths[kMaxIqPaths + kMaxDiffuseEchoes];
   for (; it != plan.messages.end() && it->first_sample <= end_sample; ++it) {
     const IqMessage& m = *it;
-    if (m.last_sample < static_cast<std::int64_t>(n0)) continue;
+    if (m.last_sample + plan.diffuse_tail_samples < static_cast<std::int64_t>(n0)) continue;
     const int np = m.mode_ac ? mode_ac_intervals(m.bytes, pulses) : pulse_intervals(m.bytes, m.len, pulses);
     // Per-pulse transmitter gains (IqConfig::pulse_*): drawn from the
     // message's own stream, so every chunk a message touches gets the same
@@ -921,10 +1016,30 @@ std::size_t render_iq_chunk(const IqPlan& plan, const IqConfig& cfg, std::uint64
         gain_i[q] = g * sn;
       }
     }
+    // Within-pulse shape (IqConfig::pulse_edge_sigma_us etc.).
+    IqPulseShape shape;
+    double reach = 0.0, inv_edge = 0.0, widen = 0.0, droop = 0.0, chirp_s = 1.0;
+    if (shaped) {
+      shape = pulse_shape_of(cfg, m);
+      widen = shape.width_error_us * 1e-6;
+      droop = shape.droop_per_us * 1e6;
+      chirp_s = shape.chirp_us * 1e-6;
+      if (shape.edge_sigma_us > 0.0) {
+        reach = 5.0 * shape.edge_sigma_us * 1e-6;
+        inv_edge = 1.0 / (std::sqrt(2.0) * shape.edge_sigma_us * 1e-6);
+      } else {
+        reach = std::max(rise, fall) / 2;
+      }
+    }
+    // Paths: the link's, then the diffuse copies (rendered past the span).
+    const int n_direct = m.link.n_paths;
+    for (int p = 0; p < n_direct; ++p) paths[p] = m.link.paths[p];
+    const int n_all = n_direct + diffuse_paths(cfg, m, paths + n_direct);
     const std::int64_t s_begin = std::max<std::int64_t>(m.first_sample, static_cast<std::int64_t>(n0));
-    const std::int64_t s_end = std::min<std::int64_t>(m.last_sample, end_sample);
-    for (int p = 0; p < m.link.n_paths; ++p) {
-      const IqPath& path = m.link.paths[p];
+    for (int p = 0; p < n_all; ++p) {
+      const IqPath& path = paths[p];
+      const std::int64_t s_end =
+          std::min<std::int64_t>(m.last_sample + (p < n_direct ? 0 : plan.diffuse_tail_samples), end_sample);
       const double ta = m.arrival_s + path.delay_s;
       // Time of the first point, relative to this path's preamble start.
       double trel = static_cast<double>(s_begin) * dt - dt / 2 + dsub / 2 - ta;
@@ -948,19 +1063,56 @@ std::size_t render_iq_chunk(const IqPlan& plan, const IqConfig& cfg, std::uint64
         }
         double si = 0.0, sq = 0.0;
         for (int k = 0; k < k_over; ++k) {
-          while (q < np && trel > pulses[q].b + fall / 2) ++q;
-          if (q < np) {
-            const double up = (trel - pulses[q].a) / rise + 0.5;
-            const double down = (pulses[q].b - trel) / fall + 0.5;
-            const double env = std::clamp(std::min(up, down), 0.0, 1.0);
-            if (jitter) {
-              const double er = env * gain_r[q];
-              const double ei = env * gain_i[q];
-              si += er * pr - ei * pi;
-              sq += er * pi + ei * pr;
-            } else {
-              si += env * pr;
-              sq += env * pi;
+          if (shaped) {
+            // Every pulse within reach: Gaussian edges overlap neighbours.
+            while (q < np && trel > pulses[q].b + widen + reach) ++q;
+            double er = 0.0, ei = 0.0;
+            for (int u = q; u < np && pulses[u].a - reach <= trel; ++u) {
+              const double a = pulses[u].a;
+              const double b = pulses[u].b + widen;
+              double env;
+              if (inv_edge > 0.0) {
+                env = trel - a > reach && b - trel > reach
+                          ? 1.0
+                          : 0.5 * (pm::erf((trel - a) * inv_edge) - pm::erf((trel - b) * inv_edge));
+              } else {
+                env = std::clamp(std::min((trel - a) / rise + 0.5, (b - trel) / fall + 0.5), 0.0, 1.0);
+              }
+              if (env <= 0.0) continue;
+              const double since = std::max(trel - a, 0.0);
+              env *= std::max(0.0, 1.0 - droop * since);
+              double cr = env, ci = 0.0;
+              if (shape.chirp_rad != 0.0) {
+                double sn, cs;
+                pm::sincos(shape.chirp_rad * pm::exp(-since / chirp_s), sn, cs);
+                cr = env * cs;
+                ci = env * sn;
+              }
+              if (jitter) {
+                const double jr = cr * gain_r[u] - ci * gain_i[u];
+                ci = cr * gain_i[u] + ci * gain_r[u];
+                cr = jr;
+              }
+              er += cr;
+              ei += ci;
+            }
+            si += er * pr - ei * pi;
+            sq += er * pi + ei * pr;
+          } else {
+            while (q < np && trel > pulses[q].b + fall / 2) ++q;
+            if (q < np) {
+              const double up = (trel - pulses[q].a) / rise + 0.5;
+              const double down = (pulses[q].b - trel) / fall + 0.5;
+              const double env = std::clamp(std::min(up, down), 0.0, 1.0);
+              if (jitter) {
+                const double er = env * gain_r[q];
+                const double ei = env * gain_i[q];
+                si += er * pr - ei * pi;
+                sq += er * pi + ei * pr;
+              } else {
+                si += env * pr;
+                sq += env * pi;
+              }
             }
           }
           const double nr = pr * rr - pi * ri;
@@ -1113,6 +1265,20 @@ std::string sigmf_meta(const SynthConfig& synth, const IqConfig& cfg, const IqPl
     j.add("\"pulse_amp_jitter\": %.4f, \"pulse_phase_jitter_rad\": %.4f, \"pulse_phase_wander_rad\": %.4f, "
           "\"pulse_wander_share\": %.4f, ",
           cfg.pulse_amp_jitter, cfg.pulse_phase_jitter_rad, cfg.pulse_phase_wander_rad, cfg.pulse_wander_share);
+  }
+  if (pulse_shape_on(cfg)) {
+    j.add("\"pulse_shape\": {\"edge_sigma_us\": %.4f, \"width_error_us\": %.4f, \"droop_per_us\": %.4f, "
+          "\"chirp_rad\": %.4f, \"chirp_us\": %.4f, \"edge_sigma_sd_us\": %.4f, \"width_error_sd_us\": %.4f, "
+          "\"droop_sd_per_us\": %.4f, \"chirp_sd_rad\": %.4f}, ",
+          cfg.pulse_edge_sigma_us, cfg.pulse_width_error_us, cfg.pulse_droop_per_us, cfg.pulse_chirp_rad,
+          cfg.pulse_chirp_us, cfg.pulse_edge_sigma_sd_us, cfg.pulse_width_error_sd_us, cfg.pulse_droop_sd_per_us,
+          cfg.pulse_chirp_sd_rad);
+  }
+  if (cfg.diffuse_echoes > 0) {
+    j.add("\"diffuse_multipath\": {\"echoes\": %d, \"power_db\": %.2f, \"decay_us\": %.3f, \"min_delay_us\": %.3f, "
+          "\"doppler_hz\": %.1f}, ",
+          cfg.diffuse_echoes, cfg.diffuse_power_db, cfg.diffuse_decay_us, cfg.diffuse_min_delay_us,
+          cfg.diffuse_doppler_hz);
   }
   j.add("\"tx_jitter_sd_hz\": %.3f, "
         "\"min_snr_db\": %.2f, \"tail_s\": %.3f, \"start_rx_ns\": %llu},\n",

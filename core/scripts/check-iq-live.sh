@@ -8,7 +8,7 @@
 #
 # Checks:
 #   * unpaced: adsb-live records exactly the frames adsb-demod finds, from a
-#     file and from stdin
+#     file and from stdin, and with Mode A/C and the coherent step on
 #   * repaired frames (--iq-fix) are marked in the recording, and a replay
 #     of it treats them as the live run did
 #   * real time: (nearly) no block lost, a feed subscriber's book equals the
@@ -63,6 +63,16 @@ check "unpaced: no block dropped (the reader waits)" '[[ "$(num "$WORK/u.txt" "[
   <"$WORK/s.sigmf-data" >"$WORK/i.txt"
 payloads "$WORK/i.adsbrec" >"$WORK/i.hex"
 check "stdin gives the same frames" 'cmp -s "$WORK/demod.hex" "$WORK/i.hex"'
+# Mode A/C and the coherent step together (--iq-modeac --iq-coherent 1),
+# in small blocks: the recording holds adsb-demod's frames of both kinds.
+"$T/adsb-iqsynth" -o "$WORK/ac" --format cs16 --aircraft 100 --duration 6 --tail 0.5 --seed 33 --modeac-rate 10 >/dev/null
+"$T/adsb-demod" "$WORK/ac.sigmf-meta" --modeac --coherent 1 --raw "$WORK/acd.txt" 2>"$WORK/acd.log"
+sed 's/^\*//; s/;$//' "$WORK/acd.txt" >"$WORK/acd.hex"
+"$T/adsb-live" --iq "$WORK/ac.sigmf-meta" --iq-speed 0 --iq-block 1500 --iq-modeac --iq-coherent 1 --stats-every 0 --quiet \
+  --record "$WORK/ac.adsbrec" >"$WORK/ac.txt"
+payloads "$WORK/ac.adsbrec" >"$WORK/ac.hex"
+check "Mode A/C + coherent step: the recording holds adsb-demod's $(grep -c '^....$' "$WORK/acd.hex" || true) replies and $(grep -oE 'coherent: [0-9]+' "$WORK/acd.log" | grep -oE '[0-9]+') coherent frames, in order" \
+  '[[ "$(grep -c "^....$" "$WORK/acd.hex")" -gt 0 ]] && cmp -s "$WORK/acd.hex" "$WORK/ac.hex"'
 
 echo "== repaired frames"
 # Weak signals with --iq-fix: the demodulator repairs frames, the records

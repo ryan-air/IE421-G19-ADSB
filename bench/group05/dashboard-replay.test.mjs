@@ -7,7 +7,9 @@ import { mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
+import dgram from 'node:dgram';
 
+import { FeedBook, PacketKind, parsePacket } from '../../gateway/src/feed.mjs';
 import { acceptUpgrade } from '../../gateway/src/websocket.mjs';
 import { RawClient, maskedFrame, waitFor } from '../../gateway/test/net_fixture.mjs';
 import { registerReplay, startTimeoutMs } from './dashboard-replay.cjs';
@@ -204,6 +206,108 @@ test('a dashboard-clock publisher without a command pipe plays to the end, and s
     const paused = await run(['--start-paused', '--start-ns', '1000000000']);
     assert.match(paused, /^playback stopped 1000000000 /m);
     assert.doesNotMatch(paused, /^playback ended/m);
+  });
+
+// Runs a dashboard-clock publisher (stdin at end of file, forecast lines on)
+// into a local UDP socket. Returns its output, when each output line arrived
+// (ms before the publisher exited), and the data datagrams as {seq, messages}.
+async function publishInto(recording, extra) {
+  const sock = dgram.createSocket('udp4');
+  const datagrams = [];
+  let ended = false;
+  sock.on('message', buf => {
+    const p = parsePacket(buf);
+    assert.ok(p, 'malformed datagram');
+    if (p.kind === PacketKind.kEndOfSession) ended = true;
+    if (p.kind !== PacketKind.kData) return;
+    datagrams.push({seq:p.seq, messages:p.blocks.map(([off, len]) => buf.subarray(off, off + len))});
+  });
+  await new Promise(done => sock.bind(0, '127.0.0.1', done));
+  try {
+    const {out, lines} = await new Promise((done, fail) => {
+      const child = spawn(publisher, [recording, '--dashboard-clock', '--feed', '127.0.0.1:' + sock.address().port,
+        '--bind', '127.0.0.1', '--retransmit-port', '0', '--snapshot-port', '0', '--linger', '0',
+        '--no-publish-ts', ...extra], {stdio:['ignore', 'pipe', 'pipe'], env:{...process.env, ADSB_FORECAST_OBSERVATIONS:'1'}});
+      let text = '';
+      const arrivals = [];
+      child.stdout.setEncoding('utf8').on('data', chunk => {
+        text += chunk;
+        for (const line of chunk.split('\n')) if (line) arrivals.push({line, at:performance.now()});
+      });
+      const timer = setTimeout(() => { child.kill('SIGKILL'); fail(new Error('timed out:\n' + text)); }, 60000);
+      child.on('error', fail);
+      child.on('close', () => {
+        clearTimeout(timer);
+        const exit = performance.now();
+        done({out:text, lines:arrivals.map(({line, at}) => ({line, before:exit - at}))});
+      });
+    });
+    await waitFor(() => ended);
+    return {out, lines, datagrams};
+  } finally {
+    sock.close();
+  }
+}
+function published(out) {
+  const m = /^published\s+(\d+) messages in (\d+) datagrams/m.exec(out);
+  return {messages:Number(m[1]), datagrams:Number(m[2])};
+}
+// Applies every message in sequence order; checks none is missing.
+function bookOf(datagrams) {
+  const book = new FeedBook();
+  let next = 1;
+  for (const d of [...datagrams].sort((a, b) => a.seq - b.seq)) {
+    assert.equal(d.seq, next, 'gap in the feed');
+    for (const m of d.messages) book.apply(m);
+    next += d.messages.length;
+  }
+  return {digest:book.hexDigest(), messages:next - 1};
+}
+function replayDigest(recording, extra) {
+  return new Promise((done, fail) => {
+    const child = spawn(resolve(process.env.ADSB_BUILD, 'tools/adsb-replay'), [recording, '--book-digest', ...extra],
+      {stdio:['ignore', 'pipe', 'inherit']});
+    let text = '';
+    child.stdout.on('data', chunk => { text += chunk; });
+    child.on('error', fail);
+    child.on('close', () => done(/^book digest ([0-9a-f]{64})$/m.exec(text)[1]));
+  });
+}
+
+test('a seek sends the messages before its target in full datagrams, then paces one per datagram, to the same book',
+  {skip:!process.env.ADSB_BUILD}, async () => {
+    const recording = fileURLToPath(new URL('../coherent/dec14-helicopters-rx1.adsbrec', import.meta.url));
+    const total = 287642518333, target = total - 15_000_000_000;
+    const bookLine = /^book digest ([0-9a-f]{64})$/m;
+    // A seek to the end: everything is fast-forwarded, to the book adsb-replay builds.
+    const end = await publishInto(recording, ['--no-flush', '--start-ns', String(total), '--start-paused']);
+    const all = bookOf(end.datagrams);
+    assert.equal(all.messages, published(end.out).messages);
+    assert.equal(all.digest, bookLine.exec(end.out)[1]);
+    assert.equal(all.digest, await replayDigest(recording, ['--no-flush']));
+    // One message per datagram was 354 datagrams here; full ones hold about 19 updates.
+    assert.ok(end.datagrams.length * 10 <= all.messages, end.datagrams.length + ' datagrams for ' + all.messages);
+    // Paused at the target with no command pipe: exactly the messages before it.
+    const prefix = bookOf((await publishInto(recording, ['--no-flush', '--start-ns', String(target), '--start-paused'])).datagrams);
+    // Played from the target (and the remaining tracks expired at the end):
+    // the prefix in few datagrams, then the paced tail as before
+    // (--batch-us 0: one message per datagram, the final deletes included).
+    const played = await publishInto(recording, ['--start-ns', String(target), '--speed', '8']);
+    assert.match(played.out, new RegExp('^playback playing ' + target + ' 8.00$', 'm'));
+    const book = bookOf(played.datagrams);
+    assert.equal(book.digest, await replayDigest(recording, []));
+    assert.match(played.out, /^engine\s+\d+ updates, [1-9]\d* deletes/m);
+    const tail = played.datagrams.filter(d => d.seq > prefix.messages);
+    const head = played.datagrams.filter(d => d.seq <= prefix.messages);
+    assert.ok(tail.length > 0 && tail.every(d => d.messages.length === 1), 'paced messages one per datagram');
+    assert.equal(tail.length, book.messages - prefix.messages);
+    assert.ok(head.length * 10 <= prefix.messages, head.length + ' datagrams for ' + prefix.messages);
+    assert.equal(head.at(-1).seq + head.at(-1).messages.length, prefix.messages + 1, 'prefix ends on a datagram boundary');
+    // Forecast lines are written as they happen again once playback starts
+    // (the tail spans 1.9 s; its forecast lines are 0.2-1.4 s into it).
+    const playing = played.lines.findIndex(({line}) => line.startsWith('playback playing'));
+    assert.ok(played.lines.slice(playing + 1).some(({line, before}) => line.startsWith('forecast ') && before > 300),
+      'a paced forecast line arrived well before the end');
   });
 
 test('a seek may take the usual two minutes plus 1 s per MB before its target', () => {

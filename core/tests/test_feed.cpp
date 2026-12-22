@@ -508,6 +508,30 @@ TEST(Publisher, EndOfSessionFlushesPendingBatch) {
   EXPECT_EQ(protocol::parse_packet(out.dgrams[1])->header.seq, 3u);
 }
 
+// adsb-publish batches while it fast-forwards to a seek target, then returns
+// to one message per datagram.
+TEST(Publisher, BatchDelayCanChangeAndPendingMessagesAreSentFirst) {
+  g_now = 0;
+  CaptureOut out;
+  Publisher<CaptureOut> pub(pub_cfg(0), out, nullptr, &fake_clock);
+  pub.set_max_batch_delay_ns(1'000'000);
+  EXPECT_EQ(pub.config().max_batch_delay_ns, 1'000'000u);
+  for (std::uint32_t i = 0; i < 25; ++i) pub.on_update(update(i + 1, 1));
+  ASSERT_EQ(out.dgrams.size(), 1u);
+  EXPECT_EQ(protocol::parse_packet(out.dgrams[0])->header.count, 19u);
+  pub.set_max_batch_delay_ns(0);  // the 6 pending go out now, in one datagram
+  ASSERT_EQ(out.dgrams.size(), 2u);
+  EXPECT_EQ(protocol::parse_packet(out.dgrams[1])->header.seq, 20u);
+  EXPECT_EQ(protocol::parse_packet(out.dgrams[1])->header.count, 6u);
+  pub.on_update(update(99, 1));
+  ASSERT_EQ(out.dgrams.size(), 3u);
+  EXPECT_EQ(protocol::parse_packet(out.dgrams[2])->header.seq, 26u);
+  EXPECT_EQ(protocol::parse_packet(out.dgrams[2])->header.count, 1u);
+  pub.set_max_batch_delay_ns(0);  // nothing pending: nothing sent
+  EXPECT_EQ(out.dgrams.size(), 3u);
+  EXPECT_EQ(pub.stats().packets, 3u);
+}
+
 TEST(Publisher, RejectsOversizeAndCountsSendFailures) {
   g_now = 0;
   CaptureOut out;

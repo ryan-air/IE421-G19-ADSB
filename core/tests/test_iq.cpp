@@ -1764,7 +1764,7 @@ TEST(IqShape, DiffuseCopiesHaveTheRequestedDelaysPowerAndDoppler) {
   for (int i = 0; i < n; ++i) {
     IqMessage m;
     m.icao = 0xABC000u + static_cast<std::uint32_t>(i % 7);
-    m.tx_ns = 1'000'000ULL * static_cast<std::uint64_t>(i);
+    m.tx_ns = std::uint64_t{1'000'000} * static_cast<std::uint64_t>(i);
     m.link.n_paths = 1;
     m.link.paths[0] = {0.0, 0.5, 0.0, 1000.0};
     ASSERT_EQ(diffuse_paths(cfg, m, paths), 12);

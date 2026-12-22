@@ -138,6 +138,20 @@ inline double log10(double x) noexcept { return log(x) / kLn10; }
 inline double db_to_power(double db) noexcept { return exp(db * (kLn10 / 10.0)); }
 inline double power_to_db(double p) noexcept { return 10.0 * log10(p); }
 
+// Error function, Abramowitz & Stegun 7.1.26: absolute error below 1.5e-7
+// (enough for pulse edges; not a general-purpose erf).
+inline double erf(double x) noexcept {
+  const double s = x < 0 ? -1.0 : 1.0;
+  const double a = x < 0 ? -x : x;
+  const double t = 1.0 / (1.0 + 0.3275911 * a);
+  double p = 1.061405429;
+  p = p * t - 1.453152027;
+  p = p * t + 1.421413741;
+  p = p * t - 0.284496736;
+  p = p * t + 0.254829592;
+  return s * (1.0 - p * t * exp(-a * a));
+}
+
 // atan2 (y, x) via a reduced argument and an odd series; used for geometry
 // (elevation angles), not per sample.
 inline double atan(double x) noexcept {

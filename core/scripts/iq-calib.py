@@ -42,8 +42,23 @@ after --offset; default 60 s; --demod gives the binary) and measured:
                median (and p90) over aircraft. Also the fit residual
                relative to the model: the within-pulse mismatch of an ideal
                rectangular pulse, which no per-pulse gain can remove
+  channel      (with the pulse fit) on the same frames, relative to the
+               pulse peak power: the background before the frame; the
+               residual inside it after a 5-tap filter plus per-pulse
+               gains (what interference cancellation can reach), its
+               decrease with SNR shows whether it is noise or tied to the
+               signal; and the power after the last pulse per microsecond:
+               a tail that decays over ~10 us is diffuse multipath. An
+               exponential fitted to the tail over the background gives
+               the diffuse power and delay constant for adsb-iqsynth
+               --diffuse-multipath
+  shape        (--shape) one within-pulse shape for all fitted frames: erf
+               edges of sd sigma, width error, droop per us, phase step at
+               turn-on and its decay (adsb-iqsynth --pulse-shape), by
+               least squares with per-pulse gains free, and the fit
+               residual with that shape
 
-Needs numpy. Slow parts: the pulse fit (~0.5 s per frame).
+Needs numpy. Slow parts: the pulse fit (~0.5 s per frame), --shape (~1 min).
 """
 
 import argparse
@@ -273,6 +288,7 @@ def pulse_stats(iq, frames, spu, npow, count, min_snr, per_aircraft):
     cand.sort(reverse=True)
     taken = {}
     rows = []
+    frames_kept = []
     for snr, i, n0 in cand:
         if len(rows) >= count:
             break
@@ -293,7 +309,21 @@ def pulse_stats(iq, frames, spu, npow, count, min_snr, per_aircraft):
             r = fit_pulses(x, p0 - n0 + dt, hcs, spu)[3]
             if r < best[0]:
                 best = (r, dt)
-        G, cus, width, resid, _, nfac = fit_pulses(x, p0 - n0 + best[1], hcs, spu)
+        G, cus, width, resid, fr, nfac = fit_pulses(x, p0 - n0 + best[1], hcs, spu)
+        t0 = p0 - n0 + best[1]
+        groups = []
+        for j, k in enumerate(hcs):
+            if groups and hcs[groups[-1][-1]] == k - 1:
+                groups[-1].append(j)
+            else:
+                groups.append([j])
+        pre = int(round(25 * spu))
+        xl = iq.get(n0 - pre, n0 + len(x) + int(round(50 * spu)))
+        if len(xl) == len(x) + pre + int(round(50 * spu)):
+            frames_kept.append(dict(
+                snr=snr, d=xl * np.exp(-2j * np.pi * fr * (np.arange(len(xl)) - pre)), pre=pre, n_frame=len(x),
+                starts=np.array([t0 + hcs[g[0]] * spu / 2 for g in groups]),
+                lens=np.array([len(g) for g in groups])))
         a = float(np.mean(np.abs(G)))
         ph = np.unwrap(np.angle(G))
         ph = ph - np.polyval(np.polyfit(cus, ph, 1), cus)   # carrier and phase removed
@@ -304,7 +334,7 @@ def pulse_stats(iq, frames, spu, npow, count, min_snr, per_aircraft):
                          amp=max(np.var(ad) - nrel, 0.0), white=white,
                          slow=max(np.var(ph) - nrel - white, 0.0)))
     if not rows:
-        return None
+        return [], None
     by = {}
     for r in rows:
         by.setdefault(r["addr"], []).append(r)
@@ -312,7 +342,7 @@ def pulse_stats(iq, frames, spu, npow, count, min_snr, per_aircraft):
     amp = np.array([np.sqrt(np.median([r["amp"] for r in v])) for v in by.values()])
     white = np.array([np.sqrt(np.median([r["white"] for r in v])) for v in by.values()])
     slow = np.array([np.sqrt(np.median([r["slow"] for r in v])) for v in by.values()])
-    return {
+    return frames_kept, {
         "frames": len(rows),
         "aircraft": len(by),
         "snr_db_p50": float(np.median([r["snr"] for r in rows])),
@@ -326,6 +356,169 @@ def pulse_stats(iq, frames, spu, npow, count, min_snr, per_aircraft):
                                            np.concatenate([r["ad"][1:] for r in rows]))[0, 1]),
         "residual_db_p50": float(10 * np.log10(np.median([r["resid"] for r in rows]))),
     }
+
+
+# ---- channel and pulse shape --------------------------------------------
+
+def _box(n, s, w):
+    """Box [s, s + w) seen through a 1-sample aperture at sample centres n."""
+    return np.maximum(np.minimum(n + 0.5, s + w) - np.maximum(n - 0.5, s), 0.0)
+
+
+def _shift(X, k):
+    Y = np.zeros_like(X)
+    if k > 0:
+        Y[k:] = X[:-k]
+    elif k < 0:
+        Y[:k] = X[-k:]
+    else:
+        Y[:] = X
+    return Y
+
+
+def channel_stats(kept, spu, taps=2):
+    """Background, residual after a (2 taps + 1)-tap filter and per-pulse
+    gains, and the power after the last pulse, relative to the pulse peak."""
+    rows, tails = [], []
+    after_us = np.arange(0, 30)
+    for f in kept:
+        d = f["d"]
+        n = np.arange(len(d)) - f["pre"]
+        frame = (n >= 0) & (n < f["n_frame"])
+        P = np.stack([_box(n, s, k * spu / 2) for s, k in zip(f["starts"], f["lens"])], axis=1)
+        Ps = [_shift(P, k) for k in range(-taps, taps + 1)]
+        G = np.ones(P.shape[1], complex)
+        for _ in range(6):
+            A = np.stack([Pk @ G for Pk in Ps], axis=1)
+            h = np.linalg.lstsq(A[frame], d[frame], rcond=None)[0]
+            M = sum(hk * Pk for hk, Pk in zip(h, Ps))
+            G = np.linalg.lstsq(M[frame], d[frame], rcond=None)[0]
+        m = M @ G
+        peak = np.percentile(np.abs(m[frame]) ** 2, 90)
+        first, last = f["starts"][0], f["starts"][-1] + f["lens"][-1] * spu / 2
+        bg = (n < first - 3 * spu) & (n >= first - 23 * spu)
+        rows.append((f["snr"], np.mean(np.abs(d[bg]) ** 2) / peak,
+                     np.sum(np.abs(d[frame] - m[frame]) ** 2) / np.sum(np.abs(m[frame]) ** 2),
+                     np.mean(np.abs(d[frame] - m[frame]) ** 2) / peak))
+        tails.append([np.mean(np.abs(d[(n >= last + a * spu) & (n < last + (a + 1) * spu)]) ** 2) / peak
+                      for a in after_us])
+    R = np.array(rows)
+    T = np.median(np.array(tails), axis=0)
+    db = lambda v: float(10 * np.log10(v))
+    out = {"frames": len(rows),
+           "background_db": db(np.median(R[:, 1])),
+           "residual_fir_gains_db": db(np.median(R[:, 2])),
+           "residual_over_peak_db": db(np.median(R[:, 3])),
+           "tail_db": {int(a): db(v) for a, v in zip(after_us, T)}}
+    lo, hi = R[:, 0] < np.median(R[:, 0]), R[:, 0] >= np.median(R[:, 0])
+    if lo.any() and hi.any():
+        out["residual_over_peak_db_weak_half"] = db(np.median(R[lo, 3]))
+        out["residual_over_peak_db_strong_half"] = db(np.median(R[hi, 3]))
+    # Exponential over the background: tail(a) - bg = A exp(-a / tau) for
+    # a = 1..12 us; the diffuse power is then tail power / mean signal power
+    # integrated back to 0 delay (mean power over the pulses ~ 0.5 peak).
+    bgp = float(np.median(R[:, 1]))
+    a = after_us[1:13]
+    excess = T[1:13] - bgp
+    ok = excess > 0.25 * bgp
+    if ok.sum() >= 4:
+        slope, icpt = np.polyfit(a[ok], np.log(excess[ok]), 1)
+        if slope < 0:
+            tau = -1.0 / slope
+            out["diffuse_decay_us"] = float(tau)
+            out["diffuse_power_db"] = db(np.exp(icpt) / 0.5)
+    return out
+
+
+def _erf(x):
+    """Abramowitz & Stegun 7.1.26 (the generator's own approximation)."""
+    s = np.sign(x)
+    a = np.abs(x)
+    t = 1.0 / (1.0 + 0.3275911 * a)
+    p = ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t
+    return s * (1.0 - p * np.exp(-a * a))
+
+
+def _responses(p, spu, dt=0.02):
+    """Pulse responses (0.5 and 1 us) of the shape p seen through a 1-sample
+    aperture, tabulated against samples since the pulse start."""
+    sigma, width, droop, chirp, tauc = p
+    out = {}
+    for k, w in ((1, 0.5), (2, 1.0)):
+        tau = np.arange(-4.0, w * spu + 4.0, dt)
+        t = tau / spu
+        amp = 0.5 * (_erf(t / (np.sqrt(2) * sigma)) - _erf((t - w - width) / (np.sqrt(2) * sigma)))
+        since = np.maximum(t, 0.0)
+        e = amp * (1.0 - droop * since) * np.exp(1j * chirp * np.exp(-since / tauc))
+        box = np.ones(int(round(1 / dt))) * dt
+        out[k] = (tau, np.convolve(e, box, mode="same"))
+    return out
+
+
+def _shape_resid(kept, p, shift, spu):
+    R = _responses(p, spu)
+    res = []
+    for f in kept:
+        d = f["d"][f["pre"]:f["pre"] + f["n_frame"]]
+        n = np.arange(len(d))
+        cols = []
+        for s, k in zip(f["starts"], f["lens"]):
+            tau, h = R[k]
+            x = n - s - shift
+            cols.append(np.interp(x, tau, h.real, left=0, right=0) + 1j * np.interp(x, tau, h.imag, left=0, right=0))
+        M = np.stack(cols, axis=1)
+        G = np.linalg.lstsq(M, d, rcond=None)[0]
+        m = M @ G
+        res.append(np.sum(np.abs(d - m) ** 2) / np.sum(np.abs(m) ** 2))
+    return np.array(res)
+
+
+def shape_fit(kept, spu, iters=400):
+    """One shape (sigma, width, droop, chirp, chirp_us) plus a timing shift
+    for all frames, by Nelder-Mead on the median-free mean residual."""
+    lo = np.array([0.01, -0.2, -0.5, -1.5, 0.02, -1.0])
+    hi = np.array([0.3, 0.2, 0.5, 1.5, 2.0, 1.0])
+
+    def cost(v):
+        v = np.clip(v, lo, hi)
+        try:
+            return float(np.log(np.mean(_shape_resid(kept, v[:5], v[5], spu))))
+        except np.linalg.LinAlgError:
+            return 10.0
+    x0 = np.array([0.1, 0.0, 0.0, 0.2, 0.2, 0.0])
+    steps = np.array([0.04, 0.04, 0.1, 0.3, 0.2, 0.2])
+    simplex = [x0] + [x0 + np.eye(6)[i] * steps[i] for i in range(6)]
+    vals = [cost(v) for v in simplex]
+    for _ in range(iters):
+        order = np.argsort(vals)
+        simplex = [simplex[i] for i in order]
+        vals = [vals[i] for i in order]
+        if vals[-1] - vals[0] < 1e-5:
+            break
+        c = np.mean(simplex[:-1], axis=0)
+        xr = c + (c - simplex[-1])
+        fr = cost(xr)
+        if fr < vals[0]:
+            xe = c + 2 * (c - simplex[-1])
+            fe = cost(xe)
+            simplex[-1], vals[-1] = (xe, fe) if fe < fr else (xr, fr)
+        elif fr < vals[-2]:
+            simplex[-1], vals[-1] = xr, fr
+        else:
+            xc = c + 0.5 * (simplex[-1] - c)
+            fc = cost(xc)
+            if fc < vals[-1]:
+                simplex[-1], vals[-1] = xc, fc
+            else:
+                simplex = [simplex[0]] + [simplex[0] + 0.5 * (v - simplex[0]) for v in simplex[1:]]
+                vals = [vals[0]] + [cost(v) for v in simplex[1:]]
+    best = np.clip(simplex[int(np.argmin(vals))], lo, hi)
+    ideal = _shape_resid(kept, np.array([0.01, 0.0, 0.0, 0.0, 0.2]), 0.0, spu)
+    fit = _shape_resid(kept, best[:5], best[5], spu)
+    return {"edge_sigma_us": float(best[0]), "width_error_us": float(best[1]), "droop_per_us": float(best[2]),
+            "chirp_rad": float(best[3]), "chirp_us": float(best[4]),
+            "residual_box_db": float(10 * np.log10(np.median(ideal))),
+            "residual_shape_db": float(10 * np.log10(np.median(fit)))}
 
 
 # ---- one input -----------------------------------------------------------
@@ -432,7 +625,11 @@ def measure(spec, args, workdir, tag):
     out["occupancy_6db"], out["occupancy_10db"], out["occupancy_20db"] = (float(v) for v in over)
     out["blocks_5us_over_3db"] = blocks3
     if args.jitter > 0:
-        out["pulses"] = pulse_stats(iq, frames, spu, npow, args.jitter, args.jitter_snr, args.jitter_per_aircraft)
+        kept, out["pulses"] = pulse_stats(iq, frames, spu, npow, args.jitter, args.jitter_snr, args.jitter_per_aircraft)
+        if kept:
+            out["channel"] = channel_stats(kept, spu)
+            if args.shape:
+                out["shape"] = shape_fit(kept, spu)
     return out
 
 
@@ -492,6 +689,23 @@ def print_table(results):
         ("  aircraft with slow > 0.1 rad", lambda r: r["pulses"]["share_slow_over_0p1"], "{:.2f}"),
         ("  amplitude lag-1 corr", lambda r: r["pulses"]["amp_lag1_corr"], "{:+.2f}"),
         ("  fit residual / model dB", lambda r: r["pulses"]["residual_db_p50"], "{:.1f}"),
+        ("channel: background / peak dB", lambda r: r["channel"]["background_db"], "{:.1f}"),
+        ("  residual after 5-tap + gains dB", lambda r: r["channel"]["residual_fir_gains_db"], "{:.1f}"),
+        ("  residual / peak, weaker half dB", lambda r: r["channel"]["residual_over_peak_db_weak_half"], "{:.1f}"),
+        ("  residual / peak, stronger half dB", lambda r: r["channel"]["residual_over_peak_db_strong_half"], "{:.1f}"),
+    ]
+    for a in (0, 1, 2, 4, 6, 8, 10, 12, 15, 20):
+        rows.append((f"  power {a}-{a + 1} us after last pulse dB", lambda r, a=a: r["channel"]["tail_db"][a], "{:.1f}"))
+    rows += [
+        ("  diffuse fit: power dB", lambda r: r["channel"]["diffuse_power_db"], "{:.1f}"),
+        ("  diffuse fit: decay us", lambda r: r["channel"]["diffuse_decay_us"], "{:.1f}"),
+        ("shape: edge sigma us", lambda r: r["shape"]["edge_sigma_us"], "{:.3f}"),
+        ("  width error us", lambda r: r["shape"]["width_error_us"], "{:+.3f}"),
+        ("  droop per us", lambda r: r["shape"]["droop_per_us"], "{:+.3f}"),
+        ("  chirp rad", lambda r: r["shape"]["chirp_rad"], "{:+.3f}"),
+        ("  chirp decay us", lambda r: r["shape"]["chirp_us"], "{:.3f}"),
+        ("  residual box / fitted shape dB", lambda r: (r["shape"]["residual_box_db"], r["shape"]["residual_shape_db"]),
+         "{0[0]:.1f}/{0[1]:.1f}"),
     ]
     for label, get, spec in rows:
         print(fmt_row(results, label, get, spec))
@@ -507,6 +721,7 @@ def main():
     ap.add_argument("--jitter", type=int, default=100, help="DF17s for the pulse fit (0 = off)")
     ap.add_argument("--jitter-snr", type=float, default=28.0)
     ap.add_argument("--jitter-per-aircraft", type=int, default=3)
+    ap.add_argument("--shape", action="store_true", help="also fit one within-pulse shape (slow)")
     ap.add_argument("--demod", default=str(here.parent / "build" / "release" / "tools" / "adsb-demod"))
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()

@@ -135,6 +135,7 @@ TEST(Coherent, PlantedReplyAtItsCarrierIsDetectedAndDecodedStrictly) {
       EXPECT_NEAR(d.s, sc.s, 0.051) << seed;
       EXPECT_GT(d.t_stat, 20.0);
       EXPECT_GT(d.rho2, 0.5);
+      EXPECT_LE(d.rho2, 1.0 + 1e-12);  // Cauchy-Schwarz
       if (d.level >= 0) {
         ++accepted;
         EXPECT_EQ(std::memcmp(d.bytes, sc.frame, 14), 0) << snr << " " << seed;
@@ -331,6 +332,12 @@ TEST(Coherent, FastScreenEqualsTheExactOneEvenAtTheThreshold) {
     std::uint8_t fr[14];
     df17(static_cast<std::uint32_t>(r.next() & 0xFFFFFF), r.next(), fr);
     if (trial % 3) plant(sc.y, sc.s, fr, 112, std::sqrt(sc.sigma2) * r.uniform(0.5, 8.0), r.uniform(-2e5, 2e5), 1.0);
+    // Every fifth: the buffer ends inside the header, so the two halves of
+    // the last bits cover different lengths.
+    if (trial % 5 == 4) {
+      const double bits = 4.0 + static_cast<double>(r.below(28));
+      sc.y.resize(static_cast<std::size_t>(sc.s + 8.0 + (8.0 + bits) * kSpu));
+    }
     coh::CandidateSums cs;
     cs.compute(coh::Samples{sc.y.data(), sc.y.size(), kSpu}, sc.s);
     coh::HeaderBank bank(40);
@@ -348,10 +355,11 @@ TEST(Coherent, FastScreenEqualsTheExactOneEvenAtTheThreshold) {
     EXPECT_FALSE(bank.add(h, h2, rot));  // different addresses
     // Thresholds right at one template's exact values, so the fast path has to defer.
     cf c;
-    double w2, e2;
+    double w2, e2, wq;
     const std::size_t t0 = static_cast<std::size_t>(r.below(bank.size()));
-    bank.correlate(cs, t0, c, w2, e2);
-    const double t_exact = std::norm(c) / (sc.sigma2 * w2), rho_exact = std::norm(c) / (w2 * e2);
+    bank.correlate(cs, t0, c, w2, e2, wq);
+    const double t_exact = std::norm(c) / (sc.sigma2 * w2), rho_exact = std::norm(c) / (wq * e2);
+    EXPECT_LE(rho_exact, 1.0 + 1e-12);  // Cauchy-Schwarz
     const double tmins[] = {20.0, t_exact, std::nextafter(t_exact, 0.0), std::nextafter(t_exact, 1e300)};
     const double rhos[] = {0.5, rho_exact * (1 - 1e-12), rho_exact, 0.0};
     for (double tmin : tmins) {
@@ -393,9 +401,9 @@ TEST(Coherent, FastScreenBoundHoldsWhenTheSumCancels) {
     }
     for (std::size_t t0 = 0; t0 < bank.size(); ++t0) {
       cf c;
-      double w2, e2;
-      bank.correlate(cs, t0, c, w2, e2);
-      const double tmin = std::norm(c) / (sc.sigma2 * w2), rho = std::norm(c) / (w2 * e2);
+      double w2, e2, wq;
+      bank.correlate(cs, t0, c, w2, e2, wq);
+      const double tmin = std::norm(c) / (sc.sigma2 * w2), rho = std::norm(c) / (wq * e2);
       for (const auto& [tm, rm] : {std::pair{tmin, 0.0}, std::pair{0.0, rho}, std::pair{std::nextafter(tmin, 1e300), 0.0},
                                    std::pair{0.0, std::nextafter(rho, 1e300)}}) {
         std::uint8_t fast[8] = {}, exact[8] = {};
@@ -429,6 +437,7 @@ TEST(Coherent, FastScreenMarginsCoverNearlyCancellingSums) {
       cs.hp_im[q] = v.imag();
       cs.wp[q] = 1.2;
       cs.ep[q] = std::norm(v);
+      cs.qp[q] = 1.2;
     }
     for (int i = 0; i < 32; ++i) {
       for (int hh = 0; hh < 2; ++hh) {
@@ -437,15 +446,16 @@ TEST(Coherent, FastScreenMarginsCoverNearlyCancellingSums) {
         cs.hb_im[hh][i] = v.imag();
         cs.wb[hh][i] = 1.0 + 0.4 * r.uniform();
         cs.eb[hh][i] = std::norm(v);
+        cs.qb[hh][i] = 1.2 + 0.1 * r.uniform();
       }
     }
     coh::HeaderBank bank(1);
     ASSERT_TRUE(bank.add(h, nullptr, rot));
     cf c;
-    double w2, e2;
-    bank.correlate(cs, 0, c, w2, e2);
+    double w2, e2, wq;
+    bank.correlate(cs, 0, c, w2, e2, wq);
     const double sigma2 = 1e-6;
-    const double tmin = std::norm(c) / (sigma2 * w2), rho = std::norm(c) / (w2 * e2);
+    const double tmin = std::norm(c) / (sigma2 * w2), rho = std::norm(c) / (wq * e2);
     for (const auto& [tm, rm] : {std::pair{tmin, 0.0}, std::pair{0.0, rho}, std::pair{std::nextafter(tmin, 1e300), 0.0},
                                  std::pair{0.0, std::nextafter(rho, 1e300)}, std::pair{tmin * 0.999, 0.0},
                                  std::pair{tmin * 1.001, 0.0}}) {
@@ -500,6 +510,186 @@ TEST(Coherent, DecodeStopsWhenTheRefinedStartFailsEitherTest) {
   o.rho_min = d.rho2 * 1.01;  // T still passes
   EXPECT_FALSE(dec.decode(sc.s, 17, hdr, 0xA1B2C3, std::bitset<80>(1), sc.sigma2, o, d));
   EXPECT_EQ(d.level, -1);
+}
+
+TEST(Coherent, SamplesBarelyTouchedFadeOutOfTheCorrelationTest) {
+  // Constant samples of power 4; a 0.5 us pulse interval at start 1.49 is
+  // [9.49, 10.69) in sample units (kJ0 offset 8, 2.4 MS/s): sample 9
+  // ([8.5, 9.5)) covered by 0.01 (below kEdge: power weight 0.01 / kEdge),
+  // sample 10 by 1, sample 11 by 0.19.
+  std::vector<cf> y(40, cf(2.0, 0.0));
+  const coh::Samples in{y.data(), y.size(), kSpu};
+  double w2 = 0, e2 = 0, wq = 0;
+  const cf v = coh::interval_sum(in, 1.49, 0.0, 0.5, &w2, &e2, &wq);
+  EXPECT_NEAR(v.real(), 2.0 * 1.2, 1e-12);
+  EXPECT_NEAR(w2, 0.01 * 0.01 + 1.0 + 0.19 * 0.19, 1e-12);
+  EXPECT_NEAR(e2, 4.0 * (0.01 / 0.025) + 4.0 + 4.0, 1e-12);  // kEdge = 0.025
+  EXPECT_NEAR(wq, 0.01 * 0.025 + 1.0 + 0.19 * 0.19, 1e-12);
+  // At the boundary the barely touched sample adds nothing.
+  w2 = e2 = wq = 0;
+  coh::interval_sum(in, 1.5, 0.0, 0.5, &w2, &e2, &wq);
+  EXPECT_NEAR(e2, 8.0, 1e-12);
+  EXPECT_NEAR(wq, 1.0 + 0.2 * 0.2, 1e-12);
+}
+
+// The detection statistics computed straight from their definition (top of
+// coherent.hpp), at carrier 0: C = sum w y, rho2 = |C|^2 / (sum w^2 / v *
+// sum v |y|^2), v = min(1, w / 0.025), over the preamble and header pulses.
+struct Stats {
+  double t, rho2;
+};
+Stats reference_stats(const std::vector<cf>& y, double s, const std::uint8_t* hdr, double sigma2, double spu = kSpu) {
+  cf c{};
+  double w2 = 0, wq = 0, e2 = 0;
+  auto add = [&](double u0, double u1) {
+    const double a = s + 8.0 + u0 * spu, b = s + 8.0 + u1 * spu;
+    for (std::size_t k = 0; k < y.size(); ++k) {
+      const double kd = static_cast<double>(k);
+      const double w = std::max(0.0, std::min(kd + 0.5, b) - std::max(kd - 0.5, a));
+      if (w <= 0) continue;
+      const double v = std::min(1.0, w / 0.025);
+      c += w * y[k];
+      w2 += w * w;
+      wq += w * w / v;
+      e2 += v * std::norm(y[k]);
+    }
+  };
+  for (int q = 0; q < 4; ++q) {
+    double u0, u1;
+    coh::preamble_us(q, u0, u1);
+    add(u0, u1);
+  }
+  for (int i = 0; i < 32; ++i) {
+    double u0, u1;
+    coh::half_us(i, coh::bit_of(hdr, i) ? 0 : 1, u0, u1);
+    add(u0, u1);
+  }
+  return {std::norm(c) / (sigma2 * w2), std::norm(c) / (wq * e2)};
+}
+
+TEST(Coherent, DetectionTestsFollowTheirDefinition) {
+  adsb::Rng r(5);
+  int small_overlap = 0;
+  for (int trial = 0; trial < 200; ++trial) {
+    // The first 40 at 2 MS/s, where every pulse is one sample long, so every
+    // interval end shares one phase: a strong reply with every barely touched
+    // sample covered by kEdge / 2, where sum w^2 / v and sum w^2 differ most.
+    const bool edge = trial < 40;
+    const double spu = edge ? 2.0 : kSpu;
+    Scene sc = scene(r.uniform(3.0, 20.0), 300 + static_cast<std::uint64_t>(trial));
+    sc.y = mix(sc.y, sc.f);
+    std::uint8_t hdr[4];
+    coh::header_bytes(17, 5, 0xA1B2C3, hdr);
+    // Starts where some interval end is within kEdge of a sample boundary.
+    double s = 40.1 + 0.2 * static_cast<double>(r.below(5)) + r.uniform(-0.03, 0.03);
+    if (edge) {
+      s = 40.5 + static_cast<double>(r.below(3)) + (trial % 2 ? 0.0125 : -0.0125);
+      // Ideal pulses (no noise but a little) starting at s.
+      for (auto& v : sc.y) v *= 0.01;
+      const double p = s + 8.0;
+      auto pulse = [&](double u0, double u1) {
+        for (std::size_t k = 0; k < sc.y.size(); ++k) {
+          const double kd = static_cast<double>(k);
+          const double w = std::max(0.0, std::min(kd + 0.5, p + u1 * spu) - std::max(kd - 0.5, p + u0 * spu));
+          sc.y[k] += w * cf(0.6, -0.8);
+        }
+      };
+      for (int q = 0; q < 4; ++q) {
+        double u0, u1;
+        coh::preamble_us(q, u0, u1);
+        pulse(u0, u1);
+      }
+      for (int i = 0; i < 32; ++i) {
+        double u0, u1;
+        coh::half_us(i, coh::bit_of(hdr, i) ? 0 : 1, u0, u1);
+        pulse(u0, u1);
+      }
+    } else {
+      const double f = std::fabs(std::remainder(s + 8.0 - 0.5, 0.2));
+      small_overlap += f < 0.025 ? 1 : 0;
+    }
+    const Stats ref = reference_stats(sc.y, s, hdr, sc.sigma2, spu);
+    const coh::Samples in{sc.y.data(), sc.y.size(), spu};
+    coh::CandidateSums cs;
+    cs.compute(in, s);
+    coh::HeaderBank bank(1);
+    coh::Rotations rot;
+    rot.set(0.0);
+    ASSERT_TRUE(bank.add(hdr, nullptr, rot));
+    for (const double k : {1.0 - 1e-9, 1.0 + 1e-9}) {
+      std::uint8_t fast = 2, exact = 2;
+      bank.screen(cs, sc.sigma2, 0.0, ref.rho2 * k, &fast);
+      bank.screen_exact(cs, sc.sigma2, 0.0, ref.rho2 * k, &exact);
+      EXPECT_EQ(exact, k < 1.0 ? 1 : 0) << trial;
+      EXPECT_EQ(fast, exact) << trial;
+      bank.screen_exact(cs, sc.sigma2, ref.t * k, 0.0, &exact);
+      EXPECT_EQ(exact, k < 1.0 ? 1 : 0) << trial;
+    }
+    // The decoder's statistics at its refined start.
+    coh::Decoder dec;
+    dec.prepare(in);
+    coh::Decoded d;
+    coh::DecodeOptions o;
+    o.t_min = 0.0;
+    o.rho_min = 1e-9;
+    dec.decode(s, 17, hdr, 0xA1B2C3, std::bitset<80>(1), sc.sigma2, o, d);
+    const Stats at = reference_stats(sc.y, d.s, hdr, sc.sigma2, spu);
+    EXPECT_NEAR(d.rho2, at.rho2, 1e-9 * at.rho2) << trial;
+    EXPECT_NEAR(d.t_stat, at.t, 1e-9 * at.t) << trial;
+  }
+  EXPECT_GT(small_overlap, 80);
+}
+
+TEST(Coherent, DetectionTestsAreContinuousInTheStart) {
+  // Starts where an interval end falls on a sample boundary (start + 8 +
+  // 1.2 m = k + 0.5 at 2.4 MS/s), and starts 1e-12 samples away. A sample an
+  // interval touches by 1e-12 must add next to nothing to the statistics; it
+  // used to add its whole power to sum |y|^2, moving rho2 by about 1%, so the
+  // accept decision depended on rounding in the start.
+  const double starts[] = {40.0, 40.1, 40.3, 40.5, 40.7, 40.9, 41.2};
+  int checked = 0;
+  for (std::uint64_t seed = 1; seed <= 6; ++seed) {
+    for (const double s0 : starts) {
+      Scene sc = scene(12.0, seed);
+      std::uint8_t hdr[4];
+      coh::header_bytes(17, 5, 0xA1B2C3, hdr);
+      const std::vector<cf> m = mix(sc.y, sc.f);
+      const coh::Samples in{m.data(), m.size(), kSpu};
+      coh::HeaderBank bank(2);
+      coh::Rotations rot;
+      rot.set(0.0);
+      ASSERT_TRUE(bank.add(hdr, nullptr, rot));
+      coh::Decoder dec;
+      dec.prepare(in);
+      for (const double d : {1e-12, -1e-12}) {
+        // Screen: the same decision for every threshold on a fine grid.
+        coh::CandidateSums ca, cb;
+        ca.compute(in, s0);
+        cb.compute(in, s0 + d);
+        for (int g = 1; g < 1000; ++g) {
+          const double rho_min = g / 1000.0;
+          std::uint8_t pa = 0, pb = 0;
+          bank.screen_exact(ca, sc.sigma2, 0.0, rho_min, &pa);
+          bank.screen_exact(cb, sc.sigma2, 0.0, rho_min, &pb);
+          ASSERT_EQ(pa, pb) << seed << " " << s0 << " " << d << " rho_min " << rho_min;
+        }
+        // Decoder: same refined step, statistics within rounding, same frame.
+        coh::Decoded da, db;
+        coh::DecodeOptions o;
+        o.t_min = 0.0;
+        o.rho_min = 1e-9;
+        dec.decode(s0, 17, hdr, 0xA1B2C3, std::bitset<80>(1), sc.sigma2, o, da);
+        dec.decode(s0 + d, 17, hdr, 0xA1B2C3, std::bitset<80>(1), sc.sigma2, o, db);
+        ASSERT_NEAR(da.s, db.s, 1e-9) << seed << " " << s0;
+        EXPECT_NEAR(da.rho2, db.rho2, 1e-9 * da.rho2) << seed << " " << s0 << " " << d;
+        EXPECT_NEAR(da.t_stat, db.t_stat, 1e-9 * da.t_stat) << seed << " " << s0 << " " << d;
+        EXPECT_EQ(da.level, db.level);
+        EXPECT_EQ(std::memcmp(da.bytes, db.bytes, 14), 0);
+        ++checked;
+      }
+    }
+  }
+  EXPECT_EQ(checked, 6 * 7 * 2);
 }
 
 TEST(Coherent, BankTemplatesKeepTheirOrderAndClearResets) {

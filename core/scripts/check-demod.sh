@@ -32,7 +32,10 @@
 #     the clean 15-30 dB replies decoded with the right code (90% at
 #     2.0 MS/s), wrong codes <= 1% of those found, few false detections per
 #     minute (busy airspace and pure noise); the Mode S frames are exactly
-#     those without --modeac; with readsb, its --modeac output is scored
+#     those without --modeac; with --coherent 1 too, the Mode S frames are
+#     --coherent 1's and the replies --modeac's except those under a coherent
+#     frame, with no more wrong codes or false decodes; with readsb, its
+#     --modeac output is scored
 #     beside ours (reported, not checked: readsb's Mode A/C is not tuned for
 #     this comparison)
 #   * faster than real time
@@ -316,6 +319,55 @@ print(f"    {len(mode_s)} Mode S frames with --modeac, {len(off)} without, {len(
 sys.exit(0 if mode_s == off and len(on) > len(off) else 1)
 EOF
 then ok "Mode A/C on: the Mode S frames are exactly those without it"; else bad "Mode A/C changed the Mode S frames"; fi
+# Mode A/C with the coherent step (--modeac --coherent 1): the Mode S frames
+# are exactly --coherent 1's, and the replies are --modeac's except those a
+# coherent frame overlaps (a decoded Mode S frame excludes the replies it
+# overlaps, coherent or not); no more wrong codes or false decodes.
+"$DEMOD" "$WORK/ac.sigmf-meta" --coherent 1 --beast "$WORK/ac.coh" --quiet
+"$DEMOD" "$WORK/ac.sigmf-meta" --modeac --coherent 1 --beast "$WORK/ac.both" 2>"$WORK/ac.both.log"
+python3 "$SCORE" "$WORK/ac.sigmf-meta" "$WORK/ac.ours" --json >"$WORK/ac.ours.json"
+python3 "$SCORE" "$WORK/ac.sigmf-meta" "$WORK/ac.coh" --json >"$WORK/ac.coh.json"
+python3 "$SCORE" "$WORK/ac.sigmf-meta" "$WORK/ac.both" --json >"$WORK/ac.both.json"
+if python3 - "$SCORE" "$WORK/ac.ours" "$WORK/ac.coh" "$WORK/ac.both" "$WORK/ac.off" "$WORK/ac.ours.json" "$WORK/ac.coh.json" "$WORK/ac.both.json" <<'EOF'
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("score", sys.argv[1])
+score = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(score)
+ac, coh, both, off = (score.parse_beast(open(p, "rb").read()) for p in sys.argv[2:6])
+s_ac, s_coh, s_both = (json.load(open(p)) for p in sys.argv[6:9])
+ok = True
+mode_s = [f for f in both if len(f[1]) != 4]
+replies = [f for f in both if len(f[1]) == 4]
+if mode_s != coh:
+    print("    the Mode S frames differ from --coherent 1's"); ok = False
+off_set = set(off)
+added = [f for f in coh if f not in off_set]  # the coherent step's frames (2.4 MS/s: 5 ticks per sample)
+tick = 12.0  # Beast ticks per us
+def overlapped(r):
+    f1 = r[0] - 20.3 * tick  # a Mode A/C frame's time is F2's
+    return any(f[0] < f1 + (25.6 * tick + 3 * 5) and f[0] + (8 + 4 * len(f[1])) * tick > f1 - 1.0 * tick for f in added)
+ac_replies = [f for f in ac if len(f[1]) == 4]
+kept = set(replies)
+lost = [r for r in ac_replies if r not in kept]
+if not set(replies) <= set(ac_replies):
+    print("    replies that --modeac alone does not give"); ok = False
+if not all(overlapped(r) for r in lost):
+    print(f"    {sum(not overlapped(r) for r in lost)} replies lost without a coherent frame over them"); ok = False
+t = [f[0] for f in both]
+if any(b < a for a, b in zip(t, t[1:])):
+    print("    frames out of time order"); ok = False
+a, b = s_ac["mode_ac"], s_both["mode_ac"]
+if b["wrong"] > a["wrong"] or b["false"] > a["false"] or s_both["false"] > s_coh["false"]:
+    print(f"    wrong codes {a['wrong']} -> {b['wrong']}, false replies {a['false']} -> {b['false']}, "
+          f"false Mode S {s_coh['false']} -> {s_both['false']}"); ok = False
+if len(added) == 0:
+    print("    the coherent step found nothing"); ok = False
+print(f"    {len(added)} coherent frames, {len(replies)} of {len(ac_replies)} replies kept "
+      f"({len(lost)} under a coherent frame)")
+sys.exit(0 if ok else 1)
+EOF
+then ok "Mode A/C with the coherent step: --coherent's Mode S frames, --modeac's replies less those under coherent frames"
+else bad "Mode A/C with the coherent step"; fi
 for rate in 2.0e6 8e6; do
   "$SYNTH" -o "$WORK/ac$rate" --aircraft 60 --duration 4 --tail 1 --seed 32 --rate "$rate" --modeac-rate 10 >/dev/null
   "$DEMOD" "$WORK/ac$rate.sigmf-meta" --modeac --beast "$WORK/ac$rate.ours" --quiet

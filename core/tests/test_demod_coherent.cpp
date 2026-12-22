@@ -15,6 +15,7 @@
 #include "adsb/demod/demod.hpp"
 #include "adsb/ingest/iq_source.hpp"
 #include "adsb/modes/crc24.hpp"
+#include "adsb/modes/mode_ac.hpp"
 #include "adsb/record/recording.hpp"
 
 namespace {
@@ -84,6 +85,25 @@ class Scene {
       const bool one = (fr.b[i / 8] >> (7 - i % 8)) & 1;
       const double u = 8.0 + i + (one ? 0.0 : 0.5);
       pulse(u, u + 0.5);
+    }
+  }
+  // A Mode A/C reply (code word `code`, modes/mode_ac.hpp) whose F1 starts
+  // at sample `pos`.
+  void add_ac(std::uint16_t code, double pos, double amp, double f_hz) {
+    const double phi = kTwoPi * rng_.uniform();
+    const std::uint32_t p = adsb::modes::mode_ac_pulses(code);
+    for (int k = 0; k < adsb::modes::kModeAcSlots; ++k) {
+      if (!(p >> k & 1u)) continue;
+      const double a = pos + k * adsb::modes::kModeAcSlotUs * kSpu, b = a + adsb::modes::kModeAcPulseUs * kSpu;
+      for (auto j = static_cast<std::int64_t>(std::floor(a - 0.5)); j <= static_cast<std::int64_t>(std::ceil(b + 0.5)); ++j) {
+        const double jd = static_cast<double>(j);
+        const double w = std::max(0.0, std::min(jd + 0.5, b) - std::max(jd - 0.5, a));
+        if (w <= 0 || j < 0 || static_cast<std::size_t>(j) >= iq_.size() / 2) continue;
+        double sn, cs;
+        adsb::pm::sincos(phi + kTwoPi * f_hz * (jd - pos) / kFs, sn, cs);
+        iq_[2 * static_cast<std::size_t>(j)] += static_cast<float>(amp * w * cs);
+        iq_[2 * static_cast<std::size_t>(j) + 1] += static_cast<float>(amp * w * sn);
+      }
     }
   }
   const std::vector<float>& iq() const { return iq_; }
@@ -379,6 +399,137 @@ TEST(DemodCoherent, MagnitudesOnlyFindNothingCoherent) {
   EXPECT_EQ(st.coherent_estimates, 0u);
   ASSERT_EQ(on.size(), off.size());
   for (std::size_t i = 0; i < on.size(); ++i) EXPECT_EQ(on[i].sample_pos, off[i].sample_pos);
+}
+
+// Mode A/C replies (DemodConfig::mode_ac) on top of make_scene's: one
+// every 1.1 ms in clear air or wherever it falls, and one starting 3 us
+// before the end of every third weak reply (its first pulses fall on the
+// reply's last bits; the coherent step may still find the reply).
+struct PlantedAc {
+  std::uint16_t code;
+  double pos;  // F1's leading edge, samples
+};
+Scene make_scene_ac(Planted& p, std::vector<PlantedAc>& ac, std::uint64_t seed = 5) {
+  Scene sc = make_scene(0.03, 0x4840D6, p, seed);
+  adsb::Rng rng(seed + 200);
+  auto code = [&]() {
+    std::uint16_t c = 0;
+    for (int d = 0; d < 4; ++d) c = static_cast<std::uint16_t>(c | (rng.next() & 7) << (4 * d));
+    return c;
+  };
+  for (double ms = 0.3; ms < 595.0; ms += 1.1) {
+    const PlantedAc a{code(), ms * 1e-3 * kFs + rng.uniform()};
+    sc.add_ac(a.code, a.pos, 0.1, -20e3);
+    ac.push_back(a);
+  }
+  for (std::size_t i = 0; i < p.weak_pos.size(); i += 3) {
+    const PlantedAc a{code(), p.weak_pos[i] + 117.0 * kSpu + rng.uniform()};
+    sc.add_ac(a.code, a.pos, 0.1, 30e3);
+    ac.push_back(a);
+  }
+  return sc;
+}
+
+bool same_frame(const DemodFrame& a, const DemodFrame& b) {
+  return a.len == b.len && std::memcmp(a.bytes, b.bytes, a.len) == 0 && a.sample_pos == b.sample_pos &&
+         a.signal == b.signal && a.coherent_level == b.coherent_level;
+}
+
+// Both steps on: the Mode S frames are the coherent step's alone (the Mode
+// A/C scan runs after the Mode S scan and never changes it), and the Mode
+// A/C replies are those of --modeac alone except replies a coherent frame
+// overlaps: a decoded Mode S frame excludes the replies it overlaps (1 us
+// before F1 to the end of SPI), coherent or not, as Mode S has a CRC and a
+// Mode A/C reply has none. Mode A/C replies never reach the coherent
+// step's aircraft table. Frames stay in time order with no copies.
+TEST(DemodCoherent, WithModeAc) {
+  Planted p;
+  std::vector<PlantedAc> planted;
+  const Scene sc = make_scene_ac(p, planted);
+  DemodConfig ac_cfg = config(-1);
+  ac_cfg.mode_ac = true;
+  DemodConfig both_cfg = config(1);
+  both_cfg.mode_ac = true;
+  DemodStats s_coh, s_both, s_ac;
+  const auto coh = run(config(1), sc, 1 << 16, &s_coh);
+  const auto ac = run(ac_cfg, sc, 1 << 16, &s_ac);
+  const auto both = run(both_cfg, sc, 1 << 16, &s_both);
+
+  // Mode S: exactly the coherent step's frames.
+  std::vector<DemodFrame> mode_s, replies;
+  for (const auto& f : both) (f.len == 2 ? replies : mode_s).push_back(f);
+  ASSERT_EQ(mode_s.size(), coh.size());
+  for (std::size_t i = 0; i < mode_s.size(); ++i) EXPECT_TRUE(same_frame(mode_s[i], coh[i])) << i;
+  ASSERT_GT(count_coherent(both), 10);
+  EXPECT_EQ(s_both.coherent_frames, s_coh.coherent_frames);
+  EXPECT_EQ(s_both.coherent_estimates, s_coh.coherent_estimates);
+  EXPECT_EQ(s_both.coherent_candidates, s_coh.coherent_candidates);
+  EXPECT_EQ(s_both.coherent_tries, s_coh.coherent_tries);
+
+  // Mode A/C: --modeac alone's replies, less those a coherent frame overlaps.
+  const double before = 1.0 * kSpu;
+  const double after = (adsb::modes::kModeAcSpiSlot * adsb::modes::kModeAcSlotUs + adsb::modes::kModeAcPulseUs + 0.5) * kSpu + 3.0;
+  auto overlapped = [&](const DemodFrame& r) {
+    return std::any_of(both.begin(), both.end(), [&](const DemodFrame& f) {
+      return f.coherent_level >= 0 && f.sample_pos < r.sample_pos + after &&
+             f.sample_pos + (8.0 + 8.0 * f.len) * kSpu > r.sample_pos - before;
+    });
+  };
+  int lost = 0, ac_alone = 0;
+  for (const auto& r : ac) {
+    if (r.len != 2) continue;
+    ++ac_alone;
+    const bool kept = std::any_of(replies.begin(), replies.end(), [&](const DemodFrame& g) { return same_frame(g, r); });
+    if (!kept) {
+      ++lost;
+      EXPECT_TRUE(overlapped(r)) << "reply lost without a coherent frame over it at " << r.sample_pos;
+    }
+  }
+  EXPECT_EQ(static_cast<int>(replies.size()) + lost, ac_alone);
+  EXPECT_EQ(replies.size(), s_both.ac_frames);
+  EXPECT_GT(lost, 0);  // the scene has such overlaps
+  // Every reply emitted is one of --modeac alone's, and a planted one with
+  // its code (one deliberate reply is misread by the Mode A/C path itself:
+  // the weak reply under its first pulses, which no step decodes there).
+  int right = 0;
+  for (const auto& r : replies) {
+    EXPECT_TRUE(std::any_of(ac.begin(), ac.end(), [&](const DemodFrame& g) { return same_frame(g, r); })) << r.sample_pos;
+    bool ok = false;
+    for (const auto& a : planted) ok = ok || (std::fabs(r.sample_pos - a.pos) < 1.0 && (r.bytes[0] << 8 | r.bytes[1]) == a.code);
+    right += ok;
+  }
+  EXPECT_GE(right + 2, static_cast<int>(replies.size()));
+  EXPECT_GE(static_cast<int>(replies.size()), static_cast<int>(planted.size()) / 2);
+
+  // Order and copies.
+  for (std::size_t i = 1; i < both.size(); ++i) EXPECT_LE(both[i - 1].sample_pos, both[i].sample_pos) << i;
+  for (std::size_t i = 0; i < both.size(); ++i) {
+    for (std::size_t j = i + 1; j < both.size() && both[j].sample_pos < both[i].sample_pos + 480.0; ++j) {
+      const bool same = both[i].len == both[j].len && std::memcmp(both[i].bytes, both[j].bytes, both[i].len) == 0;
+      EXPECT_FALSE(same) << both[i].sample_pos << " " << both[j].sample_pos;
+    }
+  }
+}
+
+// Both steps on, fed in blocks of any size: the same frames.
+TEST(DemodCoherent, WithModeAcDoesNotDependOnBlockSize) {
+  Planted p;
+  std::vector<PlantedAc> planted;
+  const Scene sc = make_scene_ac(p, planted, 9);
+  for (bool loose : {false, true}) {
+    DemodConfig c = config(1);
+    c.mode_ac = true;
+    c.coherent_loose = loose;
+    const auto ref = run(c, sc, 1 << 16);
+    ASSERT_GT(count_coherent(ref), 0);
+    ASSERT_GT(std::count_if(ref.begin(), ref.end(), [](const DemodFrame& f) { return f.len == 2; }), 100);
+    for (std::size_t block : {std::size_t{4096}, std::size_t{1500}, std::size_t{333}}) {
+      c.block_samples = std::max<std::size_t>(block, 1024);
+      const auto got = run(c, sc, block);
+      ASSERT_EQ(got.size(), ref.size()) << block << " loose " << loose;
+      for (std::size_t i = 0; i < ref.size(); ++i) EXPECT_TRUE(same_frame(got[i], ref[i])) << block << " " << i;
+    }
+  }
 }
 
 // Recorded as repaired frames (the track engine trusts them only for an
